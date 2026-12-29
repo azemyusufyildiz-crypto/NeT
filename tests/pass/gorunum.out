@@ -1,0 +1,30 @@
+çay, su ,kahve
+15
+15
+15
+[çay]
+[su]
+[kahve]
+["çay", "su", "kahve"]
+true
+true
+false
+çay!
+çaysu
+çay
+çay
+ay
+Some(3)
+kahvekahvekahve
+Some(3)
+["x", "y", "", "z"]
+["ç", "ö", "p"]
+[""]
+Some(42)
+ÇAY, SU ,KAHVE
+eşleşti
+11
+--- stderr
+panik: geçersiz metin aralığı 1..3 (uzunluk 19)
+  --> tests/pass/gorunum.yal:26:11
+--- çıkış 101

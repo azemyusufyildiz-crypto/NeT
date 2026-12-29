@@ -1,0 +1,29 @@
+Point { x: 3, y: -4 }
+true
+Circle(1.5) alan=7.06 14.129999999999999
+Rect(2.0, 3.5) alan=7.00 14.0
+Empty alan=0.00 0.0
+25
+["armut", "elma", "kiraz", "çilek"]
+[5, 4, 5, 5] toplam 19 max Some(5)
+daha uzun
+Ok(42)
+Err(sayı değil: abc)
+Err(negatif)
+{5: 2, 4: 1, 6: 1, 100: 7}
+5=2 4=1 6=1 100=7 
+drop a
+15
+70
+121
+4.140000000000001
+[0, 9, 36, 81, 144]
+   255|x   |   orta   |007|0.333
+b son
+3
+2
+1
+0
+("a", 1, 2.5, 'ç')
+drop b
+--- çıkış 0

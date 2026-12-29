@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Yalın deneme sayfası</title>
+<meta name="claude:search" content="Yalın programlama dilini kurulum yapmadan tarayıcıda deneme sayfası. Solda kod yazılan düzenleyici, sağda nane yeşili alanda programın çıktısı ya da Türkçe derleyici iletileri. Hazır örnekler, biçimlendirme ve girdi kutusu var. Oyun alanı, playground, çevrim içi derleyici.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#000);--ink:light-dark(#000,#fff);--soft:light-dark(#666,#999);--line:light-dark(#ddd,#2c2c2c);--field:light-dark(#b8f5d0,#0c1a12);--fink:light-dark(#000,#b8f5d0);--sel:light-dark(#b8f5d0,#24513a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr)}
+header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+h1{font:700 26px/1.05 "Space Grotesk",Inter,sans-serif;margin:0 auto 0 0}
+button,select,textarea{font:inherit;font-size:16px;color:inherit;background:none;border:1px solid var(--ink);border-radius:0}
+button,select{height:44px;padding:0 14px;cursor:pointer}
+select{max-width:100%;background:var(--bg)}
+#calistir{background:var(--ink);color:var(--bg);font-weight:600;min-width:104px}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--sel);outline-offset:1px}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.sol{display:grid;grid-template-rows:minmax(0,1fr) auto}
+.duzen{position:relative;overflow:auto;display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start}
+.duzen pre,.duzen textarea{font:15px/24px "JetBrains Mono",ui-monospace,monospace;tab-size:4;margin:0;padding:14px 16px 40px 0;border:0}
+#no{color:var(--soft);text-align:right;padding:14px 12px 40px 16px;user-select:none}
+#no b{color:var(--ink);background:var(--sel);display:block}
+.kat{overflow-x:auto}.ic{position:relative;width:max-content;min-width:100%;min-height:100%}
+.kat pre{white-space:pre}
+.kat textarea{position:absolute;inset:0;width:100%;height:100%;resize:none;overflow:hidden;white-space:pre;color:transparent;caret-color:var(--ink);outline:0}
+.kat textarea::selection{background:var(--sel);color:var(--ink)}
+.kat b{font-weight:700}.kat i{color:var(--soft);font-style:italic}.kat s{text-decoration:none;background:light-dark(#e9fcf0,#13271c)}
+.girdi{border-top:1px solid var(--line);padding:10px 16px 14px}
+.girdi label{font-weight:600;font-size:14px;display:block;margin-bottom:4px}
+#girdi{width:100%;height:66px;padding:8px 10px;border-color:var(--line);font:16px/22px "JetBrains Mono",ui-monospace,monospace;resize:vertical;display:block}
+.sag{background:var(--field);color:var(--fink);display:grid;grid-template-rows:auto minmax(0,1fr) auto;border-left:1px solid var(--line)}
+#durum{font:700 32px/1.05 "Space Grotesk",Inter,sans-serif;margin:0;padding:18px 20px 6px}
+#cikti{margin:0;padding:8px 20px 24px;overflow:auto;font:15px/23px "JetBrains Mono",ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#cikti.hata{white-space:pre;overflow-wrap:normal}
+#cikti button{all:unset;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+#cikti button:focus-visible{outline:3px solid currentColor}
+.not{margin:0;padding:10px 20px 14px;font-size:14px;line-height:1.45}
+@media(max-width:640px){html,body{height:auto}main{grid-template-columns:minmax(0,1fr)}.duzen{min-height:46vh;max-height:none}.sag{border-left:0;min-height:50vh}h1{width:100%}select{flex:1}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Yalın</h1>
+  <select id="ornek" aria-label="Örnek seç"></select>
+  <button id="bicim" type="button">Biçimlendir</button>
+  <button id="calistir" type="button" disabled>Çalıştır</button>
+</header>
+<main>
+  <section class="sol" aria-label="Kod">
+    <div class="duzen"><pre id="no" aria-hidden="true"></pre><div class="kat"><div class="ic"><pre id="renk" aria-hidden="true"></pre><textarea id="kod" aria-label="Yalın kodu" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div></div></div>
+    <div class="girdi"><label for="girdi">Programın girdisi</label><textarea id="girdi" spellcheck="false" autocapitalize="off"></textarea></div>
+  </section>
+  <section class="sag" aria-label="Çıktı">
+    <h2 id="durum" aria-live="polite">Derleyici yükleniyor</h2>
+    <pre id="cikti" tabindex="0"></pre>
+    <p class="not">Kod bu sayfadan çıkmaz, derleyici tarayıcınızda çalışır. İş parçacıkları burada sırayla ilerler, bekleme süreleri atlanır ve ağ yoktur.</p>
+  </section>
+</main>
+<script src="ornekler.js"></script>
+<script>
+{
+const $ = i => document.getElementById(i), kod = $("kod"), girdi = $("girdi"), cikti = $("cikti"), durum = $("durum"), dugme = $("calistir"), sec = $("ornek");
+const sakla = (k, v) => { try { localStorage.setItem("yalin." + k, v); } catch {} };
+const bul = k => { try { return localStorage.getItem("yalin." + k); } catch { return null; } };
+const kac = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+const SOZ = /(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"|`[^`]*`)|\b(fn|let|var|const|if|else|match|for|in|while|loop|break|continue|return|struct|enum|trait|impl|use|pub|async|await|move|unsafe|extern|from|with|type|and|or|not|as|true|false|test|macro|mut|dyn|self|Self)\b/g;
+let hataSatiri = 0;
+const boya = () => {
+  let o = "", i = 0; const s = kod.value;
+  for (const m of s.matchAll(SOZ)) { o += kac(s.slice(i, m.index)) + (m[1] ? `<i>${kac(m[1])}</i>` : m[2] ? `<s>${kac(m[2])}</s>` : `<b>${m[3]}</b>`); i = m.index + m[0].length; }
+  $("renk").innerHTML = o + kac(s.slice(i)) + "\n ";
+  $("no").innerHTML = s.split("\n").map((_, k) => k + 1 === hataSatiri ? `<b>${k + 1}</b>` : k + 1 + "\n").join("");
+};
+// Seçim ve geri alma geçmişi korunarak metin değiştirir.
+const yaz = t => { kod.focus(); kod.select(); if (!document.execCommand("insertText", false, t)) kod.value = t; degisti(); };
+const degisti = () => { hataSatiri = 0; boya(); sakla("kod", kod.value); };
+
+const ISCI = `
+let d;
+onmessage = async ({ data: m }) => {
+  try {
+    if (m.bayt) { d = await yalinDerleyici(m.bayt); postMessage({ hazir: 1 }); return; }
+    if (m.bicim !== undefined) { postMessage({ bicim: await d.bicimle(m.bicim) }); return; }
+    const r = await d.derle(m.kod);
+    postMessage({ derlendi: r.tamam, ileti: r.ileti });
+    if (!r.tamam) return;
+    let n = 0;
+    const t = performance.now(), yaz = (fd, s) => { if (n > 400000) return; n += s.length; postMessage({ yaz: n > 400000 ? "\\n... çıktı çok uzun, kesildi\\n" : s }); };
+    const k = await yalinCalistir(r.modul, { yaz, girdi: m.girdi });
+    postMessage({ bitti: k, sure: performance.now() - t });
+  } catch (e) { postMessage({ coktu: String(e && e.message || e) }); }
+};`;
+let isci, bayt, adres, mesgul = false;
+const baslat = () => new Promise((tamam, red) => {
+  isci = new Worker(adres);
+  isci.onmessage = ({ data: m }) => { if (m.hazir) { isci.onmessage = al; tamam(); } else red(new Error(m.coktu)); };
+  isci.onerror = e => red(new Error(e.message));
+  isci.postMessage({ bayt });
+});
+const mod = b => { mesgul = b; dugme.textContent = b ? "Durdur" : "Çalıştır"; $("bicim").disabled = b; };
+const iletiler = (s, hata) => {
+  cikti.classList.toggle("hata", hata);
+  for (const l of s.trimEnd().split("\n")) {
+    const m = /program\.yal:(\d+):(\d+)/.exec(l);
+    if (m) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = `satır ${m[1]}, sütun ${m[2]}`;
+      b.onclick = () => git(+m[1], +m[2]);
+      cikti.append(l.slice(0, m.index), b, l.slice(m.index + m[0].length) + "\n");
+      if (hata && !hataSatiri) { hataSatiri = +m[1]; boya(); }
+    } else cikti.append(l + "\n");
+  }
+};
+const git = (l, c) => {
+  const s = kod.value.split("\n"); let i = 0;
+  for (let k = 0; k < l - 1 && k < s.length; k++) i += s[k].length + 1;
+  i += [...(s[l - 1] || "")].slice(0, c - 1).join("").length;
+  kod.focus(); kod.setSelectionRange(i, i);
+};
+const al = ({ data: m }) => {
+  if (m.bicim !== undefined) {
+    mod(false);
+    if (m.bicim === null) durum.textContent = "Önce sözdizimi hatasını düzeltin"; else { if (m.bicim !== kod.value) yaz(m.bicim); durum.textContent = "Biçimlendirildi"; }
+  } else if (m.derlendi !== undefined) {
+    if (m.ileti) iletiler(m.ileti, !m.derlendi);
+    if (m.derlendi) { if (m.ileti) cikti.append("\n"); durum.textContent = "Çalışıyor"; } else { durum.textContent = "Derlenmedi"; mod(false); }
+  } else if (m.yaz !== undefined) cikti.append(m.yaz);
+  else if (m.bitti !== undefined) { durum.textContent = m.bitti ? `Çıkış kodu ${m.bitti}` : `${m.sure < 1 ? "1 ms'den kısa" : Math.round(m.sure) + " ms"} sürdü`; mod(false); }
+  else if (m.coktu) { durum.textContent = "Beklenmeyen hata"; cikti.append(m.coktu); mod(false); }
+};
+const kos = async () => {
+  if (mesgul) {
+    isci.terminate(); durum.textContent = "Durduruldu"; dugme.disabled = true;
+    try { await baslat(); } catch (e) { durum.textContent = "Derleyici açılamadı"; cikti.textContent = e.message; return; }
+    dugme.disabled = false; mod(false); return;
+  }
+  cikti.textContent = ""; cikti.classList.remove("hata"); hataSatiri = 0; boya(); durum.textContent = "Derleniyor"; mod(true);
+  isci.postMessage({ kod: kod.value, girdi: girdi.value });
+};
+
+sec.innerHTML = `<option value="">Kendi kodum</option>` + ORNEKLER.map(o => `<option value="${o.ad}">${o.baslik}</option>`).join("");
+const ac = ad => { const o = ORNEKLER.find(o => o.ad === ad); if (!o) return false; yaz(o.kod); girdi.value = o.girdi || ""; sakla("girdi", girdi.value); sec.value = ad; kod.setSelectionRange(0, 0); cikti.textContent = ""; return true; };
+sec.onchange = () => { if (ac(sec.value) && !dugme.disabled) { if (mesgul) return; kos(); } };
+kod.oninput = () => { sec.value = ""; degisti(); };
+girdi.oninput = () => sakla("girdi", girdi.value);
+dugme.onclick = kos;
+$("bicim").onclick = () => { if (dugme.disabled) return; mod(true); isci.postMessage({ bicim: kod.value }); };
+let kacis = false;                 // Esc'ten sonra Tab düzenleyiciden çıkar
+kod.onkeydown = e => {
+  if (e.key === "Escape") kacis = true;
+  else if (e.key === "Tab" && !kacis && !e.shiftKey) { e.preventDefault(); document.execCommand("insertText", false, "    "); }
+  else if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    const on = kod.value.slice(0, kod.selectionStart), l = on.slice(on.lastIndexOf("\n") + 1);
+    document.execCommand("insertText", false, "\n" + /^ */.exec(l)[0] + (/[{([]\s*$/.test(l) ? "    " : ""));
+  } else if (e.key !== "Shift") kacis = false;
+};
+addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !dugme.disabled) { e.preventDefault(); kos(); } });
+
+const ac_ilk = d => {
+  if (d && d.kod !== undefined) { kod.value = d.kod; girdi.value = d.girdi; sec.value = d.sec; }
+  else if (bul("kod")) { kod.value = bul("kod"); girdi.value = bul("girdi") || ""; sec.value = ORNEKLER.find(o => o.kod === kod.value)?.ad || ""; }
+  else { const o = ORNEKLER.find(o => "#" + o.ad === location.hash) || ORNEKLER[0]; kod.value = o.kod; girdi.value = o.girdi || ""; sec.value = o.ad; }
+  boya();
+};
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ kod: kod.value, girdi: girdi.value, sec: sec.value }));
+hot?.ready ? hot.ready(ac_ilk) : ac_ilk(hot?.data);
+
+(async () => {
+  try {
+    const metin = async u => { const r = await fetch(u); if (!r.ok) throw new Error(u + ": " + r.status); return r.text(); };
+    const [a, b, r] = await Promise.all([metin("calisma.js"), metin("derleyici.js"), fetch("yalin.wasm")]);
+    if (!r.ok) throw new Error("yalin.wasm: " + r.status);
+    const p = []; let n = 0;
+    for (const o = r.body.getReader(); ;) { const { done, value } = await o.read(); if (done) break; p.push(value); n += value.length; durum.textContent = `Derleyici yükleniyor, ${(n / 1048576).toFixed(1).replace(".", ",")} MB`; }
+    bayt = new Uint8Array(n); n = 0; for (const x of p) { bayt.set(x, n); n += x.length; }
+    adres = URL.createObjectURL(new Blob([a, "\n", b.replace('"use strict";', ""), ISCI], { type: "text/javascript" }));
+    await baslat();
+    dugme.disabled = false; kos();
+  } catch (e) { durum.textContent = "Derleyici açılamadı"; cikti.textContent = e.message + "\nSayfayı yenileyin ya da başka bir tarayıcı deneyin."; }
+})();
+}
+</script>
+</body>
+</html>

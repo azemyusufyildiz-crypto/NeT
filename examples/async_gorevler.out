@@ -1,0 +1,12 @@
+büyük başladı
+küçük başladı
+bozuk başladı
+küçük bitti
+büyük bitti
+[Ok(600), Ok(100), Err(bozuk indirilemedi)]
+yavaş başladı
+zaman aşımı, görev iptal edildi
+son başladı
+son bitti
+boyut 10
+--- çıkış 0

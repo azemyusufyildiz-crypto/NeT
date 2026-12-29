@@ -1,0 +1,48 @@
+[0, 10, 20, 30]
+4000
+["m0", "m1", "m2"]
+{"ad":"Ali ç 😀","yas":30,"l":[1,2.5,-300,null,true],"o":{}}
+{
+  "ad": "Ali ç 😀",
+  "yas": 30,
+  "l": [
+    1,
+    2.5,
+    -300,
+    null,
+    true
+  ],
+  "o": {}
+}
+Some("Ali ç 😀")
+Some(2.5)
+Err(JSON hatası (2:4): beklenmeyen karakter)
+true
+[1,2]
+2024-02-29 00:00:00 Perşembe 2024-03-01 00:00:00 1709164800
+1969-12-31 23:59:59
+Err(geçersiz tarih: 2023-13-1)
+Ok(["bir", "iki", "üç"])
+Err(yok/yok: bulunamadı)
+Some("gz")
+Ok(Output { code: 0, stdout: "a b c\n", stderr: "" })
+[42, 2, 9, 93, 76]
+6 1.0 Some(2432902008176640000) None
+200 {"x-y": "z"} selam GET /yol HTTP/1.0
+b bitti
+drop T10
+a bitti
+drop T30
+[60, 20]
+d bitti
+drop T1
+c bitti
+drop T60
+120 2
+drop T5000
+None
+Err(bilerek)
+--- stderr
+panik: indeks sınır dışında: 3 (uzunluk 1)
+  --> tests/pass/std.yal:70:11
+--- çıkış 101

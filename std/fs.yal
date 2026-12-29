@@ -1,0 +1,85 @@
+/// Dosya ve klasör işlemleri. Hatalar yol bilgisiyle döner.
+extern fn y_fs_read(p: *Byte, n: Int, out: *String) -> Int
+extern fn y_fs_write(p: *Byte, n: Int, d: *Byte, dn: Int, append: Int) -> Int
+extern fn y_fs_kind(p: *Byte, n: Int) -> Int
+extern fn y_fs_size(p: *Byte, n: Int) -> Int
+extern fn y_fs_modified(p: *Byte, n: Int) -> Int
+extern fn y_fs_op(op: Int, p: *Byte, n: Int) -> Int
+extern fn y_fs_op2(op: Int, a: *Byte, an: Int, b: *Byte, bn: Int) -> Int
+extern fn y_fs_list(p: *Byte, n: Int, out: *String) -> Int
+extern fn y_utf8_valid(p: *Byte, n: Int) -> Int
+
+fn check(code: Int, path: &String) -> ()! {
+    if code < 0 { fail("{path}: {last_os_error()}") } else { Ok(()) }
+}
+
+/// Dosyayı UTF-8 metin olarak okur.
+pub fn read(path: &String) -> String! {
+    var s = ""
+    check(unsafe { y_fs_read(path.as_ptr(), path.len(), ptr_of(&s)) }, path)?
+    if unsafe { y_utf8_valid(s.as_ptr(), s.len()) } == 0 { return fail("{path}: UTF-8 metin değil (read_bytes kullanın)") }
+    Ok(s)
+}
+pub fn read_bytes(path: &String) -> List[Byte]! {
+    var s = ""
+    check(unsafe { y_fs_read(path.as_ptr(), path.len(), ptr_of(&s)) }, path)?
+    Ok(s.bytes())
+}
+pub fn read_lines(path: &String) -> List[String]! { Ok(read(path)?.lines()) }
+/// Dosyayı oluşturur ya da üzerine yazar.
+pub fn write(path: &String, text: &String) -> ()! {
+    check(unsafe { y_fs_write(path.as_ptr(), path.len(), text.as_ptr(), text.len(), 0) }, path)
+}
+pub fn write_bytes(path: &String, data: &List[Byte]) -> ()! {
+    let p = if data.is_empty() { null() } else { ptr_of(&data[0]) }
+    check(unsafe { y_fs_write(path.as_ptr(), path.len(), p, data.len(), 0) }, path)
+}
+/// Dosyanın sonuna ekler; yoksa oluşturur.
+pub fn append(path: &String, text: &String) -> ()! {
+    check(unsafe { y_fs_write(path.as_ptr(), path.len(), text.as_ptr(), text.len(), 1) }, path)
+}
+pub fn exists(path: &String) -> Bool { unsafe { y_fs_kind(path.as_ptr(), path.len()) } != 0 }
+pub fn is_file(path: &String) -> Bool { unsafe { y_fs_kind(path.as_ptr(), path.len()) } == 1 }
+pub fn is_dir(path: &String) -> Bool { unsafe { y_fs_kind(path.as_ptr(), path.len()) } == 2 }
+/// Bayt cinsinden boyut.
+pub fn size(path: &String) -> Int! {
+    let n = unsafe { y_fs_size(path.as_ptr(), path.len()) }
+    check(n, path)?
+    Ok(n)
+}
+/// Son değişiklik (1970'ten beri milisaniye).
+pub fn modified(path: &String) -> Int! {
+    let n = unsafe { y_fs_modified(path.as_ptr(), path.len()) }
+    check(n, path)?
+    Ok(n)
+}
+pub fn remove(path: &String) -> ()! { check(unsafe { y_fs_op(0, path.as_ptr(), path.len()) }, path) }
+/// Klasörü, eksik üst klasörleriyle oluşturur.
+pub fn create_dir(path: &String) -> ()! { check(unsafe { y_fs_op(1, path.as_ptr(), path.len()) }, path) }
+/// Boş klasörü siler.
+pub fn remove_dir(path: &String) -> ()! { check(unsafe { y_fs_op(2, path.as_ptr(), path.len()) }, path) }
+/// Klasörü tüm içeriğiyle siler. Geri alınamaz.
+pub fn remove_dir_all(path: &String) -> ()! { check(unsafe { y_fs_op(3, path.as_ptr(), path.len()) }, path) }
+pub fn rename(from: &String, to: &String) -> ()! {
+    check(unsafe { y_fs_op2(0, from.as_ptr(), from.len(), to.as_ptr(), to.len()) }, from)
+}
+pub fn copy(from: &String, to: &String) -> ()! {
+    check(unsafe { y_fs_op2(1, from.as_ptr(), from.len(), to.as_ptr(), to.len()) }, from)
+}
+/// Klasördeki girdi adları (sıralı).
+pub fn list_dir(path: &String) -> List[String]! {
+    var s = ""
+    check(unsafe { y_fs_list(path.as_ptr(), path.len(), ptr_of(&s)) }, path)?
+    Ok(if s.is_empty() { [] } else { s.split("\0") })
+}
+/// Yol parçalarını '/' ile birleştirir.
+pub fn join(a: &String, b: &String) -> String {
+    if b.starts_with("/") or a.is_empty() { b.clone() } else if a.ends_with("/") { a + b } else { "{a}/{b}" }
+}
+/// Yolun son parçası.
+pub fn file_name(path: &String) -> String { path.split("/").pop().unwrap_or("") }
+/// Uzantı (noktasız); yoksa None.
+pub fn extension(path: &String) -> String? {
+    let parts = file_name(path).split(".")
+    if parts.len() < 2 or parts[0].is_empty() and parts.len() == 2 { None } else { parts.last().cloned() }
+}

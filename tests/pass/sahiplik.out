@@ -1,0 +1,89 @@
+# kapsam sırası
+son
+- b
+- a
+# koşullu taşıma
+consume x0
+- x0
+kaldı
+- x1
+# kısmi taşıma
+consume pa
+- pa
+ara
+- pb
+# alanı yeniden doldur
+consume p1
+- p1
+ara
+- p2
+- p3
+- p4
+# match taşıma
+consume 1
+- 1
+- 2a
+consume 2b
+- 2b
+sıfır
+# match ödünç
+bak ref
+hâlâ var
+- ref
+# erken dönüş
+- early-x
+early-x early-y
+- early-y
+- early-x
+3
+# listeden çıkış
+- k1
+- k3
+dönen k2
+- k2
+# atama eskisini bırakır
+- eski
+yeni
+- yeni
+# döngü break
+- dgn
+7
+# bağlı liste
+43210
+# kapanışlar
+- own
+içeride own
+4
+3
+10
+- kutu
+11
+# dyn
+kedi: ben kedi
+köpek karabaş: hav
+- karabaş
+# demet ve swap
+t2 t1
+- t2
+- t1
+# replace/take
+true true
+- o
+- o2
+# let-else ve ?
+Some(42) None None
+# geçiciler
+7
+- geçici
+# Shared
+2 ortak
+1
+- ortak
+# struct güncelleme
+yeni a gb
+- yeni a
+- gb
+- ga
+son
+- shown
+--- çıkış 0

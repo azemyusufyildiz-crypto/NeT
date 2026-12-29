@@ -1,0 +1,42 @@
+use std.{net, task, thread}
+use std.net.{AsyncListener, AsyncConnection}
+async fn yanki(c: AsyncConnection) -> ()! {
+    while let Some(l) = (await c.read_line())? { (await c.write("> {l}\n"))? }
+    Ok(())
+}
+async fn sunucu(l: AsyncListener) -> ()! {
+    loop {
+        let c = (await l.accept())?
+        task.spawn(yanki(c))
+    }
+}
+async fn istemci(port: Int, i: Int) -> String! {
+    let c = (await AsyncConnection.open("127.0.0.1", port))?
+    (await c.write("selam {i}\nikinci"))?
+    let a = (await c.read_line())?.unwrap()
+    await task.sleep(20)
+    c.finish()?
+    let b = (await c.read_line())?.unwrap()
+    Ok("{a} {b}")
+}
+async fn main() -> ()! {
+    let l = AsyncListener.bind("127.0.0.1", 0)?
+    let port = l.port()?
+    let s = task.spawn(sunucu(l))
+    let r = await task.all((0..50).map(|i| istemci(port, i)).collect())
+    for x in r[0..3] { print(x) }
+    print(r.iter().all(|x| x.is_ok()))
+    let c = (await AsyncConnection.open("127.0.0.1", port))?
+    print((await task.timeout(30, c.read_line())).is_none())
+    await c.write("yarım ")?; (await c.write("satır\n"))?
+    print((await c.read_line())?)
+    let t = task.spawn(istemci(port, 7)); print((await t.join())?)
+    print(await task.blocking(|| (1..=10).sum()))
+    print((await net.http_get_async("http://127.0.0.1:1/")).is_err())
+    drop(s)
+    let big = "x".repeat(900000)
+    let (a, b) = await task.both(c.write(big + "\n"), c.read_line())
+    a?
+    print(b?.unwrap().len())
+    Ok(())
+}

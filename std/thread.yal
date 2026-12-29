@@ -1,0 +1,422 @@
+/// İş parçacıkları ve eşzamanlılık araçları.
+extern fn y_thread_spawn(f: *Fn()) -> *Byte
+extern fn y_thread_join(h: *Byte)
+extern fn y_thread_detach(h: *Byte)
+extern fn y_cpu_count() -> Int
+extern fn y_sleep_ms(ms: Int)
+extern fn y_lock_new() -> *Byte
+extern fn y_lock_free(l: *Byte)
+extern fn y_lock(l: *Byte)
+extern fn y_try_lock(l: *Byte) -> Int
+extern fn y_unlock(l: *Byte)
+extern fn y_lock_wait(l: *Byte)
+extern fn y_lock_notify(l: *Byte)
+
+/// Çalışan iş parçacığı; `join` ile sonucu alınır. Bırakılırsa arka planda sürer.
+pub struct Thread[T] { handle: *Byte, slot: Shared[Mutex[T?]] }
+unsafe impl[T: Send] Send for Thread[T] {}
+
+/// Yeni iş parçacığı başlatır. Kapanış yalnızca sahipli değer taşıyabilir (`move`).
+pub fn spawn[T: Send, F: FnOnce() -> T + Send](f: F) -> Thread[T] {
+    let slot = Shared.new(Mutex.new(None))
+    let out = slot.clone()
+    var job = Some(f)
+    let run: Fn() = move || {
+        if let Some(g) = job.take() {
+            let r = g()
+            *out.lock() = Some(r)
+        }
+    }
+    unsafe {
+        let p: *Fn() = ptr_cast(malloc(16))
+        ptr_write(p, run)
+        let handle = y_thread_spawn(p)
+        if addr(handle) == 0 { panic("iş parçacığı başlatılamadı: {last_os_error()}") }
+        Thread { handle, slot }
+    }
+}
+impl[T] Thread[T] {
+    /// Bitmesini bekler ve sonucu döndürür.
+    pub fn join(self) -> T {
+        var me = self
+        unsafe { y_thread_join(me.handle) }
+        me.handle = null()
+        let r = me.slot.lock().take()
+        r.unwrap()
+    }
+}
+impl[T] Drop for Thread[T] {
+    fn drop(&mut self) { if addr(self.handle) != 0 { unsafe { y_thread_detach(self.handle) } } }
+}
+
+pub fn cpu_count() -> Int { unsafe { y_cpu_count() } }
+pub fn sleep(ms: Int) { unsafe { y_sleep_ms(ms) } }
+
+/// Karşılıklı dışlama kilidi. Değere yalnızca `lock()` ile erişilir.
+pub struct Mutex[T] { raw: *Byte, value: *T }
+unsafe impl[T: Send] Send for Mutex[T] {}
+impl[T] Mutex[T] {
+    pub fn new(value: T) -> Mutex[T] { Mutex { raw: unsafe { y_lock_new() }, value: Box.new(value).leak() } }
+    /// Kilidi alır; dönen koruyucu kapsamdan çıkınca kilit bırakılır.
+    pub fn lock(&self) -> Guard[T] {
+        unsafe { y_lock(self.raw) }
+        Guard { m: self }
+    }
+    pub fn try_lock(&self) -> Option[Guard[T]] {
+        if unsafe { y_try_lock(self.raw) } == 1 { Some(Guard { m: self }) } else { None }
+    }
+}
+impl[T] Drop for Mutex[T] {
+    fn drop(&mut self) {
+        unsafe {
+            y_lock_free(self.raw)
+            drop_in_place(self.value)
+            free(ptr_cast(self.value))
+        }
+    }
+}
+pub struct Guard[T] { m: &Mutex[T] }
+impl[T] Guard[T] {
+    /// Kilidi bırakıp `notify` bekler, sonra kilidi geri alır.
+    pub fn wait(&mut self) { unsafe { y_lock_wait(self.m.raw) } }
+    /// Bu kilitte bekleyenleri uyandırır.
+    pub fn notify(&self) { unsafe { y_lock_notify(self.m.raw) } }
+}
+impl[T] Deref[T] for Guard[T] { fn deref(&self) -> &T { unsafe { &*self.m.value } } }
+impl[T] DerefMut[T] for Guard[T] { fn deref_mut(&mut self) -> &mut T { unsafe { &mut *self.m.value } } }
+impl[T] Drop for Guard[T] { fn drop(&mut self) { unsafe { y_unlock(self.m.raw) } } }
+
+struct Queue[T] { items: List[T], out: List[T], senders: Int }
+/// Kanalın gönderen ucu; çoğaltılabilir.
+pub struct Sender[T] { q: Shared[Mutex[Queue[T]]] }
+/// Kanalın alan ucu.
+pub struct Receiver[T] { q: Shared[Mutex[Queue[T]]] }
+
+/// İş parçacıkları arasında sınırsız kuyruk.
+pub fn channel[T]() -> (Sender[T], Receiver[T]) {
+    let q = Shared.new(Mutex.new(Queue { items: List.new(), out: List.new(), senders: 1 }))
+    (Sender { q: q.clone() }, Receiver { q })
+}
+impl[T] Sender[T] {
+    pub fn send(&self, value: T) {
+        var g = self.q.lock()
+        g.items.push(value)
+        g.notify()
+    }
+}
+impl[T] Clone for Sender[T] {
+    fn clone(&self) -> Self {
+        self.q.lock().senders += 1
+        Sender { q: self.q.clone() }
+    }
+}
+impl[T] Drop for Sender[T] {
+    fn drop(&mut self) {
+        var g = self.q.lock()
+        g.senders -= 1
+        g.notify()
+    }
+}
+impl[T] Receiver[T] {
+    /// Sıradaki değer; tüm göndericiler kapandıysa None. Gerekirse bekler.
+    pub fn receive(&self) -> T? {
+        var g = self.q.lock()
+        loop {
+            if let Some(x) = pop_front(&mut *g) { return Some(x) }
+            if g.senders == 0 { return None }
+            g.wait()
+        }
+    }
+    /// Beklemeden dener.
+    pub fn try_receive(&self) -> T? { pop_front(&mut *self.q.lock()) }
+}
+fn pop_front[T](q: &mut Queue[T]) -> T? {
+    // `out` boşalınca `items` ters çevrilip ona aktarılır: amortize O(1).
+    if q.out.is_empty() {
+        swap(&mut q.items, &mut q.out)
+        q.out.reverse()
+    }
+    q.out.pop()
+}
+impl[T] Iterator[T] for Receiver[T] { fn next(&mut self) -> T? { self.receive() } }
+
+/// Kilitsiz, iş parçacığı güvenli sayaç.
+pub struct Atomic { p: *Int }
+unsafe impl Send for Atomic {}
+impl Atomic {
+    pub fn new(n: Int) -> Atomic { Atomic { p: Box.new(n).leak() } }
+    /// Ekler, eski değeri döndürür.
+    pub fn add(&self, n: Int) -> Int { unsafe { atomic_add(self.p, n) } }
+    pub fn load(&self) -> Int { unsafe { atomic_load(self.p) } }
+    pub fn store(&self, n: Int) { unsafe { atomic_store(self.p, n) } }
+    /// Değer `old` ise `new` yazar; başarılıysa true.
+    pub fn swap_if(&self, old: Int, new: Int) -> Bool { unsafe { atomic_cas(self.p, old, new) } }
+}
+impl Drop for Atomic { fn drop(&mut self) { unsafe { free(ptr_cast(self.p)) } } }
+
+/// `scope` içinde iş parçacığı açmaya yarar.
+pub struct Scope { handles: Mutex[List[*Byte]], life: Option[&Int] }
+
+struct Carry[T, F] { job: *F, slot: Shared[Mutex[T?]] }
+// Güvenli: `scope`, bütün iş parçacıkları bitmeden dönmez; ömürleri ödünç denetleyicisi sınar.
+unsafe impl[T, F] Send for Carry[T, F] {}
+
+/// Kapsam içinde başlatılan iş parçacığı.
+pub struct ScopedThread[T] { slot: Shared[Mutex[T?]] }
+
+/// Kapsam: içinde `s.spawn` ile açılan iş parçacıkları çevredeki değişkenleri ödünç alabilir.
+/// Hepsi bitmeden dönmez.
+pub fn scope[R, F: FnOnce(&Scope) -> R](f: F) -> R {
+    let s = Scope { handles: Mutex.new([]), life: None }
+    let r = f(&s)
+    // İçteki bir iş parçacığı yenisini açamaz (`Scope` Send değildir), liste artık büyümez.
+    for h in s.handles.lock().iter() { unsafe { y_thread_join(*h) } }
+    r
+}
+impl Scope {
+    /// Kapanıştaki referanslar kapsamdan uzun yaşamalıdır.
+    pub fn spawn[T: SendRef, F: FnOnce() -> T + SendRef](&self, f: F) -> ScopedThread[T] {
+        let slot = Shared.new(Mutex.new(None))
+        let c = Carry { job: Box.new(f).leak(), slot: slot.clone() }
+        let run: Fn() = move || {
+            unsafe {
+                let g = ptr_read(c.job)
+                free_box(c.job)
+                let r = g()
+                var o = c.slot.lock()
+                *o = Some(r)
+                o.notify()
+            }
+        }
+        unsafe {
+            let p: *Fn() = ptr_cast(malloc(16))
+            ptr_write(p, run)
+            let h = y_thread_spawn(p)
+            if addr(h) == 0 { panic("iş parçacığı başlatılamadı: {last_os_error()}") }
+            self.handles.lock().push(h)
+        }
+        ScopedThread { slot }
+    }
+}
+unsafe fn free_box[T](p: *T) { if size_of(p) > 0 { free(ptr_cast(p)) } }
+impl[T] ScopedThread[T] {
+    /// Bitmesini bekler ve sonucu döndürür.
+    pub fn join(self) -> T {
+        var g = self.slot.lock()
+        loop {
+            if let Some(r) = g.take() { return r }
+            g.wait()
+        }
+    }
+}
+
+/// Birden çok çekirdekte işlenen dizi: `liste.par_iter()`, `(0..n).par_iter()`.
+/// Kapanışlar her iş parçacığına kopyalanır; dışarıyı değiştiren kapanış derlenmez.
+pub trait ParIterator[T] {
+    fn par_len(&self) -> Int
+    /// [from, to) aralığındaki elemanları sırayla `g`ye verir.
+    fn feed[G: Fn(T)](&self, from: Int, to: Int, g: G)
+    fn map[U, F: Fn(T) -> U + Copy + SendRef](self, f: F) -> ParMapped[Self, F] { ParMapped { it: self, f } }
+    fn filter[F: Fn(&T) -> Bool + Copy + SendRef](self, f: F) -> ParFiltered[Self, F] { ParFiltered { it: self, f } }
+}
+pub struct ParSlice[T] with Copy { s: &[T] }
+impl[T] ParIterator[&T] for ParSlice[T] {
+    fn par_len(&self) -> Int { self.s.len() }
+    fn feed[G: Fn(&T)](&self, from: Int, to: Int, g: G) { for i in from..to { g(&self.s[i]) } }
+}
+pub struct ParRange with Copy { start: Int, end: Int }
+impl ParIterator[Int] for ParRange {
+    fn par_len(&self) -> Int { (self.end - self.start).max(0) }
+    fn feed[G: Fn(Int)](&self, from: Int, to: Int, g: G) { for i in from..to { g(self.start + i) } }
+}
+pub struct ParMapped[I, F] with Copy { it: I, f: F }
+impl[T, U, I: ParIterator[T], F: Fn(T) -> U + Copy] ParIterator[U] for ParMapped[I, F] {
+    fn par_len(&self) -> Int { self.it.par_len() }
+    fn feed[G: Fn(U)](&self, from: Int, to: Int, g: G) {
+        let f = self.f
+        self.it.feed(from, to, |x| g(f(x)))
+    }
+}
+pub struct ParFiltered[I, F] with Copy { it: I, f: F }
+impl[T, I: ParIterator[T], F: Fn(&T) -> Bool + Copy] ParIterator[T] for ParFiltered[I, F] {
+    fn par_len(&self) -> Int { self.it.par_len() }
+    fn feed[G: Fn(T)](&self, from: Int, to: Int, g: G) {
+        let f = self.f
+        self.it.feed(from, to, |x| { if f(&x) { g(x) } })
+    }
+}
+impl[T: SendRef] &[T] { pub fn par_iter(self) -> ParSlice[T] { ParSlice { s: self } } }
+impl[T: SendRef] List[T] { pub fn par_iter(&self) -> ParSlice[T] { ParSlice { s: self.as_slice() } } }
+impl Range { pub fn par_iter(self) -> ParRange { ParRange { start: self.start, end: self.end } } }
+impl RangeInclusive { pub fn par_iter(self) -> ParRange { ParRange { start: self.start, end: self.end + 1 } } }
+
+/// [0, n) aralığını parçalayıp çekirdeklere dağıtır. Parça sayısı çekirdekten çoktur ki
+/// işi erken biten boş durmasın. Sonuçlar parça sırasındadır.
+fn par_run[R: SendRef, W: Fn(Int, Int) -> R + Copy + SendRef](n: Int, w: W) -> List[R] {
+    let k = cpu_count().min(n)
+    if k <= 1 { return [w(0, n)] }
+    let parts = n.min(k * 8)
+    let next = Atomic.new(0)
+    let next = &next
+    let work = move || {
+        var out = []
+        loop {
+            let i = next.add(1)
+            if i >= parts { return out }
+            out.push((i, w(part_at(n, parts, i), part_at(n, parts, i + 1))))
+        }
+    }
+    var all = scope(|s| {
+        let hs = (1..k).map(|_| s.spawn(work)).collect()
+        var all = work()
+        for h in hs.into_iter() { for x in h.join().into_iter() { all.push(x) } }
+        all
+    })
+    all.sort_by_key(|x| x.0)
+    all.into_iter().map(|x| x.1).collect()
+}
+fn part_at(n: Int, parts: Int, i: Int) -> Int { n / parts * i + (n % parts).min(i) }
+
+/// Paralel dizilerin sonuç metotları.
+pub trait ParRun[T] {
+    /// Sonuçlar özgün sıradadır.
+    fn collect(self) -> List[T]
+    fn for_each[F: Fn(T) + Copy + SendRef](self, f: F)
+    fn count(self) -> Int
+    fn any[F: Fn(T) -> Bool + Copy + SendRef](self, f: F) -> Bool
+    fn all[F: Fn(T) -> Bool + Copy + SendRef](self, f: F) -> Bool
+}
+impl[T: SendRef, I: ParIterator[T] + Copy + SendRef] ParRun[T] for I {
+    fn collect(self) -> List[T] {
+        var out = List.new()
+        for l in par_run(self.par_len(), move |a, b| {
+            var l = List.new()
+            self.feed(a, b, |x| l.push(x))
+            l
+        }).into_iter() { for x in l.into_iter() { out.push(x) } }
+        out
+    }
+    fn for_each[F: Fn(T) + Copy + SendRef](self, f: F) { _ = par_run(self.par_len(), move |a, b| self.feed(a, b, |x| f(x))) }
+    fn count(self) -> Int {
+        par_run(self.par_len(), move |a, b| {
+            var n = 0
+            self.feed(a, b, |_x| { n += 1 })
+            n
+        }).iter().sum()
+    }
+    fn any[F: Fn(T) -> Bool + Copy + SendRef](self, f: F) -> Bool {
+        par_run(self.par_len(), move |a, b| {
+            var r = false
+            self.feed(a, b, |x| { if not r and f(x) { r = true } })
+            r
+        }).iter().any(|x| *x)
+    }
+    fn all[F: Fn(T) -> Bool + Copy + SendRef](self, f: F) -> Bool { not self.any(move |x| not f(x)) }
+}
+pub trait ParReduce[T] {
+    /// `f` birleşmeli, `init` etkisiz eleman olmalıdır (toplama için 0, çarpma için 1).
+    fn reduce[F: Fn(T, T) -> T + Copy + SendRef](self, init: T, f: F) -> T
+}
+impl[T: SendRef + Clone, I: ParIterator[T] + Copy + SendRef] ParReduce[T] for I {
+    fn reduce[F: Fn(T, T) -> T + Copy + SendRef](self, init: T, f: F) -> T {
+        let zero = &init
+        let l = par_run(self.par_len(), move |a, b| {
+            var acc = Some(zero.clone())
+            self.feed(a, b, |x| { acc = Some(f(acc.take().unwrap(), x)) })
+            acc.unwrap()
+        })
+        l.into_iter().fold(zero.clone(), |a, b| f(a, b))
+    }
+}
+pub trait ParSum[N] { fn sum(self) -> N }
+impl[N: SendRef + Add, T: SendRef + Summable[N], I: ParIterator[T] + Copy + SendRef] ParSum[N] for I {
+    fn sum(self) -> N {
+        let l = par_run(self.par_len(), move |a, b| {
+            var acc = Some(T.zero())
+            self.feed(a, b, |x| { acc = Some(x.add_to(acc.take().unwrap())) })
+            acc.unwrap()
+        })
+        var r = T.zero()
+        for x in l.into_iter() { r = r + x }
+        r
+    }
+}
+pub trait ParMinMax[T] {
+    fn min(self) -> T?
+    fn max(self) -> T?
+}
+impl[T: SendRef + Ord, I: ParIterator[T] + Copy + SendRef] ParMinMax[T] for I {
+    fn min(self) -> T? { par_best(self, -1) }
+    fn max(self) -> T? { par_best(self, 1) }
+}
+fn par_best[T: SendRef + Ord, I: ParIterator[T] + Copy + SendRef](it: I, sign: Int) -> T? {
+    var best: T? = None
+    for x in par_run(it.par_len(), move |a, b| {
+        var best: T? = None
+        it.feed(a, b, |x| { if better(&best, &x, sign) { best = Some(x) } })
+        best
+    }).into_iter() {
+        if let Some(x) = x { if better(&best, &x, sign) { best = Some(x) } }
+    }
+    best
+}
+fn better[T: Ord](best: &Option[T], x: &T, sign: Int) -> Bool {
+    match best { Some(b) => x.cmp(b).sign() == sign, None => true }
+}
+
+impl[T: SendRef] &mut [T] {
+    /// Her elemanı paralel olarak yerinde değiştirir.
+    pub fn par_each_mut[F: Fn(&mut T) + Copy + SendRef](self, f: F) { par_each(self, cpu_count(), f) }
+    /// Kararlı paralel sıralama.
+    pub fn par_sort_by[F: Fn(&T, &T) -> Int + Copy + SendRef](self, f: F) { par_merge(self, cpu_count(), f) }
+}
+impl[T: SendRef + Ord] &mut [T] { pub fn par_sort(self) { self.par_sort_by(|a, b| a.cmp(b)) } }
+impl[T: SendRef] List[T] {
+    pub fn par_each_mut[F: Fn(&mut T) + Copy + SendRef](&mut self, f: F) { self.as_slice_mut().par_each_mut(f) }
+    pub fn par_sort_by[F: Fn(&T, &T) -> Int + Copy + SendRef](&mut self, f: F) { self.as_slice_mut().par_sort_by(f) }
+}
+impl[T: SendRef + Ord] List[T] { pub fn par_sort(&mut self) { self.as_slice_mut().par_sort() } }
+
+fn par_each[T: SendRef, F: Fn(&mut T) + Copy + SendRef](s: &mut [T], jobs: Int, f: F) {
+    if jobs <= 1 or s.len() < 2 {
+        for x in s { f(x) }
+        return
+    }
+    let n = s.len()
+    let (a, b) = s.split_at_mut(n / 2)
+    scope(|sc| {
+        sc.spawn(|| par_each(a, jobs / 2, f))
+        par_each(b, jobs - jobs / 2, f)
+    })
+}
+fn par_merge[T: SendRef, F: Fn(&T, &T) -> Int + Copy + SendRef](s: &mut [T], jobs: Int, f: F) {
+    let n = s.len()
+    if jobs <= 1 or n < 2048 { return s.sort_by(f) }
+    let mid = n / 2
+    let base: *T = ptr_of(&s[0])
+    {
+        let (a, b) = s.split_at_mut(mid)
+        scope(|sc| {
+            sc.spawn(|| par_merge(a, jobs / 2, f))
+            par_merge(b, jobs - jobs / 2, f)
+        })
+    }
+    // Sol yarı tampona alınır, iki yarı yerine birleştirilir.
+    unsafe {
+        let buf: *T = ptr_cast(malloc((size_of(base) * mid).max(1)))
+        if addr(buf) == 0 { panic("bellek yetersiz") }
+        ptr_copy(buf, base, mid)
+        var (i, j, k) = (0, mid, 0)
+        while i < mid {
+            if j < n and f(&*ptr_offset(base, j), &*ptr_offset(buf, i)) < 0 {
+                ptr_copy(ptr_offset(base, k), ptr_offset(base, j), 1)
+                j += 1
+            } else {
+                ptr_copy(ptr_offset(base, k), ptr_offset(buf, i), 1)
+                i += 1
+            }
+            k += 1
+        }
+        free(ptr_cast(buf))
+    }
+}

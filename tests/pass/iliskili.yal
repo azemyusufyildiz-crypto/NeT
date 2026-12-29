@@ -1,0 +1,47 @@
+trait Kap {
+    type Oge: Show
+    fn al(&self, i: Int) -> Self.Oge
+    fn boy(&self) -> Int
+    fn ilk(&self) -> Self.Oge { self.al(0) }
+}
+struct Kare { n: Int }
+impl Kap for Kare { type Oge = Int
+    fn al(&self, i: Int) -> Int { i * i }  fn boy(&self) -> Int { self.n } }
+struct Ad { l: List[String] }
+impl Kap for Ad { type Oge = String
+    fn al(&self, i: Int) -> Self.Oge { self.l[i].clone() }
+    fn boy(&self) -> Int { self.l.len() } }
+struct Ters[K] { ic: K }
+impl[K: Kap] Kap for Ters[K] { type Oge = K.Oge
+    fn al(&self, i: Int) -> K.Oge { self.ic.al(self.ic.boy() - 1 - i) }
+    fn boy(&self) -> Int { self.ic.boy() } }
+fn hepsi[K: Kap](k: &K) -> List[K.Oge] { (0..k.boy()).map(|i| k.al(i)).collect() }
+fn yaz[K: Kap](k: &K) { for x in hepsi(k) { print(x) } }
+fn topla[K: Kap[Oge = Int]](k: &K) -> Int { hepsi(k).iter().sum() }
+fn cift[A: Kap, B: Kap[Oge = A.Oge]](a: &A, b: &B) -> List[A.Oge] { [a.ilk(), b.ilk()] }
+impl[K: Kap] Ters[K] { fn son(&self) -> K.Oge { self.ic.al(self.ic.boy() - 1) } }
+trait Kap2 { type Oge  fn al(&self) -> Self.Oge }
+trait Alt: Kap2[Oge = Self.Ic] { type Ic: Default + Show
+  fn iki(&self) -> (Self.Ic, Self.Ic) { (self.al(), Self.Ic.default()) } }
+struct A2 { n: Int }
+impl Kap2 for A2 { type Oge = Int  fn al(&self) -> Int { self.n } }
+impl Alt for A2 { type Ic = Int }
+struct R { s: &String }
+impl Kap2 for R { type Oge = &String  fn al(&self) -> &String { self.s } }
+fn g[T: Alt](t: &T) { let (a, b) = t.iki(); print("{a} {b}"); let z: T.Ic = T.Ic.default(); print(z) }
+fn h[T: Kap2](t: &T) -> T.Oge { t.al() }
+struct Yigin[T] { v: List[T] }
+trait Koleksiyon { type Eleman  fn ekle(&mut self, x: Self.Eleman)  fn bos() -> Self }
+impl[T] Koleksiyon for Yigin[T] { type Eleman = T  fn ekle(&mut self, x: T) { self.v.push(x) }  fn bos() -> Self { Yigin { v: [] } } }
+fn doldur[K: Koleksiyon, I: Iterator[K.Eleman]](it: I) -> K { var k = K.bos(); for x in it { k.ekle(x) }; k }
+fn main() {
+    print(topla(Kare { n: 4 }))
+    print(topla(Ters { ic: Kare { n: 3 } }))
+    yaz(Ters { ic: Ad { l: ["a", "b"] } })
+    print(cift(Kare { n: 2 }, Ters { ic: Kare { n: 3 } }))
+    print(Ters { ic: Ad { l: ["x", "y"] } }.son())
+    let d: List[dyn Kap[Oge = Int]] = [Kare { n: 3 }, Ters { ic: Kare { n: 5 } }]
+    for k in d { print(k.ilk()) }
+g(A2 { n: 7 }); let s = "ref" + "!"; let r = R { s: &s }; print(h(&r))
+  let y: Yigin[Int] = doldur(1..4); print(y.v)
+}

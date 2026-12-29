@@ -1,0 +1,31 @@
+use std.thread
+fn main() {
+    var l = [5, 3, 8, 1, 9, 2]
+    let ad = "dış" + "!"
+    var n = 0
+    thread.scope(|s| {
+        let (a, b) = (&mut l[0..6]).split_at_mut(3)
+        s.spawn(|| a.sort())
+        s.spawn(|| b.sort())
+        s.spawn(|| { n += ad.len() })
+        for i in 0..3 { s.spawn(|| { if i > 5 { print("{ad}{i}") } }) }
+    })
+    print(l); print(n); print(ad)
+    let t = thread.scope(|s| { let h = s.spawn(|| l.iter().sum()); let k = s.spawn(|| l.iter().max()); (h.join(), k.join()) })
+    print(t)
+    let r: &Int = thread.scope(|s| s.spawn(|| l.iter().max().unwrap()).join())
+    print(r)
+    let h = thread.scope(|s| s.spawn(|| ad.clone()))
+    print(h.join())
+    print(l.par_iter().map(|x| x * x).sum())
+    print((0..100000).par_iter().filter(|x| x % 7 == 0).count())
+    print(l.par_iter().map(|x| "{ad}{x}").collect())
+    print((1..=10).par_iter().map(|x| x as Float).sum())
+    print(((0..1000).par_iter().map(|x| x * 37 % 1001).max(), l.par_iter().any(|x| *x == 8), l.par_iter().all(|x| *x > 1)))
+    print((1..=20).par_iter().reduce(1, |a, b| a * b))
+    l.par_iter().for_each(|x| { if *x > 99 { print(x) } })
+    (&mut l[1..5]).par_each_mut(|x| { *x *= 10 }); print(l)
+    var big = (0..100000).map(|i| (i * 7919) % 100003).collect(); big.par_sort()
+    print((big[0], big[99999], big.windows(2).all(|w| w[0] <= w[1])))
+    var e: List[Int] = []; e.par_sort(); print((e.par_iter().sum(), e.par_iter().max()))
+}

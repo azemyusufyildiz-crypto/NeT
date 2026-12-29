@@ -1,0 +1,58 @@
+/// Sözde rastgele sayılar (xoshiro256**). Kriptografi için `secure_int` kullanın.
+extern fn y_entropy() -> Int
+
+pub struct Random { s: [U64; 4] }
+impl Random {
+    /// İşletim sisteminden tohumlanır.
+    pub fn new() -> Random { Random.seeded(unsafe { y_entropy() }) }
+    /// Aynı tohum hep aynı diziyi üretir.
+    pub fn seeded(seed: Int) -> Random {
+        var x = seed as U64
+        var s = [0 as U64; 4]
+        for i in 0..4 {
+            x = x.wrapping_add(0x9E3779B97F4A7C15)
+            var z = x
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9)
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB)
+            s[i] = z ^ (z >> 31)
+        }
+        Random { s }
+    }
+    pub fn bits(&mut self) -> U64 {
+        let r = rotl(self.s[1].wrapping_mul(5), 7).wrapping_mul(9)
+        let t = self.s[1] << 17
+        self.s[2] ^= self.s[0]
+        self.s[3] ^= self.s[1]
+        self.s[1] ^= self.s[2]
+        self.s[0] ^= self.s[3]
+        self.s[2] ^= t
+        self.s[3] = rotl(self.s[3], 45)
+        r
+    }
+    /// [low, high) aralığında yansız tamsayı.
+    @track
+    pub fn int(&mut self, low: Int, high: Int) -> Int {
+        if low >= high { panic("boş rastgele aralık: {low}..{high}") }
+        let n = (high as U64).wrapping_sub(low as U64)
+        let limit = U64.max_value() - U64.max_value() % n
+        var x = self.bits()
+        while x >= limit { x = self.bits() }
+        low.wrapping_add((x % n) as Int)
+    }
+    /// [0, 1) aralığında.
+    pub fn float(&mut self) -> Float { (self.bits() >> 11) as Float / 9007199254740992.0 }
+    pub fn bool(&mut self) -> Bool { self.bits() >> 63 == 1 }
+    pub fn shuffle[T](&mut self, l: &mut List[T]) {
+        for i in (1..l.len()).rev() {
+            let j = self.int(0, i + 1)
+            l.swap(i, j)
+        }
+    }
+    /// Listeden rastgele bir eleman; liste boşsa None.
+    pub fn pick[T](&mut self, l: &List[T]) -> Option[&T] from l {
+        if l.is_empty() { None } else { l.get(self.int(0, l.len())) }
+    }
+}
+fn rotl(x: U64, k: Int) -> U64 { x << k | x >> (64 - k) }
+/// İşletim sisteminin güvenli kaynağından 64 bit.
+pub fn secure_int() -> Int { unsafe { y_entropy() } }

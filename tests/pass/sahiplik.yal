@@ -1,0 +1,82 @@
+struct D { n: String }
+impl Drop for D { fn drop(&mut self) { print("- {self.n}") } }
+fn d(n: String) -> D { D { n } }
+struct Pair { a: D, b: D }
+enum E { One(D), Two(D, D), Zero }
+fn consume(x: D) { print("consume {x.n}") }
+fn early(flag: Bool) -> Int {
+    let x = d("early-x")
+    if flag { return 1 }
+    let y = d("early-y")
+    print("{x.n} {y.n}")
+    2
+}
+fn ends(l: List[D]) -> D? { for x in l.into_iter() { if x.n == "k2" { return Some(x) } }; None }
+struct Node { v: Int, next: Option[Box[Node]] }
+fn call_once[F: FnOnce() -> String](f: F) -> String { f() }
+fn call_twice[F: Fn(Int) -> Int](f: F) -> Int { f(1) + f(2) }
+trait Animal { fn name(&self) -> String fn hello(&self) -> String { "ben {self.name()}" } }
+struct Cat {}
+struct Dog { d: D }
+impl Animal for Cat { fn name(&self) -> String { "kedi" } }
+impl Animal for Dog { fn name(&self) -> String { "köpek {self.d.n}" } fn hello(&self) -> String { "hav" } }
+fn swap_fields(var p: Pair) -> Pair { swap(&mut p.a, &mut p.b); p }
+
+fn main() {
+    print("# kapsam sırası")
+    { let _a = d("a"); let _b = d("b"); print("son") }
+    print("# koşullu taşıma")
+    for i in 0..2 { let x = d("x{i}"); if i == 0 { consume(x) } else { print("kaldı") } }
+    print("# kısmi taşıma")
+    { let p = Pair { a: d("pa"), b: d("pb") }; consume(p.a); print("ara") }
+    print("# alanı yeniden doldur")
+    { var p = Pair { a: d("p1"), b: d("p2") }; consume(p.a); p.a = d("p3"); print("ara"); p.b = d("p4") }
+    print("# match taşıma")
+    for e in [E.One(d("1")), E.Two(d("2a"), d("2b")), E.Zero].into_iter() {
+        match e { One(x) => consume(x), Two(_, y) => consume(y), Zero => print("sıfır") }
+    }
+    print("# match ödünç")
+    { let e = E.One(d("ref")); match &e { One(x) => print("bak {x.n}"), _ => {} }; print("hâlâ var") }
+    print("# erken dönüş")
+    print(early(true) + early(false))
+    print("# listeden çıkış")
+    { let r = ends([d("k1"), d("k2"), d("k3")]); print("dönen {r.as_ref().map(|x| x.n.clone()).unwrap()}") }
+    print("# atama eskisini bırakır")
+    { var x = d("eski"); x = d("yeni"); print(x.n) }
+    print("# döngü break")
+    let v = loop { let _t = d("dgn"); break 7 }
+    print(v)
+    print("# bağlı liste")
+    var head: Option[Box[Node]] = None
+    for i in 0..5 { head = Some(Box.new(Node { v: i, next: head })) }
+    var cur = &head
+    var sum = 0
+    while let Some(n) = cur { sum = sum * 10 + n.v; cur = &n.next }
+    print(sum)
+    print("# kapanışlar")
+    let own = d("own")
+    print(call_once(move || { let o = own; "içeride {o.n}" }))
+    var count = 0
+    print(call_twice(|x| { count += x; count }))
+    print(count)
+    let shown = d("shown")
+    { let f = || shown.n.len(); print(f() + f()) }
+    let boxed: Fn(Int) -> Int = { let z = d("kutu"); move |x| x + z.n.len() }
+    print(call_twice(boxed))
+    print("# dyn")
+    { let zoo: List[dyn Animal] = [Cat {}, Dog { d: d("karabaş") }]; for a in zoo { print("{a.name()}: {a.hello()}") } }
+    print("# demet ve swap")
+    { let (a, b) = (d("t1"), d("t2")); let p = swap_fields(Pair { a, b }); print("{p.a.n} {p.b.n}") }
+    print("# replace/take")
+    { var o = Some(d("o")); let t = o.take(); print("{o.is_none()} {t.is_some()}"); o = Some(d("o2")) }
+    print("# let-else ve ?")
+    let f = |s: &String| -> Int? { let Some((a, b)) = s.split_once("-") else { return None }; Some(a.to_int()? * b.to_int()?) }
+    print("{f("6-7")} {f("6")} {f("a-1")}")
+    print("# geçiciler")
+    print(d("geçici").n.len())
+    print("# Shared")
+    { let s = Shared.new(d("ortak")); let s2 = s.clone(); print("{s.count()} {s2.n}"); drop(s); print(s2.count()) }
+    print("# struct güncelleme")
+    { let p = Pair { a: d("ga"), b: d("gb") }; let q = Pair { a: d("yeni a"), ..p }; print("{q.a.n} {q.b.n}") }
+    print("son")
+}

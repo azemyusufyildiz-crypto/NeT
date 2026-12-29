@@ -1,0 +1,111 @@
+// Denetleyicinin gereksiz yere reddetmemesi gereken programlar.
+struct Parser { text: &String, pos: Int }
+impl Parser {
+    fn next_word(&mut self) -> String? {
+        let t = self.text
+        while self.pos < t.len() and t.byte_at(self.pos) == Some(32) { self.pos += 1 }
+        if self.pos >= t.len() { return None }
+        let start = self.pos
+        while self.pos < t.len() and t.byte_at(self.pos) != Some(32) { self.pos += 1 }
+        Some(t.slice(start, self.pos))
+    }
+    fn whole(&self) -> &String from Self { self.text }
+}
+struct Tree { root: Option[Box[TNode]] }
+struct TNode { key: Int, left: Tree, right: Tree }
+impl Tree {
+    fn new() -> Tree { Tree { root: None } }
+    fn insert(&mut self, key: Int) {
+        match &mut self.root {
+            None => { self.root = Some(Box.new(TNode { key, left: Tree.new(), right: Tree.new() })) }
+            Some(n) => if key < n.key { n.left.insert(key) } else { n.right.insert(key) }
+        }
+    }
+    fn walk(&self, out: &mut List[Int]) {
+        if let Some(n) = self.root { n.left.walk(out); out.push(n.key); n.right.walk(out) }
+    }
+    fn min(&self) -> Option[&Int] {
+        let n = match &self.root { Some(n) => n, None => return None }
+        match n.left.min() { Some(k) => Some(k), None => Some(&n.key) }
+    }
+}
+struct Stack[T] { items: List[T] }
+impl[T: Show] Stack[T] {
+    fn top(&mut self) -> Option[&mut T] { let n = self.items.len(); self.items.get_mut(n - 1) }
+}
+trait Shape { fn area(&self) -> Float }
+struct Sq { a: Float }
+impl Shape for Sq { fn area(&self) -> Float { self.a * self.a } }
+fn total[S: Shape](l: &List[S]) -> Float { l.iter().map(|s| s.area()).sum() }
+fn biggest(a: &List[Int], b: &List[Int]) -> &List[Int] { if a.len() >= b.len() { a } else { b } }
+fn pick(m: &mut Map[String, Int], k: String) -> &mut Int from m { m.get_or_insert(k, || 0) }
+macro max3(a, b, c) { { let x = a; let y = b; let z = c; if x > y and x > z { x } else if y > z { y } else { z } } }
+macro log(args...) { print([args].join(" ")) }
+
+fn main() {
+    let text = "bir  iki üç"
+    var p = Parser { text, pos: 0 }
+    let w = p.whole()
+    while let Some(x) = p.next_word() { write("<{x}>") }
+    print(w)
+    var t = Tree.new()
+    for k in [5, 2, 8, 1, 9, 3] { t.insert(*k) }
+    var out = []
+    t.walk(&mut out)
+    print("{out} {t.min()}")
+    // ödünç, son kullanımdan sonra biter
+    var v = [1, 2, 3]
+    let first = &v[0]
+    print(first)
+    v.push(4)
+    let n = v.len()
+    v[n - 1] += v[0]
+    v.push(v.len())
+    print(v)
+    // farklı alanlar aynı anda
+    var pair = (["a"], ["b"])
+    let (l, r) = (&mut pair.0, &mut pair.1)
+    l.push("x"); r.push("y"); l.append(["z"])
+    print(pair)
+    // koşullu yeniden ödünç
+    var s = Stack { items: ["ilk", "son"] }
+    if let Some(x) = s.top() { x.push("!") }
+    print(s.items)
+    print(total([Sq { a: 2.0 }, Sq { a: 1.0 }]))
+    let big = { let a = [1]; let b = [2, 3]; biggest(a, b).clone() }
+    print(big)
+    var m = Map.new()
+    *pick(&mut m, "a") += 5
+    *pick(&mut m, "a") += 1
+    m.insert("b", 1)
+    for (_, v) in &mut m { *v *= 2 }
+    print(m)
+    print(max3!(1, 7, 3) + max3!(9, 2, v.len()))
+    log!("a", "b", "c")
+    let names = ["x", "yy"]
+    let lens = names.iter().map(|s| (s, s.len())).collect()
+    print("{lens} {names}")
+    let longest = names.iter().fold(&names[0], |a, b| if b.len() > a.len() { b } else { a })
+    print(longest)
+    var counter = 0
+    var tick = || { counter += 1; counter }
+    tick(); tick()
+    print(counter)
+    var opt = Some(["q"])
+    if let Some(l) = &mut opt { l.push("w") }
+    print(opt)
+    var a = [0; 5]
+    for i in 0..a.len() { a[i] = i * i }
+    var sum = 0
+    for i in 0..5 { sum += a[i] }
+    print(sum)
+    let sorted = { var c = names.clone(); c.sort_by(|a, b| b.len() - a.len()); c }
+    print(sorted)
+    let label = match (sum % 2 == 0, longest.len()) { (true, 0..=1) => "a", (true, _) => "b", (false, n) if n > 5 => "c", _ => "d" }
+    print(label)
+    let nested = [[1, 2], [3]]
+    print(nested.iter().flat_map(|l| l.iter()).map(|x| x * 2).collect())
+    let c = 'ğ'
+    print(match c { 'a'..='z' => "ascii", 'ğ' | 'ş' => "türkçe", _ => "?" })
+    print(1.0 / 0.0)
+}

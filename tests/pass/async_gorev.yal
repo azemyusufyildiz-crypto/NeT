@@ -1,0 +1,17 @@
+use std.{task, thread, time}
+struct D { ad: String }
+impl Drop for D { fn drop(&mut self) { print("bırakıldı {self.ad}") } }
+async fn uzun(ad: String) { let _d = D { ad: ad }; await task.sleep(100000) }
+async fn ic() -> Int { let t = task.spawn(uzun("iç")); await task.sleep(1); drop(t); 5 }
+async fn say(n: Int) -> Int { var t = 0; for i in 0..n { t += i; await task.yield_now() }; t }
+async fn main() {
+    let a = task.spawn(uzun("arka"))
+    let b = task.spawn(say(1000))
+    print(task.run(ic()))
+    print(await b.join())
+    print(await task.timeout(10, task.blocking(|| { thread.sleep(200); 1 })))
+    let v = await task.all([task.blocking(|| { thread.sleep(60); 1 }), task.blocking(|| { thread.sleep(30); 2 })])
+    print(v)
+    _ = a
+    print("bitti")
+}

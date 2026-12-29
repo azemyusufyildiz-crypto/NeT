@@ -1,0 +1,242 @@
+/// TCP ağ işlemleri ve basit HTTP istemcisi. `Async` ile başlayanlar `await` ile kullanılır.
+use std.task
+use std.thread.Mutex
+extern fn y_tcp_connect(p: *Byte, n: Int, port: Int) -> Int
+extern fn y_tcp_listen(p: *Byte, n: Int, port: Int) -> Int
+extern fn y_tcp_accept(fd: Int) -> Int
+extern fn y_tcp_port(fd: Int) -> Int
+extern fn y_tcp_peer(fd: Int, out: *String) -> Int
+extern fn y_tcp_read(fd: Int, buf: *Byte, n: Int) -> Int
+extern fn y_tcp_write(fd: Int, p: *Byte, n: Int) -> Int
+extern fn y_tcp_timeout(fd: Int, ms: Int) -> Int
+extern fn y_tcp_close(fd: Int)
+extern fn y_tcp_nonblock(fd: Int) -> Int
+extern fn y_tcp_try_read(fd: Int, buf: *Byte, n: Int) -> Int
+extern fn y_tcp_try_write(fd: Int, p: *Byte, n: Int) -> Int
+extern fn y_tcp_try_accept(fd: Int) -> Int
+extern fn y_tcp_shutdown_write(fd: Int) -> Int
+
+fn check(n: Int) -> Int! { if n < 0 { Err(last_os_error()) } else { Ok(n) } }
+fn check_port(p: Int) -> Int! { if p < 0 or p > 65535 { fail("geçersiz port: {p}") } else { Ok(p) } }
+
+/// Açık TCP bağlantısı; kapsamdan çıkınca kapanır.
+pub struct Connection { fd: Int, pending: List[Byte], scanned: Int }
+impl Connection {
+    pub fn open(host: &String, port: Int) -> Connection! {
+        check_port(port)?
+        let fd = check(unsafe { y_tcp_connect(host.as_ptr(), host.len(), port) }).context("{host}:{port}")?
+        Ok(Connection { fd, pending: [], scanned: 0 })
+    }
+    pub fn write(&mut self, text: &String) -> ()! {
+        check(unsafe { y_tcp_write(self.fd, text.as_ptr(), text.len()) })?
+        Ok(())
+    }
+    /// Tek seferde gelen baytlar; boş liste karşı tarafın kapattığını gösterir.
+    pub fn read_bytes(&mut self) -> List[Byte]! {
+        if not self.pending.is_empty() { return Ok(self.take_all()) }
+        var buf = [0 as Byte; 4096]
+        let n = check(unsafe { y_tcp_read(self.fd, ptr_of(&buf[0]), 4096) })?
+        Ok((0..n).map(|i| buf[i]).collect())
+    }
+    /// '\n'e kadar okur (satır sonu hariç); bağlantı bittiyse None. Satır en çok 1 MB olabilir.
+    pub fn read_line(&mut self) -> String?! {
+        loop {
+            if let Some(l) = self.take_line(false)? { return Ok(Some(l)) }
+            var line = replace(&mut self.pending, [])
+            let more = self.read_bytes()?
+            let end = more.is_empty()
+            line.append(more)
+            self.pending = line
+            if end { return self.take_line(true) }
+        }
+    }
+    fn take_all(&mut self) -> List[Byte] {
+        self.scanned = 0
+        replace(&mut self.pending, [])
+    }
+    /// Birikmiş verideki ilk satır. `end`: veri bitti, kalan da satır sayılır.
+    fn take_line(&mut self, end: Bool) -> String?! {
+        var line = replace(&mut self.pending, [])
+        let from = self.scanned.min(line.len())       // önceki aramada bakılan yer
+        self.scanned = 0
+        if let Some(i) = line[from..line.len()].index_of(10) {
+            let k = from + i
+            self.pending = line[(k + 1)..line.len()].to_list()
+            line.truncate(k)
+            if line.last() == Some(&13) { line.pop() }
+            return Ok(Some(String.from_bytes(line)?))
+        }
+        if line.len() > 1048576 { return fail("satır çok uzun") }
+        if end { return Ok(if line.is_empty() { None } else { Some(String.from_bytes(line)?) }) }
+        self.scanned = line.len()
+        self.pending = line
+        Ok(None)
+    }
+    /// Bağlantı kapanana dek tümünü okur.
+    pub fn read_all(&mut self) -> String! {
+        var all = List.new()
+        loop {
+            let b = self.read_bytes()?
+            if b.is_empty() { return String.from_bytes(all) }
+            all.append(b)
+        }
+    }
+    /// Okuma/yazma zaman aşımı; 0 sınırsız.
+    pub fn set_timeout(&mut self, ms: Int) -> ()! {
+        check(unsafe { y_tcp_timeout(self.fd, ms) })?
+        Ok(())
+    }
+    /// Yazma yönünü kapatır (karşı taraf dosya sonu görür).
+    pub fn finish(&mut self) -> ()! {
+        check(unsafe { y_tcp_shutdown_write(self.fd) })?
+        Ok(())
+    }
+    pub fn peer(&self) -> String! {
+        var s = ""
+        check(unsafe { y_tcp_peer(self.fd, ptr_of(&s)) })?
+        Ok(s)
+    }
+}
+impl Drop for Connection { fn drop(&mut self) { unsafe { y_tcp_close(self.fd) } } }
+
+/// Gelen bağlantıları dinleyen soket.
+pub struct Listener { fd: Int }
+impl Listener {
+    /// port 0 verilirse sistem boş bir port seçer (`port()` ile öğrenilir).
+    pub fn bind(host: &String, port: Int) -> Listener! {
+        check_port(port)?
+        Ok(Listener { fd: check(unsafe { y_tcp_listen(host.as_ptr(), host.len(), port) }).context("{host}:{port}")? })
+    }
+    pub fn accept(&self) -> Connection! { Ok(Connection { fd: check(unsafe { y_tcp_accept(self.fd) })?, pending: [], scanned: 0 }) }
+    pub fn port(&self) -> Int! { check(unsafe { y_tcp_port(self.fd) }) }
+}
+impl Drop for Listener { fn drop(&mut self) { unsafe { y_tcp_close(self.fd) } } }
+
+/// `await` ile kullanılan bağlantı; çoğaltılabilir, son kopya bırakılınca kapanır.
+/// `task.timeout` ile kesilen okuma veri yitirmez.
+pub struct AsyncConnection with Clone { c: Shared[Mutex[Connection]] }
+impl AsyncConnection {
+    pub fn open(host: &String, port: Int) -> Future[AsyncConnection!] { async_open(host.clone(), port) }
+    fn from_fd(fd: Int) -> AsyncConnection { AsyncConnection { c: Shared.new(Mutex.new(Connection { fd, pending: [], scanned: 0 })) } }
+    pub fn write(&self, text: &String) -> Future[()!] { async_write(self.clone(), text.clone()) }
+    /// Tek seferde gelen baytlar; boş liste karşı tarafın kapattığını gösterir.
+    pub fn read_bytes(&self) -> Future[List[Byte]!] { async_read(self.clone()) }
+    /// '\n'e kadar okur; bağlantı bittiyse None.
+    pub fn read_line(&self) -> Future[String?!] { async_line(self.clone()) }
+    /// Bağlantı kapanana dek tümünü okur.
+    pub fn read_all(&self) -> Future[String!] { async_all(self.clone()) }
+    /// Yazma yönünü kapatır (karşı taraf dosya sonu görür).
+    pub fn finish(&self) -> ()! { self.c.lock().finish() }
+    pub fn peer(&self) -> String! { self.c.lock().peer() }
+    fn fd(&self) -> Int { self.c.lock().fd }
+    /// Gelen veriyi biriktirir; hazır değilse None, bağlantı bittiyse Some(0).
+    fn fill(&self) -> Int?! {
+        var g = self.c.lock()
+        let buf = [0 as Byte; 4096]
+        let n = unsafe { y_tcp_try_read(g.fd, ptr_of(&buf[0]), 4096) }
+        if n == -2 { return Ok(None) }
+        for i in 0..check(n)? { g.pending.push(buf[i]) }
+        Ok(Some(n))
+    }
+}
+async fn async_open(host: String, port: Int) -> AsyncConnection! {
+    // Ad çözümleme ve bağlanma işletim sisteminde engelleyicidir.
+    let c = await task.blocking(move || Connection.open(host, port))
+    let c = c?
+    check(unsafe { y_tcp_nonblock(c.fd) })?
+    Ok(AsyncConnection { c: Shared.new(Mutex.new(c)) })
+}
+async fn async_write(c: AsyncConnection, text: String) -> ()! {
+    let fd = c.fd()
+    var at = 0
+    while at < text.len() {
+        let n = unsafe { y_tcp_try_write(fd, ptr_offset(text.as_ptr(), at), text.len() - at) }
+        if n == -2 { await task.ready(fd, true) } else { at += check(n)? }
+    }
+    Ok(())
+}
+async fn async_fill(c: AsyncConnection) -> Int! {
+    loop {
+        if let Some(n) = c.fill()? { return Ok(n) }
+        await task.ready(c.fd(), false)
+    }
+}
+async fn async_read(c: AsyncConnection) -> List[Byte]! {
+    if c.c.lock().pending.is_empty() { (await async_fill(c.clone()))? }
+    Ok(c.c.lock().take_all())
+}
+async fn async_line(c: AsyncConnection) -> String?! {
+    loop {
+        let l = c.c.lock().take_line(false)?
+        if l.is_some() { return Ok(l) }
+        let n = await async_fill(c.clone())?
+        if n == 0 { return c.c.lock().take_line(true) }
+    }
+}
+async fn async_all(c: AsyncConnection) -> String! {
+    while (await async_fill(c.clone()))? > 0 {}
+    String.from_bytes(c.c.lock().take_all())
+}
+
+/// `await l.accept()` ile bağlantı bekleyen dinleyici.
+pub struct AsyncListener with Clone { l: Shared[Listener] }
+impl AsyncListener {
+    /// port 0 verilirse sistem boş bir port seçer.
+    pub fn bind(host: &String, port: Int) -> AsyncListener! {
+        let l = Listener.bind(host, port)?
+        check(unsafe { y_tcp_nonblock(l.fd) })?
+        Ok(AsyncListener { l: Shared.new(l) })
+    }
+    pub fn port(&self) -> Int! { self.l.port() }
+    pub fn accept(&self) -> Future[AsyncConnection!] { async_accept(self.clone()) }
+}
+async fn async_accept(l: AsyncListener) -> AsyncConnection! {
+    loop {
+        let fd = unsafe { y_tcp_try_accept(l.l.fd) }
+        if fd != -2 { return Ok(AsyncConnection.from_fd(check(fd)?)) }
+        await task.ready(l.l.fd, false)
+    }
+}
+
+pub struct Response { pub status: Int, pub headers: Map[String, String], pub body: String }
+struct Request { name: String, port: Int, text: String }
+fn request(url: &String) -> Request! {
+    if url.starts_with("https://") { return fail("HTTPS desteklenmiyor") }
+    let Some((_, rest)) = url.split_once("http://") else { return fail("geçersiz adres: {url}") }
+    let (host, path) = match rest.split_once("/") { Some((h, p)) => (h, "/" + p), None => (rest, "/") }
+    let (name, port) = match host.split_once(":") {
+        Some((n, p)) => (n, p.to_int().ok_or("geçersiz port: {p}")?)
+        None => (host.clone(), 80)
+    }
+    if path.words().len() != 1 or host.words().len() != 1 { return fail("adres boşluk içeremez") }
+    let text = "GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: yalin\r\nConnection: close\r\n\r\n"
+    Ok(Request { name, port, text })
+}
+fn response(raw: &String) -> Response! {
+    let (head, body) = match raw.split_once("\r\n\r\n") { Some(x) => x, None => return fail("geçersiz HTTP yanıtı") }
+    let lines = head.lines()
+    let parts = lines[0].split(" ")
+    if parts.len() < 2 { return fail("geçersiz HTTP yanıtı") }
+    let status = parts[1].to_int().ok_or("geçersiz HTTP durum kodu")?
+    var headers = Map.new()
+    for line in lines[1..lines.len()] {
+        if let Some((k, v)) = line.split_once(":") { headers.insert(k.to_lower(), v.trim()) }
+    }
+    Ok(Response { status, headers, body })
+}
+/// Şifresiz HTTP GET (`http://`). HTTPS desteklenmez.
+pub fn http_get(url: &String) -> Response! {
+    let q = request(url)?
+    var c = Connection.open(q.name, q.port)?
+    c.set_timeout(30000)?
+    c.write(q.text)?
+    response(c.read_all()?)
+}
+/// `http_get`in `await` ile kullanılanı. Süre sınırı için `task.timeout` ile sarın.
+pub fn http_get_async(url: &String) -> Future[Response!] { async_get(url.clone()) }
+async fn async_get(url: String) -> Response! {
+    let q = request(url)?
+    let c = await AsyncConnection.open(q.name, q.port)?
+    await c.write(q.text)?
+    response((await c.read_all())?)
+}

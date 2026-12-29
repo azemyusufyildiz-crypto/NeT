@@ -1,0 +1,28 @@
+use std.thread
+fn uz(s: &String) -> Int { s.len() }
+fn ilk(s: &String) -> StringView { s.trim_view().split_views(",").next().unwrap() }
+struct Jeton { ad: StringView }
+fn main() {
+    let s = "  çay, su ,kahve  " + ""
+    let t = s.trim_view()
+    print(t); print(t.len()); print(uz(t)); print(uz(&t))
+    for p in t.split_views(",") { print("[{p.trim_view()}]") }
+    let l = s.split_views(",").map(|p| p.trim_view()).collect()
+    print(l)
+    print(l[1] == "su"); print("su" == l[1]); print(l[0] == l[1]); print(l[0] + "!"); print(l[0] + l[1])
+    print(ilk(s)); print(s[2..6]); print(t[0..4][2..4])
+    var m: Map[String, Int] = Map.new(); m.insert("su", 3)
+    print(m.get(l[1]))
+    let k = l[2].to_string(); let c = (*l[2]).clone(); var d = l[2].clone(); print("{k}{c}{d}")
+    let metin = "a b a c a"; let a = "a"
+    var sayac: Map[StringView, Int] = Map.new()
+    for w in metin.word_views() { let n = match sayac.get(&w) { Some(n) => *n, None => 0 }; sayac.insert(w, n + 1) }
+    print(sayac.get(&a[0..1]))
+    print("x\r\ny\n\nz".line_views().collect()); print("çöp".split_views("").collect()); print("".split_views(",").collect())
+    print(" 42 ".trim_view().to_int()); let j = Jeton { ad: t }; print(j.ad.to_upper())
+    match *l[1] { "su" => print("eşleşti"), _ => print("yok") }
+    thread.scope(|sc| { for w in l[0..2] { sc.spawn(|| w.len()) } })
+    print(l.par_iter().map(|w| w.len()).sum())
+    print(s[1..3])
+    print(s[0..3])
+}

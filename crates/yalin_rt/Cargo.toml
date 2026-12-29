@@ -1,0 +1,9 @@
+[package]
+name = "yalin_rt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Yalın çalışma zamanı (derlenen programlara statik bağlanır)"
+
+[lib]
+crate-type = ["staticlib"]

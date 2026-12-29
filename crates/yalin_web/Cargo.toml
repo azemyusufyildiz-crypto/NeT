@@ -1,0 +1,12 @@
+[package]
+name = "yalin_web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Tarayıcıda çalışan Yalın derleyicisi (WebAssembly)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+yalin = { path = "../yalin" }

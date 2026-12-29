@@ -1,0 +1,53 @@
+/// İşletim sistemi: argümanlar, ortam değişkenleri, süreçler.
+extern fn y_args_len() -> Int
+extern fn y_arg(i: Int, out: *String)
+extern fn y_env_get(p: *Byte, n: Int, out: *String) -> Int
+extern fn y_cwd(out: *String) -> Int
+extern fn y_os_name(out: *String)
+extern fn y_pid() -> Int
+extern fn y_exit(code: Int)
+extern fn y_run(p: *Byte, n: Int, stdout: *String, stderr: *String) -> Int
+
+/// Program adından sonraki komut satırı argümanları.
+pub fn args() -> List[String] {
+    (1..unsafe { y_args_len() }).map(|i| {
+        var s = ""
+        unsafe { y_arg(i, ptr_of(&s)) }
+        s
+    }).collect()
+}
+pub fn env(name: &String) -> String? {
+    var s = ""
+    if unsafe { y_env_get(name.as_ptr(), name.len(), ptr_of(&s)) } == 1 { Some(s) } else { None }
+}
+pub fn current_dir() -> String! {
+    var s = ""
+    if unsafe { y_cwd(ptr_of(&s)) } < 0 { Err(last_os_error()) } else { Ok(s) }
+}
+pub fn name() -> String {
+    var s = ""
+    unsafe { y_os_name(ptr_of(&s)) }
+    s
+}
+pub fn process_id() -> Int { unsafe { y_pid() } }
+/// Programı hemen bitirir; kapsam sonu temizlikleri çalışmaz.
+pub fn exit(code: Int) -> Never {
+    unsafe { y_exit(code) }
+    loop {}
+}
+
+pub struct Output with Show { pub code: Int, pub stdout: String, pub stderr: String }
+/// Programı çalıştırıp bitmesini bekler. Kabuk kullanılmaz; argümanlar olduğu gibi iletilir.
+pub fn run(program: &String, args: &List[String]) -> Output! {
+    var all = program.clone()
+    for a in args {
+        if a.contains("\0") { return fail("argüman NUL karakteri içeremez") }
+        all += "\0"
+        all += a
+    }
+    var out = ""
+    var err = ""
+    let code = unsafe { y_run(all.as_ptr(), all.len(), ptr_of(&out), ptr_of(&err)) }
+    if code < 0 { return fail("{program}: {last_os_error()}") }
+    Ok(Output { code, stdout: out, stderr: err })
+}

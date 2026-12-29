@@ -1,0 +1,9 @@
+/// Bellek araçları. Ham işaretçi işlemleri `unsafe` ister.
+pub fn take[T: Default](place: &mut T) -> T { replace(place, Default.default()) }
+/// Değeri yok etmeden unutur (belleği sızabilir; güvenlidir).
+pub fn leak[T](value: T) { forget(value) }
+/// Değerin bellekte kapladığı bayt.
+pub fn size[T](value: &T) -> Int { size_of(ptr_of(value)) }
+/// n baytlık ham bellek ayırır.
+pub unsafe fn allocate(n: Int) -> *Byte { malloc(n) }
+pub unsafe fn release(p: *Byte) { free(p) }

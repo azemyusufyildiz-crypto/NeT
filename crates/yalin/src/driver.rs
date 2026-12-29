@@ -1,0 +1,145 @@
+//! Derleme hattı: kaynak dosyadan yerel çalıştırılabilir dosyaya.
+use crate::codegen::{self, Mirs, Mode};
+use crate::diag::{Diag, Level};
+use crate::resolve::{Loader, Package};
+use crate::types::*;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+
+/// Ön yüz: ayrıştırma, tip denetimi, ödünç denetimi.
+pub fn analyze(root: &Path, packages: Vec<Package>, overlay: HashMap<PathBuf, String>, hovers: bool) -> (Program, Option<Mirs>) {
+    let mut l = Loader::new(packages, overlay);
+    l.p.want_hovers = hovers;
+    let mut p = l.load(root);
+    if p.has_errors() && !hovers {
+        finish_diags(&mut p);
+        return (p, None);
+    }
+    crate::check::check_program(&mut p);
+    if p.has_errors() {
+        finish_diags(&mut p);
+        return (p, None);
+    }
+    let mut mirs = Mirs { fns: HashMap::new(), closures: HashMap::new() };
+    let mut reqs = HashMap::new();
+    let mut ids: Vec<FnId> = p.bodies.keys().copied().collect();
+    ids.sort();
+    let mut ds: Vec<Diag> = vec![];
+    for id in ids {
+        let (mut b, cl, d) = crate::lower::lower_fn(&p, id, &p.bodies[&id]);
+        ds.extend(d);
+        let env = &p.fns[id].generics.bounds;
+        // Kapanışlar içten dışa denetlenir; gerekleri kurucuya aktarılır.
+        for (cid, mut cb) in cl {
+            ds.extend(crate::borrowck::check_body(&p, id, env, &mut cb, &mut reqs));
+            mirs.closures.insert(cid, Rc::new(cb));
+        }
+        ds.extend(crate::borrowck::check_body(&p, id, env, &mut b, &mut reqs));
+        mirs.fns.insert(id, Rc::new(b));
+    }
+    p.diags.extend(ds);
+    finish_diags(&mut p);
+    let ok = !p.has_errors();
+    (p, ok.then_some(mirs))
+}
+
+/// Tek dosyalık programı bellekte WebAssembly'ye derler (deneme sayfası). Hata yoksa ikinci
+/// değer modüldür; ilki her durumda tanılamalardır.
+pub fn compile_wasm(src: &str) -> (Program, Result<Vec<u8>, String>) {
+    let f = PathBuf::from("program.yal");
+    let (p, m) = analyze(&f, vec![Default::default()], HashMap::from([(f.clone(), src.to_string())]), false);
+    let Some(m) = m else { return (p, Err(String::new())) };
+    let r = main_fn(&p, Mode::Program).and_then(|main| crate::wasm::translate(&codegen::generate(&p, &m, main, Mode::Program, false, false)));
+    (p, r)
+}
+
+fn finish_diags(p: &mut Program) {
+    let is_std = |f: u32| p.sm.files.get(f as usize).is_some_and(|f| f.path.starts_with("<std>"));
+    let mut v = std::mem::take(&mut p.diags);
+    // Standart kütüphanedeki uyarılar kullanıcıyı ilgilendirmez.
+    v.retain(|d| d.level == Level::Error || !is_std(d.span.file));
+    v.sort_by_key(|d| (d.level == Level::Warning, d.span.file, d.span.lo));
+    v.dedup_by(|a, b| a.span == b.span && a.msg == b.msg);
+    p.diags = v;
+}
+
+pub struct Options {
+    pub release: bool,
+    pub out: PathBuf,
+    pub emit_ir: bool,
+    /// Yerel program yerine WebAssembly modülü üretir.
+    pub wasm: bool,
+    pub mode: Mode,
+    pub link: Vec<String>,
+}
+
+pub fn build(p: &mut Program, m: &Mirs, o: &Options) -> Result<(), String> {
+    let main = main_fn(p, o.mode)?;
+    let ir = codegen::generate(p, m, main, o.mode, o.release, !o.release && !o.wasm);
+    if let Some(d) = o.out.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("klasör oluşturulamadı: {e}"))?;
+    }
+    if o.wasm {
+        let w = crate::wasm::translate(&ir)?;
+        return std::fs::write(&o.out, w).map_err(|e| format!("{} yazılamadı: {e}", o.out.display()));
+    }
+    let ll = o.out.with_extension("ll");
+    std::fs::write(&ll, ir).map_err(|e| format!("{} yazılamadı: {e}", ll.display()))?;
+    if o.emit_ir {
+        return Ok(());
+    }
+    let rt = runtime_lib()?;
+    let cc = std::env::var("YALIN_CC").unwrap_or_else(|_| "clang".into());
+    let mut c = Command::new(&cc);
+    c.arg(if o.release { "-O2" } else { "-O0" }).arg("-Wno-override-module").arg(&ll).arg(&rt).arg("-o").arg(&o.out);
+    c.args(["-lm", "-ldl", "-Wl,--gc-sections"]);
+    if std::env::var_os("YALIN_SANITIZE").is_some() {
+        c.arg("-fsanitize=address");
+    } else if o.release {
+        c.arg("-Wl,-s");
+    }
+    if !cfg!(target_os = "android") {
+        c.arg("-lpthread");
+    }
+    c.args(o.link.iter().map(|l| format!("-l{l}")));
+    let r = c.output().map_err(|e| format!("'{cc}' çalıştırılamadı ({e}); clang kurulu olmalı ya da YALIN_CC ayarlanmalı"))?;
+    if !r.status.success() {
+        return Err(format!("bağlama/kod üretimi başarısız:\n{}", String::from_utf8_lossy(&r.stderr)));
+    }
+    let _ = std::fs::remove_file(&ll);
+    Ok(())
+}
+
+fn main_fn(p: &Program, mode: Mode) -> Result<Option<FnId>, String> {
+    if mode == Mode::Tests {
+        return Ok(None);
+    }
+    // Kök modül en son std'den sonra yüklenen ilk kullanıcı modülüdür.
+    let root = p.modules.iter().position(|m| !m.is_std).ok_or("kök modül yok")?;
+    let Some((Def::Fn(f), _)) = p.modules[root].scope.get("main") else {
+        return Err("'main' fonksiyonu bulunamadı: `fn main() { ... }` ekleyin".into());
+    };
+    let i = &p.fns[*f];
+    let ok_ret = i.body_ret.is_unit() || i.body_ret == p.adt("Result", vec![Ty::unit(), p.adt("Error", vec![])]);
+    if !i.params.is_empty() || !i.generics.names.is_empty() || !ok_ret {
+        return Err("'main' parametresiz olmalı ve hiçbir şey ya da `()!` döndürmeli".into());
+    }
+    Ok(Some(*f))
+}
+
+/// `libyalin_rt.a`: önce YALIN_HOME/lib, sonra derleyicinin yanı.
+fn runtime_lib() -> Result<PathBuf, String> {
+    let mut c = vec![];
+    if let Ok(h) = std::env::var("YALIN_HOME") {
+        c.push(PathBuf::from(h).join("lib/libyalin_rt.a"));
+    }
+    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.canonicalize().ok()).and_then(|e| e.parent().map(|p| p.to_path_buf())) {
+        c.push(d.join("libyalin_rt.a"));
+        c.push(d.join("../lib/libyalin_rt.a"));
+        c.push(d.join("../lib/yalin/libyalin_rt.a"));
+        c.push(d.join("../libyalin_rt.a"));
+    }
+    c.into_iter().find(|p| p.exists()).ok_or_else(|| "çalışma zamanı kütüphanesi (libyalin_rt.a) bulunamadı; YALIN_HOME ayarlayın".into())
+}

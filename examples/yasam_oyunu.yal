@@ -1,0 +1,42 @@
+// Conway'in yaşam oyunu: listeler, struct ve metin üretimi.
+struct Tahta { en: Int, boy: Int, hucre: List[Bool] }
+
+impl Tahta {
+    fn oku(satirlar: &List[String]) -> Tahta {
+        Tahta { en: satirlar[0].len(), boy: satirlar.len(), hucre: satirlar.iter().flat_map(|s| s.chars()).map(|c| c == '#').collect() }
+    }
+    fn canli(&self, x: Int, y: Int) -> Bool {
+        x >= 0 and y >= 0 and x < self.en and y < self.boy and self.hucre[y * self.en + x]
+    }
+    fn komsu(&self, x: Int, y: Int) -> Int {
+        var n = 0
+        for dy in -1..=1 {
+            for dx in -1..=1 { if (dx, dy) != (0, 0) and self.canli(x + dx, y + dy) { n += 1 } }
+        }
+        n
+    }
+    fn adim(&self) -> Tahta {
+        let hucre = (0..self.en * self.boy).map(|i| {
+            let (x, y) = (i % self.en, i / self.en)
+            match (self.canli(x, y), self.komsu(x, y)) { (true, 2 | 3) => true, (false, 3) => true, _ => false }
+        }).collect()
+        Tahta { en: self.en, boy: self.boy, hucre }
+    }
+}
+impl Show for Tahta {
+    fn show(&self, out: &mut String) {
+        for y in 0..self.boy {
+            for x in 0..self.en { out.push(if self.canli(x, y) { "#" } else { "." }) }
+            out.push("\n")
+        }
+    }
+}
+
+fn main() {
+    var t = Tahta.oku([".#......", "..#.....", "###.....", "........", "........"])
+    for nesil in 0..4 {
+        print("nesil {nesil}")
+        write(t)
+        t = t.adim()
+    }
+}

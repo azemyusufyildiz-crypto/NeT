@@ -1,0 +1,47 @@
+struct M { v: List[Int], a: [Int; 4] }
+struct G { s: &mut [Int] }
+impl G { fn art(&mut self) { self.s[0] += 10; self.s.reverse() } fn oku(&self) -> &[Int] { self.s } }
+fn top(s: &[Int]) -> Int { var t = 0; for x in s { t += x }; t }
+fn ozt(s: &[Int]) -> Int { if s.len() == 0 { 0 } else { s[0] + ozt(s[1..s.len()]) } }
+fn ilk(s: &[String]) -> &String { &s[0] }
+fn orta(s: &[Int]) -> &[Int] { s[1..s.len() - 1] }
+fn bir(s: &mut [Int]) { for x in s { *x += 1 } }
+fn qs(s: &mut [Int]) {
+    if s.len() <= 1 { return }
+    let n = s.len() - 1
+    var k = 0
+    for i in 0..n { if s[i] < s[n] { s.swap(i, k); k += 1 } }
+    s.swap(k, n)
+    let (a, b) = s.split_at_mut(k)
+    qs(a)
+    qs(&mut b[1..b.len()])
+}
+fn buyuk(s: &mut [Int]) -> &mut Int { var k = 0; for i in 0..s.len() { if s[i] > s[k] { k = i } }; &mut s[k] }
+fn main() {
+    var l = [5, 3, 8, 1, 9, 2]
+    print(top(l)); print(top(l[1..3])); print(top(&l)); print(top([1, 2, 3])); print(ozt(l))
+    print(ilk(["a", "b"])); print(orta(l)); print(l[2..=3])
+    bir(&mut l); print(l); bir(&mut l[0..2]); print(l)
+    qs(&mut l); print(l)
+    *buyuk(&mut l) = 0; print(l)
+    let s = &mut l[1..5]
+    s.sort(); s.fill(7); s[0] = 1; s[1] += 1
+    print(s); print(s.len())
+    print(l)
+    var g = G { s: &mut l }
+    g.art(); print(g.oku()); print(l)
+    var m = M { v: [1, 2, 3, 4], a: [4; 4] }
+    m.a[1] = 9
+    print(top(m.a)); print(m.a[1..3]); bir(&mut m.a); bir(&mut m.v[2..4]); print(m.a[0..4]); print(m.v)
+    for p in l.chunks(4) { print(p) }
+    for p in l[0..3].windows(2) { print("{p} {p.iter().sum()}") }
+    for x in m.a { print(x) }
+    let b = Box.new([1, 2, 3]); print(top(b)); print(b[0..1])
+    print(l[0..2] == l[0..2]); print(["x", "y", "z"][1..3].join("-")); print(l[0..0].to_list())
+    l[0..2].iter().rev().for_each(|x| print(x))
+    print(l[1..3].binary_search(&100)); print(l.windows(2).count())
+    { var bb: List[&mut [Int]] = [&mut m.v]; bb[0][1] = 77; print(bb[0][1]); bir(bb[0]) }
+    print(m.v)
+    let f = |s: &[Int]| s.len(); print(f(&l[0..2]))
+    l[4..9]
+}

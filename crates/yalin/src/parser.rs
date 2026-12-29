@@ -1,0 +1,1471 @@
+//! Özyinelemeli inişli parser. Hata sonrası öğe/deyim düzeyinde toparlanır,
+//! böylece tek seferde birden çok hata raporlanabilir.
+use crate::ast::*;
+use crate::diag::{Diag, Span};
+use crate::lexer::{Name, StrPart, Token, T};
+use std::rc::Rc;
+
+pub struct Parser {
+    toks: Vec<Token>,
+    i: usize,
+    pub errors: Vec<Diag>,
+    /// `if x {` gibi yerlerde struct sabiti ayrıştırılmaz.
+    no_struct: bool,
+    /// Parantez içindeyken satır sonları anlamsızdır.
+    paren: u32,
+    comments: Vec<(u32, u32, String)>,
+    depth: u32,
+}
+
+type R<X> = Result<X, ()>;
+
+pub fn parse_file(lexed: &crate::lexer::Lexed) -> (Vec<Item>, Vec<Diag>) {
+    let mut p = Parser::new(lexed.tokens.clone());
+    p.comments = lexed
+        .comments
+        .iter()
+        .filter(|c| c.text.starts_with("///"))
+        .map(|c| (c.span.lo, c.span.hi, c.text[3..].trim().to_string()))
+        .collect();
+    let mut items = vec![];
+    while !p.at_eof() {
+        let start = p.i;
+        match p.item() {
+            Ok(it) => {
+                items.push(it);
+                if !p.at_eof() && !p.tok().nl && !p.eat(";") {
+                    p.expected("satır sonu");
+                    p.sync_item();
+                }
+            }
+            Err(()) => {
+                if p.i == start {
+                    p.i += 1;
+                }
+                p.sync_item()
+            }
+        }
+    }
+    (items, p.errors)
+}
+
+const ITEM_START: &[&str] =
+    &["fn", "struct", "enum", "trait", "impl", "use", "pub", "const", "macro", "test", "async", "extern", "@"];
+
+impl Parser {
+    pub fn new(toks: Vec<Token>) -> Parser {
+        Parser { toks, i: 0, errors: vec![], no_struct: false, paren: 0, comments: vec![], depth: 0 }
+    }
+    fn tok(&self) -> &Token {
+        &self.toks[self.i.min(self.toks.len() - 1)]
+    }
+    fn at_eof(&self) -> bool {
+        self.tok().t == T::Eof
+    }
+    fn is(&self, s: &str) -> bool {
+        matches!(self.tok().t, T::Sym(x) if x == s)
+    }
+    fn is_at(&self, n: usize, s: &str) -> bool {
+        matches!(self.toks.get(self.i + n).map(|t| &t.t), Some(T::Sym(x)) if *x == s)
+    }
+    fn is_word(&self, w: &str) -> bool {
+        matches!(&self.tok().t, T::Ident(x) if &**x == w)
+    }
+    fn eat(&mut self, s: &str) -> bool {
+        let r = self.is(s);
+        if r {
+            self.i += 1;
+        }
+        r
+    }
+    fn span(&self) -> Span {
+        self.tok().span
+    }
+    fn prev(&self) -> Span {
+        self.toks[self.i.saturating_sub(1)].span
+    }
+    fn found(&self) -> String {
+        match &self.tok().t {
+            T::Ident(n) => format!("'{n}'"),
+            T::Int(n) => format!("'{n}'"),
+            T::Float(n) => format!("'{n}'"),
+            T::Str(_) => "metin".into(),
+            T::Char(_) => "karakter".into(),
+            T::Sym(s) => format!("'{s}'"),
+            T::Eof => "dosya sonu".into(),
+        }
+    }
+    fn expected(&mut self, what: &str) {
+        let m = format!("{what} bekleniyordu, {} bulundu", self.found());
+        let s = self.span();
+        self.errors.push(Diag::error("E0002", s, m));
+    }
+    fn expect(&mut self, s: &'static str) -> R<()> {
+        if self.eat(s) {
+            return Ok(());
+        }
+        self.expected(&format!("'{s}'"));
+        Err(())
+    }
+    fn ident(&mut self) -> R<Ident> {
+        if let T::Ident(n) = &self.tok().t {
+            let r = Ident { name: n.clone(), span: self.span() };
+            self.i += 1;
+            return Ok(r);
+        }
+        self.expected("isim");
+        Err(())
+    }
+    fn sync_item(&mut self) {
+        let mut depth = 0i32;
+        while !self.at_eof() {
+            let t = self.tok();
+            if let T::Sym(s) = t.t {
+                if depth <= 0 && t.nl && ITEM_START.contains(&s) {
+                    return;
+                }
+                match s {
+                    "{" => depth += 1,
+                    "}" => depth -= 1,
+                    _ => {}
+                }
+            }
+            self.i += 1;
+        }
+    }
+    /// Virgülle (parantez içinde) ayrılmış liste; kapanışı tüketir.
+    fn list<X>(&mut self, close: &'static str, mut f: impl FnMut(&mut Self) -> R<X>) -> R<Vec<X>> {
+        let (ns, pd) = (self.no_struct, self.paren);
+        self.no_struct = false;
+        self.paren = 1;
+        let mut v = vec![];
+        let r = loop {
+            if self.eat(close) {
+                break Ok(v);
+            }
+            match f(self) {
+                Ok(x) => v.push(x),
+                Err(()) => break Err(()),
+            }
+            if !self.is(close) && !self.eat(",") {
+                self.expected(&format!("',' veya '{close}'"));
+                break Err(());
+            }
+        };
+        self.no_struct = ns;
+        self.paren = pd;
+        r
+    }
+    /// Süslü parantezli, satır ya da virgülle ayrılmış liste.
+    fn braced<X>(&mut self, mut f: impl FnMut(&mut Self) -> R<X>) -> R<Vec<X>> {
+        self.expect("{")?;
+        let (ns, pd) = (self.no_struct, self.paren);
+        self.no_struct = false;
+        self.paren = 0;
+        let mut v = vec![];
+        loop {
+            if self.eat("}") {
+                break;
+            }
+            v.push(f(self)?);
+            if !self.is("}") && !self.eat(",") && !self.tok().nl {
+                self.expected("',' veya yeni satır");
+                return Err(());
+            }
+        }
+        self.no_struct = ns;
+        self.paren = pd;
+        Ok(v)
+    }
+
+    // ---------------------------------------------------------------- öğeler
+
+    fn doc_before(&self, lo: u32) -> String {
+        // Öğenin hemen üstündeki ardışık `///` satırları.
+        let prev_end = if self.i == 0 { 0 } else { self.toks[self.i - 1].span.hi };
+        self.comments.iter().filter(|c| c.0 >= prev_end && c.1 <= lo).map(|c| c.2.clone()).collect::<Vec<_>>().join("\n")
+    }
+
+    fn item(&mut self) -> R<Item> {
+        let doc = self.doc_before(self.span().lo);
+        if self.is("@") || self.is_fn_start() {
+            return Ok(Item::Fn(Rc::new(self.fn_decl(doc)?)));
+        }
+        let start = self.span();
+        let is_pub = self.eat("pub");
+        if self.eat("use") {
+            return self.use_decl(start, is_pub);
+        }
+        if self.is("struct") || self.is("enum") {
+            return self.type_decl(is_pub, doc);
+        }
+        if self.eat("trait") {
+            let name = self.ident()?;
+            let generics = self.generics()?;
+            let mut supers = vec![];
+            if self.eat(":") {
+                loop {
+                    supers.push(self.ty()?);
+                    if !self.eat("+") {
+                        break;
+                    }
+                }
+            }
+            let mut assoc = vec![];
+            let methods = self.members(|p| {
+                let name = p.ident()?;
+                let bounds = if p.eat(":") { p.bound_list()? } else { vec![] };
+                assoc.push(GenericParam { name, bounds });
+                Ok(())
+            })?;
+            return Ok(Item::Trait(Rc::new(TraitDecl { name, is_pub, generics, supers, assoc, methods, doc })));
+        }
+        if self.is("impl") || (self.is("unsafe") && self.is_at(1, "impl")) {
+            let is_unsafe = self.eat("unsafe");
+            self.expect("impl")?;
+            let generics = self.generics()?;
+            let first = self.ty()?;
+            let (trait_, self_ty) = if self.eat("for") { (Some(first), self.ty()?) } else { (None, first) };
+            let span = start.to(self.prev());
+            let mut assoc = vec![];
+            let methods = self.members(|p| {
+                let name = p.ident()?;
+                p.expect("=")?;
+                assoc.push((name, p.ty()?));
+                Ok(())
+            })?;
+            return Ok(Item::Impl(Rc::new(ImplDecl { is_unsafe, generics, trait_, self_ty, assoc, methods, span })));
+        }
+        if self.eat("const") {
+            let name = self.ident()?;
+            let ty = if self.eat(":") { Some(self.ty()?) } else { None };
+            self.expect("=")?;
+            let value = self.expr()?;
+            return Ok(Item::Const(Rc::new(ConstDecl { name, is_pub, ty, value })));
+        }
+        if self.eat("macro") {
+            let name = self.ident()?;
+            self.expect("(")?;
+            let mut variadic = false;
+            let params = self.list(")", |p| {
+                let n = p.ident()?.name;
+                if p.eat("...") {
+                    variadic = true;
+                } else if variadic {
+                    p.expected("')' (değişken sayıda parametre sonda olmalı)");
+                    return Err(());
+                }
+                Ok(n)
+            })?;
+            if !self.is("{") {
+                self.expected("'{'");
+                return Err(());
+            }
+            let s = self.i;
+            self.skip_balanced()?;
+            let body = self.toks[s..self.i].to_vec();
+            return Ok(Item::Macro(Rc::new(MacroDecl { name, is_pub, params, variadic, body })));
+        }
+        if self.eat("test") {
+            let nspan = self.span();
+            let name = match &self.tok().t {
+                T::Str(p) => match p.as_slice() {
+                    [StrPart::Lit(s)] => s.clone(),
+                    _ => "adsız".into(),
+                },
+                _ => {
+                    self.expected("test adı (metin)");
+                    return Err(());
+                }
+            };
+            self.i += 1;
+            let body = self.block()?;
+            let id = Ident { name: format!("test {name}").into(), span: nspan };
+            let decl = Rc::new(FnDecl {
+                name: id, is_pub: false, attrs: vec![], is_async: false, is_unsafe: false, ext: None, generics: vec![],
+                self_kind: None, self_mutable: false, params: vec![], ret: None, from: None, body: Some(body), doc: String::new(),
+                span: nspan,
+            });
+            return Ok(Item::Test(Rc::new(TestDecl { name, decl })));
+        }
+        self.expected("tanım (fn, struct, enum, trait, impl, use, const, macro, test)");
+        Err(())
+    }
+
+    fn is_fn_start(&self) -> bool {
+        let mut n = 0;
+        while let Some(T::Sym(s)) = self.toks.get(self.i + n).map(|t| &t.t) {
+            match *s {
+                "fn" => return true,
+                "pub" | "async" | "unsafe" => n += 1,
+                "extern" => {
+                    n += 1;
+                    if matches!(self.toks.get(self.i + n).map(|t| &t.t), Some(T::Str(_))) {
+                        n += 1;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    fn skip_balanced(&mut self) -> R<()> {
+        let mut d = 0;
+        loop {
+            match self.tok().t {
+                T::Sym("(" | "[" | "{") => d += 1,
+                T::Sym(")" | "]" | "}") => d -= 1,
+                T::Eof => {
+                    self.expected("kapanış parantezi");
+                    return Err(());
+                }
+                _ => {}
+            }
+            self.i += 1;
+            if d == 0 {
+                return Ok(());
+            }
+        }
+    }
+
+    fn use_decl(&mut self, start: Span, is_pub: bool) -> R<Item> {
+        let mut path = vec![self.ident()?];
+        let mut kind = UseKind::Single(None);
+        while self.eat(".") {
+            if self.eat("{") {
+                kind = UseKind::Items(self.list("}", |p| p.ident())?);
+                break;
+            }
+            if self.eat("*") {
+                kind = UseKind::Glob;
+                break;
+            }
+            path.push(self.ident()?);
+        }
+        if matches!(kind, UseKind::Single(_)) && self.eat("as") {
+            kind = UseKind::Single(Some(self.ident()?));
+        }
+        Ok(Item::Use(Rc::new(UseDecl { path, kind, is_pub, span: start.to(self.prev()) })))
+    }
+
+    fn type_decl(&mut self, is_pub: bool, doc: String) -> R<Item> {
+        let is_enum = self.is("enum");
+        self.i += 1;
+        let name = self.ident()?;
+        let generics = self.generics()?;
+        let mut derives = vec![];
+        if self.is_word("with") {
+            self.i += 1;
+            loop {
+                derives.push(self.ident()?);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+        }
+        let variants = if is_enum {
+            self.braced(|p| {
+                let n = p.ident()?;
+                let mut fs = vec![];
+                if p.eat("(") {
+                    let mut k = 0;
+                    fs = p.list(")", |p| {
+                        let named = matches!(p.tok().t, T::Ident(_)) && p.is_at(1, ":");
+                        let name = if named {
+                            let n = p.ident()?;
+                            p.i += 1;
+                            n
+                        } else {
+                            Ident { name: k.to_string().into(), span: p.span() }
+                        };
+                        k += 1;
+                        Ok(FieldDecl { name, ty: p.ty()?, is_pub: true })
+                    })?;
+                }
+                Ok((n, fs))
+            })?
+        } else if self.is("{") {
+            let fs = self.braced(|p| {
+                let is_pub = p.eat("pub");
+                let name = p.ident()?;
+                p.expect(":")?;
+                Ok(FieldDecl { name, ty: p.ty()?, is_pub })
+            })?;
+            vec![(name.clone(), fs)]
+        } else {
+            vec![(name.clone(), vec![])]
+        };
+        Ok(Item::Type(Rc::new(TypeDecl { name, is_pub, is_enum, generics, derives, variants, doc })))
+    }
+
+    /// trait/impl gövdesi: metotlar ve `type` öğeleri (`ty` ile ayrıştırılır).
+    fn members(&mut self, mut ty: impl FnMut(&mut Self) -> R<()>) -> R<Vec<Rc<FnDecl>>> {
+        self.expect("{")?;
+        let mut v = vec![];
+        while !self.eat("}") {
+            if self.is_word("type") {
+                self.i += 1;
+                ty(self)?;
+                self.eat(";");
+                continue;
+            }
+            if !self.is("@") && !self.is_fn_start() {
+                self.expected("'fn', 'type' veya '}'");
+                return Err(());
+            }
+            let doc = self.doc_before(self.span().lo);
+            v.push(Rc::new(self.fn_decl(doc)?));
+        }
+        Ok(v)
+    }
+
+    fn generics(&mut self) -> R<Vec<GenericParam>> {
+        if !self.eat("[") {
+            return Ok(vec![]);
+        }
+        self.list("]", |p| {
+            let name = p.ident()?;
+            let bounds = if p.eat(":") { p.bound_list()? } else { vec![] };
+            Ok(GenericParam { name, bounds })
+        })
+    }
+
+    fn bound_list(&mut self) -> R<Vec<BoundExpr>> {
+        let mut v = vec![self.bound()?];
+        while self.eat("+") {
+            v.push(self.bound()?);
+        }
+        Ok(v)
+    }
+
+    fn bound(&mut self) -> R<BoundExpr> {
+        for (w, once) in [("Fn", false), ("FnOnce", true)] {
+            if self.is_word(w) && self.is_at(1, "(") {
+                self.i += 2;
+                let params = self.list(")", |p| p.ty())?;
+                let ret = self.fn_ret()?;
+                return Ok(BoundExpr::Fn { once, params, ret });
+            }
+        }
+        Ok(BoundExpr::Trait(self.ty()?))
+    }
+
+    fn fn_ret(&mut self) -> R<TypeExpr> {
+        if self.eat("->") {
+            return self.ty();
+        }
+        Ok(TypeExpr { kind: TyK::Tuple(vec![]), span: self.prev() })
+    }
+
+    fn fn_decl(&mut self, doc: String) -> R<FnDecl> {
+        let mut attrs = vec![];
+        while self.eat("@") {
+            attrs.push(self.ident()?.name);
+        }
+        let is_pub = self.eat("pub");
+        let is_unsafe = self.eat("unsafe");
+        let is_async = self.eat("async");
+        let mut ext = None;
+        if self.eat("extern") {
+            ext = Some("C".into());
+            if let T::Str(p) = &self.tok().t {
+                if let [StrPart::Lit(s)] = p.as_slice() {
+                    ext = Some(s.as_str().into());
+                }
+                self.i += 1;
+            }
+        }
+        self.expect("fn")?;
+        let name = self.ident()?;
+        let generics = self.generics()?;
+        self.expect("(")?;
+        let (mut self_kind, mut self_mutable) = (None, false);
+        let mut first = true;
+        let params = self.list(")", |p| {
+            let at_first = std::mem::take(&mut first);
+            if at_first {
+                let k = if p.eat("self") {
+                    Some(SelfKind::Value)
+                } else if p.is("var") && p.is_at(1, "self") {
+                    p.i += 2;
+                    self_mutable = true;
+                    Some(SelfKind::Value)
+                } else if p.is("&") && p.is_at(1, "self") {
+                    p.i += 2;
+                    Some(SelfKind::Ref)
+                } else if p.is("&") && p.is_at(1, "mut") && p.is_at(2, "self") {
+                    p.i += 3;
+                    Some(SelfKind::Mut)
+                } else {
+                    None
+                };
+                if k.is_some() {
+                    self_kind = k;
+                    return Ok(None);
+                }
+            }
+            let mutable = p.eat("var");
+            let name = p.ident()?;
+            p.expect(":")?;
+            Ok(Some(Param { name, mutable, ty: p.ty()? }))
+        })?;
+        let ret = if self.eat("->") { Some(self.ty()?) } else { None };
+        let mut from = None;
+        if self.is_word("from") && !self.tok().nl {
+            self.i += 1;
+            let mut v = vec![];
+            loop {
+                let s = self.span();
+                if self.eat("self") {
+                    v.push(Ident { name: "self".into(), span: s });
+                } else if self.eat("Self") {
+                    v.push(Ident { name: "Self".into(), span: s });
+                } else {
+                    v.push(self.ident()?);
+                }
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            from = Some(v);
+        }
+        let body = if self.is("{") { Some(self.block()?) } else { None };
+        Ok(FnDecl {
+            span: name.span, name, is_pub, attrs, is_async, is_unsafe, ext, generics, self_kind, self_mutable,
+            params: params.into_iter().flatten().collect(), ret, from, body, doc,
+        })
+    }
+
+    // ---------------------------------------------------------------- tipler
+
+    pub fn ty(&mut self) -> R<TypeExpr> {
+        let lo = self.span();
+        let kind = if self.eat("&") {
+            let m = self.eat("mut");
+            TyK::Ref(m, Box::new(self.ty()?))
+        } else if self.eat("*") {
+            TyK::Ptr(Box::new(self.ty()?))
+        } else if self.eat("Self") {
+            if self.is(".") && matches!(self.toks[self.i + 1].t, T::Ident(_)) {
+                self.i += 1;
+                TyK::SelfAssoc(self.ident()?.name)
+            } else {
+                TyK::SelfTy
+            }
+        } else if self.eat("dyn") {
+            TyK::Dyn(Box::new(self.path_ty()?))
+        } else if self.eat("(") {
+            let mut v = self.list(")", |p| p.ty())?;
+            if v.len() == 1 {
+                v.pop().unwrap().kind
+            } else {
+                TyK::Tuple(v)
+            }
+        } else if self.eat("[") {
+            let t = self.ty()?;
+            if self.eat("]") {
+                return Ok(TypeExpr { kind: TyK::Slice(Box::new(t)), span: lo.to(self.prev()) });
+            }
+            self.expect(";")?;
+            let n = match self.tok().t {
+                T::Int(n) => n as u64,
+                _ => {
+                    self.expected("dizi uzunluğu (tamsayı)");
+                    return Err(());
+                }
+            };
+            self.i += 1;
+            self.expect("]")?;
+            TyK::Array(Box::new(t), n)
+        } else if self.is_word("Fn") && self.is_at(1, "(") {
+            self.i += 2;
+            let ps = self.list(")", |p| p.ty())?;
+            let r = self.fn_ret()?;
+            TyK::Fn(ps, Box::new(r))
+        } else if self.is_word("_") {
+            self.i += 1;
+            TyK::Infer
+        } else {
+            self.path_ty()?.kind
+        };
+        let mut t = TypeExpr { kind, span: lo.to(self.prev()) };
+        loop {
+            let w = if self.is("?") {
+                "Option"
+            } else if self.is("!") {
+                "Result"
+            } else {
+                return Ok(t);
+            };
+            self.i += 1;
+            let span = lo.to(self.prev());
+            let mut args = vec![t];
+            if w == "Result" {
+                args.push(TypeExpr { kind: TyK::Path(vec!["Error".into()], vec![]), span });
+            }
+            t = TypeExpr { kind: TyK::Path(vec![w.into()], args), span };
+        }
+    }
+
+    fn path_ty(&mut self) -> R<TypeExpr> {
+        let lo = self.span();
+        let mut path = vec![match &self.tok().t {
+            T::Ident(_) => self.ident()?.name,
+            _ => {
+                self.expected("tip");
+                return Err(());
+            }
+        }];
+        while self.is(".") && matches!(self.toks[self.i + 1].t, T::Ident(_)) {
+            self.i += 1;
+            path.push(self.ident()?.name);
+        }
+        let args = if self.is("[") && !self.tok().nl {
+            self.i += 1;
+            self.list("]", |p| {
+                if matches!(p.tok().t, T::Ident(_)) && p.is_at(1, "=") {
+                    let n = p.ident()?;
+                    p.i += 1;
+                    let t = p.ty()?;
+                    let span = n.span.to(p.prev());
+                    return Ok(TypeExpr { kind: TyK::Bind(n, Box::new(t)), span });
+                }
+                p.ty()
+            })?
+        } else {
+            vec![]
+        };
+        Ok(TypeExpr { kind: TyK::Path(path, args), span: lo.to(self.prev()) })
+    }
+
+    // ---------------------------------------------------------------- deyimler
+
+    pub fn block(&mut self) -> R<Block> {
+        let lo = self.span();
+        self.expect("{")?;
+        let (ns, pd) = (self.no_struct, self.paren);
+        self.no_struct = false;
+        self.paren = 0;
+        let mut stmts = vec![];
+        let mut tail = None;
+        while !self.is("}") {
+            if self.at_eof() {
+                self.errors.push(Diag::error("E0002", lo, "bu '{' kapatılmamış").label(self.span(), "dosya burada bitti"));
+                return Err(());
+            }
+            if self.eat(";") {
+                continue;
+            }
+            let start = self.i;
+            let r = self.stmt();
+            let ended = self.is("}") || self.is(";") || self.tok().nl;
+            match r {
+                Ok(s) => {
+                    if !ended {
+                        self.expected("yeni satır veya ';'");
+                        self.sync_stmt(start);
+                    }
+                    match s {
+                        Stmt::Expr(e) if self.is("}") => tail = Some(Box::new(e)),
+                        s => stmts.push(s),
+                    }
+                }
+                Err(()) => self.sync_stmt(start),
+            }
+        }
+        self.i += 1;
+        self.no_struct = ns;
+        self.paren = pd;
+        Ok(Block { stmts, tail, span: lo.to(self.prev()) })
+    }
+
+    fn sync_stmt(&mut self, start: usize) {
+        self.paren = 0;
+        self.no_struct = false;
+        // Hatalı deyimin başından itibaren parantez dengesini koruyarak satır sonuna atla.
+        let mut d: i32 = 0;
+        for t in &self.toks[start..self.i.max(start)] {
+            match t.t {
+                T::Sym("{" | "(" | "[") => d += 1,
+                T::Sym("}" | ")" | "]") => d -= 1,
+                _ => {}
+            }
+        }
+        if self.i == start && !self.is("}") {
+            if matches!(self.tok().t, T::Sym("{" | "(" | "[")) {
+                d += 1;
+            }
+            self.i += 1;
+        }
+        while !self.at_eof() {
+            if d <= 0 && (self.tok().nl || self.is("}") || self.is(";")) {
+                return;
+            }
+            match self.tok().t {
+                T::Sym("{" | "(" | "[") => d += 1,
+                T::Sym("}" | ")" | "]") => d -= 1,
+                _ => {}
+            }
+            self.i += 1;
+        }
+    }
+
+    fn stmt(&mut self) -> R<Stmt> {
+        let lo = self.span();
+        if self.is("let") || self.is("var") {
+            let mutable = self.is("var");
+            self.i += 1;
+            let pat = self.pat_single()?;
+            let ty = if self.eat(":") { Some(self.ty()?) } else { None };
+            self.expect("=")?;
+            let init = self.expr()?;
+            let els = if self.eat("else") {
+                let b = self.block()?;
+                Some(Expr { span: b.span, kind: ExprK::Block(b) })
+            } else {
+                None
+            };
+            return Ok(Stmt::Let { pat, mutable, ty, init, els, span: lo.to(self.prev()) });
+        }
+        Ok(Stmt::Expr(self.expr()?))
+    }
+
+    // ---------------------------------------------------------------- ifadeler
+
+    pub fn expr(&mut self) -> R<Expr> {
+        self.depth += 1;
+        if self.depth > 200 {
+            let s = self.span();
+            self.errors.push(Diag::error("E0002", s, "ifade çok derin iç içe geçmiş"));
+            self.depth -= 1;
+            self.i = self.toks.len() - 1;
+            return Err(());
+        }
+        let r = self.assign();
+        self.depth -= 1;
+        r
+    }
+
+    fn mk(&self, lo: Span, kind: ExprK) -> Expr {
+        Expr { kind, span: lo.to(self.prev()) }
+    }
+
+    /// İkili operatör için: satır başındaysa (parantez dışında) devam sayılmaz.
+    fn cont(&self) -> bool {
+        self.paren > 0 || !self.tok().nl
+    }
+
+    fn assign(&mut self) -> R<Expr> {
+        let lo = self.span();
+        let l = self.range()?;
+        let op = match self.tok().t {
+            T::Sym("=") => None,
+            T::Sym("+=") => Some(BinOp::Add),
+            T::Sym("-=") => Some(BinOp::Sub),
+            T::Sym("*=") => Some(BinOp::Mul),
+            T::Sym("/=") => Some(BinOp::Div),
+            T::Sym("%=") => Some(BinOp::Rem),
+            T::Sym("&=") => Some(BinOp::BitAnd),
+            T::Sym("|=") => Some(BinOp::BitOr),
+            T::Sym("^=") => Some(BinOp::BitXor),
+            T::Sym("<<=") => Some(BinOp::Shl),
+            T::Sym(">>=") => Some(BinOp::Shr),
+            _ => return Ok(l),
+        };
+        if !self.cont() {
+            return Ok(l);
+        }
+        self.i += 1;
+        let r = self.expr()?;
+        Ok(self.mk(lo, ExprK::Assign(op, Box::new(l), Box::new(r))))
+    }
+
+    fn range(&mut self) -> R<Expr> {
+        let lo = self.span();
+        let l = self.binary(0)?;
+        if self.cont() && (self.is("..") || self.is("..=")) {
+            let inc = self.is("..=");
+            self.i += 1;
+            let r = self.binary(0)?;
+            return Ok(self.mk(lo, ExprK::Range(Box::new(l), Box::new(r), inc)));
+        }
+        Ok(l)
+    }
+
+    fn binop(&self) -> Option<(BinOp, u8)> {
+        use BinOp::*;
+        let T::Sym(s) = self.tok().t else { return None };
+        Some(match s {
+            "or" => (Or, 1),
+            "and" => (And, 2),
+            "==" => (Eq, 4), "!=" => (Ne, 4), "<" => (Lt, 4), "<=" => (Le, 4), ">" => (Gt, 4), ">=" => (Ge, 4),
+            "|" => (BitOr, 5),
+            "^" => (BitXor, 6),
+            "&" => (BitAnd, 7),
+            "<<" => (Shl, 8), ">>" => (Shr, 8),
+            "+" => (Add, 9), "-" => (Sub, 9),
+            "*" => (Mul, 10), "/" => (Div, 10), "%" => (Rem, 10),
+            _ => return None,
+        })
+    }
+
+    fn binary(&mut self, min: u8) -> R<Expr> {
+        let lo = self.span();
+        let mut l = if min <= 3 && self.is("not") {
+            self.i += 1;
+            let e = self.binary(3)?;
+            self.mk(lo, ExprK::Unary(UnOp::Not, Box::new(e)))
+        } else {
+            self.cast()?
+        };
+        while let Some((op, p)) = self.binop() {
+            if p < min || !self.cont() {
+                break;
+            }
+            let os = self.span();
+            self.i += 1;
+            let r = self.binary(p + 1)?;
+            if op.is_cmp() {
+                if let Some((o2, _)) = self.binop() {
+                    if o2.is_cmp() && self.cont() {
+                        self.errors.push(
+                            Diag::error("E0002", os, "karşılaştırmalar zincirlenemez")
+                                .help("`a < b and b < c` biçiminde yazın"),
+                        );
+                        return Err(());
+                    }
+                }
+            }
+            l = self.mk(lo, ExprK::Binary(op, Box::new(l), Box::new(r)));
+        }
+        Ok(l)
+    }
+
+    fn cast(&mut self) -> R<Expr> {
+        let lo = self.span();
+        let mut e = self.unary()?;
+        while self.cont() && self.is("as") {
+            self.i += 1;
+            let t = self.ty()?;
+            e = self.mk(lo, ExprK::Cast(Box::new(e), t));
+        }
+        Ok(e)
+    }
+
+    fn unary(&mut self) -> R<Expr> {
+        let lo = self.span();
+        let kind = if self.eat("-") {
+            let e = self.unary()?;
+            match e.kind {
+                ExprK::Int(n) if n > 0 => ExprK::Int(-n),
+                ExprK::Float(n) if n > 0.0 => ExprK::Float(-n),
+                _ => ExprK::Unary(UnOp::Neg, Box::new(e)),
+            }
+        } else if self.eat("~") {
+            ExprK::Unary(UnOp::BitNot, Box::new(self.unary()?))
+        } else if self.eat("not") {
+            ExprK::Unary(UnOp::Not, Box::new(self.unary()?))
+        } else if self.eat("&") {
+            let m = self.eat("mut");
+            ExprK::Ref(m, Box::new(self.unary()?))
+        } else if self.eat("*") {
+            ExprK::Deref(Box::new(self.unary()?))
+        } else {
+            return self.postfix();
+        };
+        Ok(self.mk(lo, kind))
+    }
+
+    fn postfix(&mut self) -> R<Expr> {
+        let lo = self.span();
+        let mut e = if self.eat("await") {
+            // `await f(x)?` == `(await f(x))?`
+            let p = self.primary()?;
+            let inner = self.postfix_ops(lo, p, false)?;
+            self.mk(lo, ExprK::Await(Box::new(inner)))
+        } else {
+            self.primary()?
+        };
+        e = self.postfix_ops(lo, e, true)?;
+        Ok(e)
+    }
+
+    fn postfix_ops(&mut self, lo: Span, mut e: Expr, allow_try: bool) -> R<Expr> {
+        loop {
+            // Zincir çağrıları bir sonraki satırda '.' ile sürebilir.
+            if self.is(".") {
+                self.i += 1;
+                let f = if let T::Int(n) = self.tok().t {
+                    let s = self.span();
+                    self.i += 1;
+                    Ident { name: n.to_string().into(), span: s }
+                } else if let T::Float(_) = self.tok().t {
+                    // `t.0.1` lexer'da ondalık görünür.
+                    let s = self.span();
+                    self.errors.push(Diag::error("E0002", s, "iç içe demet erişiminde parantez kullanın: (t.0).1"));
+                    return Err(());
+                } else {
+                    self.ident()?
+                };
+                e = self.mk(lo, ExprK::Field(Box::new(e), f));
+                continue;
+            }
+            if !self.cont() {
+                return Ok(e);
+            }
+            if self.is("(") {
+                self.i += 1;
+                let args = self.list(")", |p| p.expr())?;
+                e = self.mk(lo, ExprK::Call(Box::new(e), args));
+            } else if self.is("[") {
+                self.i += 1;
+                let mut v = self.list("]", |p| p.expr())?;
+                if v.len() != 1 {
+                    self.errors.push(Diag::error("E0002", lo.to(self.prev()), "indeks tek bir ifade olmalı"));
+                    return Err(());
+                }
+                e = self.mk(lo, ExprK::Index(Box::new(e), Box::new(v.pop().unwrap())));
+            } else if allow_try && self.is("?") {
+                self.i += 1;
+                e = self.mk(lo, ExprK::Try(Box::new(e)));
+            } else {
+                return Ok(e);
+            }
+        }
+    }
+
+    /// `Ad[...]` ifadesinde köşeli parantezin tip argümanı olup olmadığını dener.
+    fn try_type_args(&mut self) -> Option<TypeExpr> {
+        let (i, ne, pd, ns) = (self.i, self.errors.len(), self.paren, self.no_struct);
+        let r = self.path_ty();
+        let ok = r.is_ok() && !self.tok().nl && (self.is(".") || (self.is("{") && !ns));
+        if ok {
+            if let Ok(TypeExpr { kind: TyK::Path(_, a), .. }) = &r {
+                if !a.is_empty() {
+                    return r.ok();
+                }
+            }
+        }
+        self.i = i;
+        self.errors.truncate(ne);
+        self.paren = pd;
+        self.no_struct = ns;
+        None
+    }
+
+    /// `{` sonrası `isim:` , `isim,` veya `}` geliyorsa struct sabitidir.
+    fn looks_like_struct(&self) -> bool {
+        if self.no_struct || !self.is("{") || self.tok().nl {
+            return false;
+        }
+        self.is_at(1, "}")
+            || self.is_at(1, "..")
+            || (matches!(self.toks.get(self.i + 1).map(|t| &t.t), Some(T::Ident(_)))
+                && (self.is_at(2, ":") || self.is_at(2, ",") || self.is_at(2, "}") || self.toks[self.i + 2].nl))
+    }
+
+    fn struct_lit(&mut self, t: TypeExpr) -> R<Expr> {
+        let lo = t.span;
+        let mut base = None;
+        let fields = self.braced(|p| {
+            if p.eat("..") {
+                base = Some(Box::new(p.expr()?));
+                return Ok(None);
+            }
+            let n = p.ident()?;
+            let v = if p.eat(":") { p.expr()? } else { Expr { kind: ExprK::Name(n.name.clone()), span: n.span } };
+            Ok(Some((n, v)))
+        })?;
+        Ok(self.mk(lo, ExprK::Struct(t, fields.into_iter().flatten().collect(), base)))
+    }
+
+    fn cond(&mut self) -> R<Expr> {
+        let ns = std::mem::replace(&mut self.no_struct, true);
+        let pd = std::mem::replace(&mut self.paren, 0);
+        let r = self.expr();
+        self.no_struct = ns;
+        self.paren = pd;
+        r
+    }
+    fn block_expr(&mut self) -> R<Expr> {
+        let b = self.block()?;
+        Ok(Expr { span: b.span, kind: ExprK::Block(b) })
+    }
+
+    fn primary(&mut self) -> R<Expr> {
+        let lo = self.span();
+        let t = self.tok().t.clone();
+        let kind = match t {
+            T::Int(n) => {
+                self.i += 1;
+                ExprK::Int(n)
+            }
+            T::Float(n) => {
+                self.i += 1;
+                ExprK::Float(n)
+            }
+            T::Char(c) => {
+                self.i += 1;
+                ExprK::Char(c)
+            }
+            T::Str(parts) => {
+                self.i += 1;
+                return self.string(lo, parts);
+            }
+            T::Ident(n) => {
+                if self.is_at(1, "!") && self.is_at(2, "(") && !self.toks[self.i + 1].nl {
+                    let id = self.ident()?;
+                    self.i += 1;
+                    let args = self.macro_args()?;
+                    return Ok(self.mk(lo, ExprK::Macro(id, args)));
+                }
+                if self.is_at(1, "[") && n.chars().next().is_some_and(|c| c.is_uppercase()) {
+                    if let Some(t) = self.try_type_args() {
+                        if self.looks_like_struct() {
+                            return self.struct_lit(t);
+                        }
+                        return Ok(self.mk(lo, ExprK::Type(t)));
+                    }
+                }
+                // modül.Tip { ... } ya da Tip { ... }
+                let mut k = 1;
+                while self.is_at(k, ".") && matches!(self.toks.get(self.i + k + 1).map(|t| &t.t), Some(T::Ident(_))) {
+                    k += 2;
+                }
+                let upper = matches!(&self.toks[self.i + k - 1].t, T::Ident(x) if x.chars().next().is_some_and(|c| c.is_uppercase()));
+                if upper && self.is_at(k, "{") {
+                    let save = self.i;
+                    self.i += k;
+                    let yes = self.looks_like_struct();
+                    self.i = save;
+                    if yes {
+                        let t = self.path_ty()?;
+                        return self.struct_lit(t);
+                    }
+                }
+                self.i += 1;
+                ExprK::Name(n)
+            }
+            T::Sym(s) => match s {
+                "true" | "false" => {
+                    self.i += 1;
+                    ExprK::Bool(s == "true")
+                }
+                "self" => {
+                    self.i += 1;
+                    ExprK::SelfVal
+                }
+                "Self" => {
+                    self.i += 1;
+                    let t = TypeExpr { kind: TyK::SelfTy, span: lo };
+                    if self.looks_like_struct() {
+                        return self.struct_lit(t);
+                    }
+                    ExprK::Type(t)
+                }
+                "(" => {
+                    self.i += 1;
+                    let mut trailing = false;
+                    let mut v = self.list(")", |p| {
+                        let e = p.expr()?;
+                        trailing = p.is(",");
+                        Ok(e)
+                    })?;
+                    if v.len() == 1 && !trailing {
+                        let mut e = v.pop().unwrap();
+                        e.span = lo.to(self.prev());
+                        return Ok(e);
+                    }
+                    ExprK::Tuple(v)
+                }
+                "[" => {
+                    self.i += 1;
+                    let mut rep = None;
+                    let mut v = self.list("]", |p| {
+                        let e = p.expr()?;
+                        if p.eat(";") {
+                            if let T::Int(n) = p.tok().t {
+                                rep = Some(n as u64);
+                                p.i += 1;
+                            } else {
+                                p.expected("dizi uzunluğu (tamsayı)");
+                                return Err(());
+                            }
+                        }
+                        Ok(e)
+                    })?;
+                    match rep {
+                        Some(n) if v.len() == 1 => ExprK::Repeat(Box::new(v.pop().unwrap()), n),
+                        _ => ExprK::List(v),
+                    }
+                }
+                "{" => return self.block_expr(),
+                "unsafe" => {
+                    self.i += 1;
+                    ExprK::Unsafe(self.block()?)
+                }
+                "if" => {
+                    self.i += 1;
+                    let pat = if self.eat("let") {
+                        let p = self.pat()?;
+                        self.expect("=")?;
+                        Some(p)
+                    } else {
+                        None
+                    };
+                    let c = Box::new(self.cond()?);
+                    let th = Box::new(self.block_expr()?);
+                    let el = if self.eat("else") {
+                        Some(Box::new(if self.is("if") { self.primary()? } else { self.block_expr()? }))
+                    } else {
+                        None
+                    };
+                    match pat {
+                        Some(p) => ExprK::IfLet(p, c, th, el),
+                        None => ExprK::If(c, th, el),
+                    }
+                }
+                "while" => {
+                    self.i += 1;
+                    if self.eat("let") {
+                        let p = self.pat()?;
+                        self.expect("=")?;
+                        let c = Box::new(self.cond()?);
+                        ExprK::WhileLet(p, c, Box::new(self.block_expr()?))
+                    } else {
+                        let c = Box::new(self.cond()?);
+                        ExprK::While(c, Box::new(self.block_expr()?))
+                    }
+                }
+                "loop" => {
+                    self.i += 1;
+                    ExprK::Loop(Box::new(self.block_expr()?))
+                }
+                "for" => {
+                    self.i += 1;
+                    let p = self.pat()?;
+                    self.expect("in")?;
+                    let it = Box::new(self.cond()?);
+                    ExprK::For(p, it, Box::new(self.block_expr()?))
+                }
+                "match" => {
+                    self.i += 1;
+                    let s = Box::new(self.cond()?);
+                    let arms = self.braced(|p| {
+                        let pat = p.pat()?;
+                        let guard = if p.eat("if") { Some(p.expr()?) } else { None };
+                        p.expect("=>")?;
+                        Ok(Arm { pat, guard, body: p.expr()? })
+                    })?;
+                    ExprK::Match(s, arms)
+                }
+                "move" | "|" | "||" => {
+                    let mv = self.eat("move");
+                    let params = if self.eat("||") {
+                        vec![]
+                    } else {
+                        self.expect("|")?;
+                        self.list("|", |p| {
+                            let pt = p.pat_single()?;
+                            let t = if p.eat(":") { Some(p.ty()?) } else { None };
+                            Ok((pt, t))
+                        })?
+                    };
+                    let ret = if self.eat("->") { Some(self.ty()?) } else { None };
+                    let body = Box::new(self.expr()?);
+                    ExprK::Closure { mv, params, ret, body }
+                }
+                "return" | "break" => {
+                    self.i += 1;
+                    let end = self.tok().nl || matches!(self.tok().t, T::Eof | T::Sym("}" | ")" | "," | ";" | "]"));
+                    let v = if end { None } else { Some(Box::new(self.expr()?)) };
+                    if s == "return" {
+                        ExprK::Return(v)
+                    } else {
+                        ExprK::Break(v)
+                    }
+                }
+                "continue" => {
+                    self.i += 1;
+                    ExprK::Continue
+                }
+                _ => {
+                    self.expected("ifade");
+                    return Err(());
+                }
+            },
+            T::Eof => {
+                self.expected("ifade");
+                return Err(());
+            }
+        };
+        Ok(self.mk(lo, kind))
+    }
+
+    fn string(&mut self, lo: Span, parts: Vec<StrPart>) -> R<Expr> {
+        if parts.iter().all(|p| matches!(p, StrPart::Lit(_))) {
+            let s: String = parts.iter().map(|p| if let StrPart::Lit(s) = p { s.as_str() } else { "" }).collect();
+            return Ok(Expr { kind: ExprK::Str(s.into()), span: lo });
+        }
+        let mut out = vec![];
+        for p in parts {
+            out.push(match p {
+                StrPart::Lit(s) => InterpPart::Lit(s),
+                StrPart::Expr(toks, f) => InterpPart::Expr(self.sub_expr(toks)?, f),
+            });
+        }
+        Ok(Expr { kind: ExprK::Interp(out), span: lo })
+    }
+
+    fn sub_expr(&mut self, toks: Vec<Token>) -> R<Expr> {
+        let mut p = Parser::new(toks);
+        p.paren = 1;
+        p.depth = self.depth;
+        let r = p.expr();
+        if r.is_ok() && !p.at_eof() {
+            p.expected("'}'");
+        }
+        let bad = !p.errors.is_empty();
+        self.errors.append(&mut p.errors);
+        if bad {
+            return Err(());
+        }
+        r
+    }
+
+    fn macro_args(&mut self) -> R<Vec<Vec<Token>>> {
+        let start = self.i + 1;
+        self.skip_balanced()?;
+        let end = self.i - 1;
+        let (mut out, mut cur, mut d) = (vec![], vec![], 0);
+        for t in &self.toks[start..end] {
+            match t.t {
+                T::Sym("(" | "[" | "{") => d += 1,
+                T::Sym(")" | "]" | "}") => d -= 1,
+                T::Sym(",") if d == 0 => {
+                    out.push(std::mem::take(&mut cur));
+                    continue;
+                }
+                _ => {}
+            }
+            cur.push(t.clone());
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+        Ok(out)
+    }
+
+    // ---------------------------------------------------------------- desenler
+
+    pub fn pat(&mut self) -> R<Pat> {
+        let lo = self.span();
+        let p = self.pat_single()?;
+        if !self.is("|") {
+            return Ok(p);
+        }
+        let mut v = vec![p];
+        while self.eat("|") {
+            v.push(self.pat_single()?);
+        }
+        Ok(Pat { kind: PatK::Or(v), span: lo.to(self.prev()) })
+    }
+
+    fn pat_int(&mut self) -> Option<(i128, bool)> {
+        let neg = self.is("-");
+        match self.toks[(self.i + neg as usize).min(self.toks.len() - 1)].t {
+            T::Int(n) => {
+                self.i += 1 + neg as usize;
+                Some((if neg { -n } else { n }, false))
+            }
+            T::Char(c) if !neg => {
+                self.i += 1;
+                Some((c as i128, true))
+            }
+            _ => None,
+        }
+    }
+
+    fn pat_single(&mut self) -> R<Pat> {
+        let lo = self.span();
+        let kind = if let Some((n, ch)) = self.pat_int() {
+            if self.is("..") || self.is("..=") {
+                let inc = self.is("..=");
+                self.i += 1;
+                let Some((m, c2)) = self.pat_int() else {
+                    self.expected("aralık üst sınırı");
+                    return Err(());
+                };
+                if ch != c2 {
+                    self.errors.push(Diag::error("E0002", lo, "aralık sınırları aynı türde olmalı"));
+                }
+                PatK::Range(n, if inc { m } else { m - 1 }, ch, inc)
+            } else if ch {
+                PatK::Char(char::from_u32(n as u32).unwrap())
+            } else {
+                PatK::Int(n)
+            }
+        } else if self.eat("(") {
+            let mut v = self.list(")", |p| p.pat())?;
+            if v.len() == 1 {
+                return Ok(v.pop().unwrap());
+            }
+            PatK::Tuple(v)
+        } else if self.is("true") || self.is("false") {
+            let b = self.is("true");
+            self.i += 1;
+            PatK::Bool(b)
+        } else if self.eat("var") {
+            PatK::Bind(self.ident()?.name, true)
+        } else {
+            match self.tok().t.clone() {
+                T::Float(f) => {
+                    self.i += 1;
+                    PatK::Float(f)
+                }
+                T::Sym("-") if matches!(self.toks[self.i + 1].t, T::Float(_)) => {
+                    let T::Float(f) = self.toks[self.i + 1].t else { unreachable!() };
+                    self.i += 2;
+                    PatK::Float(-f)
+                }
+                T::Str(p) => {
+                    self.i += 1;
+                    match p.as_slice() {
+                        [] => PatK::Str("".into()),
+                        [StrPart::Lit(s)] => PatK::Str(s.as_str().into()),
+                        _ => {
+                            self.errors.push(Diag::error("E0002", lo, "desende metin içi ifade kullanılamaz"));
+                            return Err(());
+                        }
+                    }
+                }
+                T::Ident(n) if &*n == "_" => {
+                    self.i += 1;
+                    PatK::Wild
+                }
+                T::Ident(_) => {
+                    let mut path: Vec<Name> = vec![self.ident()?.name];
+                    while self.eat(".") {
+                        path.push(self.ident()?.name);
+                    }
+                    let upper = path.last().unwrap().chars().next().unwrap().is_uppercase();
+                    if self.eat("(") {
+                        PatK::Variant(path, Some(self.list(")", |p| p.pat())?))
+                    } else if upper && self.is("{") && !self.no_struct {
+                        let mut rest = false;
+                        let fs = self.braced(|p| {
+                            if p.eat("..") {
+                                rest = true;
+                                return Ok(None);
+                            }
+                            let n = p.ident()?;
+                            let q = if p.eat(":") {
+                                p.pat()?
+                            } else {
+                                Pat { kind: PatK::Bind(n.name.clone(), false), span: n.span }
+                            };
+                            Ok(Some((n, q)))
+                        })?;
+                        PatK::Struct(path, fs.into_iter().flatten().collect(), rest)
+                    } else if upper || path.len() > 1 {
+                        PatK::Variant(path, None)
+                    } else {
+                        PatK::Bind(path.pop().unwrap(), false)
+                    }
+                }
+                _ => {
+                    self.expected("desen");
+                    return Err(());
+                }
+            }
+        };
+        Ok(Pat { kind, span: lo.to(self.prev()) })
+    }
+}
+
+/// Makro çağrısını token düzeyinde açar: parametreler yerine argüman tokenları
+/// konur, gövdede `let`/`var`/`for`/`|x|` ile tanımlanan isimler hijyen için yeniden adlandırılır.
+pub fn expand_macro(m: &MacroDecl, args: &[Vec<Token>], n: usize, call: Span) -> Result<Expr, Vec<Diag>> {
+    let fixed = m.params.len() - m.variadic as usize;
+    if args.len() < fixed || (!m.variadic && args.len() > fixed) {
+        return Err(vec![Diag::error(
+            "E0003",
+            call,
+            format!("'{}!' makrosu {} argüman bekliyor, {} verildi", m.name.name, m.params.len(), args.len()),
+        )]);
+    }
+    let mut renames: Vec<Name> = vec![];
+    for (i, w) in m.body.windows(2).enumerate() {
+        if let (T::Sym(k @ ("let" | "var" | "for" | "|")), T::Ident(x)) = (&w[0].t, &w[1].t) {
+            // `a | b` bit işlemini kapanış parametresiyle karıştırma.
+            if *k == "|" && !matches!(m.body.get(i + 2).map(|t| &t.t), Some(T::Sym("|" | "," | ":"))) {
+                continue;
+            }
+            if !m.params.contains(x) && !renames.contains(x) {
+                renames.push(x.clone());
+            }
+        }
+    }
+    let sym = |s: &'static str, span| Token { t: T::Sym(s), span, nl: false };
+    let mut out = vec![];
+    subst(&m.body, m, args, fixed, &renames, n, &sym, &mut out);
+    out.push(Token { t: T::Eof, span: call, nl: true });
+    let mut p = Parser::new(out);
+    let r = p.block();
+    if r.is_ok() && !p.at_eof() {
+        p.expected("makro gövdesinin sonu");
+    }
+    match r {
+        Ok(b) if p.errors.is_empty() => Ok(Expr { span: call, kind: ExprK::Block(b) }),
+        _ => Err(p.errors.into_iter().map(|d| d.label(call, "bu makro çağrısında")).collect()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn subst(
+    body: &[Token], m: &MacroDecl, args: &[Vec<Token>], fixed: usize, renames: &[Name], n: usize,
+    sym: &dyn Fn(&'static str, Span) -> Token, out: &mut Vec<Token>,
+) {
+    for t in body {
+        match &t.t {
+            T::Ident(x) => {
+                if let Some(k) = m.params.iter().position(|p| p == x) {
+                    if m.variadic && k == fixed {
+                        for (j, a) in args[fixed..].iter().enumerate() {
+                            if j > 0 {
+                                out.push(sym(",", t.span));
+                            }
+                            out.extend(a.iter().cloned());
+                        }
+                    } else {
+                        let mut open = sym("(", t.span);
+                        open.nl = t.nl;
+                        out.push(open);
+                        out.extend(args[k].iter().cloned());
+                        out.push(sym(")", t.span));
+                    }
+                } else if renames.contains(x) {
+                    out.push(Token { t: T::Ident(format!("{x}#{n}").into()), ..t.clone() });
+                } else {
+                    out.push(t.clone());
+                }
+            }
+            T::Str(parts) => {
+                let parts = parts
+                    .iter()
+                    .map(|p| match p {
+                        StrPart::Lit(s) => StrPart::Lit(s.clone()),
+                        StrPart::Expr(ts, f) => {
+                            let mut v = vec![];
+                            subst(ts, m, args, fixed, renames, n, sym, &mut v);
+                            StrPart::Expr(v, f.clone())
+                        }
+                    })
+                    .collect();
+                out.push(Token { t: T::Str(parts), ..t.clone() });
+            }
+            _ => out.push(t.clone()),
+        }
+    }
+}

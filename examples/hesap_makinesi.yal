@@ -1,0 +1,99 @@
+// Aritmetik ifade çözümleyici: enum, Box, desen eşleştirme ve hata yönetimi.
+use std.os
+
+enum Ifade {
+    Sayi(Float)
+    Islem(op: Char, sol: Box[Ifade], sag: Box[Ifade])
+}
+
+struct Cozumleyici { karakterler: List[Char], konum: Int }
+
+impl Cozumleyici {
+    fn yeni(metin: &String) -> Cozumleyici {
+        Cozumleyici { karakterler: metin.chars().filter(|c| not c.is_space()).collect(), konum: 0 }
+    }
+    fn bak(&self) -> Char? { self.karakterler.get(self.konum).cloned() }
+    fn ilerle(&mut self) { self.konum += 1 }
+
+    fn toplam(&mut self) -> Ifade! {
+        var sol = self.carpim()?
+        while let Some(op) = self.bak() {
+            if op != '+' and op != '-' { break }
+            self.ilerle()
+            sol = Ifade.Islem(op, Box.new(sol), Box.new(self.carpim()?))
+        }
+        Ok(sol)
+    }
+    fn carpim(&mut self) -> Ifade! {
+        var sol = self.birim()?
+        while let Some(op) = self.bak() {
+            if op != '*' and op != '/' { break }
+            self.ilerle()
+            sol = Ifade.Islem(op, Box.new(sol), Box.new(self.birim()?))
+        }
+        Ok(sol)
+    }
+    fn birim(&mut self) -> Ifade! {
+        match self.bak() {
+            Some('(') => {
+                self.ilerle()
+                let ic = self.toplam()?
+                if self.bak() != Some(')') { return fail("')' bekleniyordu") }
+                self.ilerle()
+                Ok(ic)
+            }
+            Some('-') => {
+                self.ilerle()
+                Ok(Ifade.Islem('-', Box.new(Ifade.Sayi(0)), Box.new(self.birim()?)))
+            }
+            Some(c) if c.is_number() => {
+                var s = ""
+                while let Some(c) = self.bak() {
+                    if not c.is_number() and c != '.' { break }
+                    s.push_char(c)
+                    self.ilerle()
+                }
+                Ok(Ifade.Sayi(s.to_float().ok_or("geçersiz sayı: {s}")?))
+            }
+            Some(c) => fail("beklenmeyen karakter: {c}")
+            None => fail("ifade eksik")
+        }
+    }
+}
+
+fn hesapla(e: &Ifade) -> Float! {
+    match e {
+        Sayi(n) => Ok(*n)
+        Islem(op, sol, sag) => {
+            let (a, b) = (hesapla(sol)?, hesapla(sag)?)
+            match op {
+                '+' => Ok(a + b)
+                '-' => Ok(a - b)
+                '*' => Ok(a * b)
+                _ => if b == 0 { fail("sıfıra bölme") } else { Ok(a / b) }
+            }
+        }
+    }
+}
+
+fn coz(metin: &String) -> Float! {
+    var c = Cozumleyici.yeni(metin)
+    let ifade = c.toplam()?
+    if let Some(k) = c.bak() { return fail("fazladan karakter: {k}") }
+    hesapla(&ifade)
+}
+
+fn main() {
+    let args = os.args()
+    let girdiler = if args.is_empty() { ["1 + 2 * 3", "(1 + 2) * 3", "-4 / (2 - 2)", "2 * (3 + ", "10 / 4 - 1"] } else { args }
+    for g in girdiler {
+        match coz(g) {
+            Ok(s) => print("{g} = {s}")
+            Err(e) => print("{g} -> hata: {e}")
+        }
+    }
+}
+
+test "işlem önceliği" { assert_eq(coz("2+3*4").unwrap(), 14.0) }
+test "parantez" { assert_eq(coz("(2+3)*4").unwrap(), 20.0) }
+test "hatalar" { assert(coz("1/0").is_err() and coz("").is_err()) }

@@ -1,0 +1,40 @@
+// Trait, generic, dyn ve makro bir arada.
+use std.math.PI
+
+trait Sekil {
+    fn alan(&self) -> Float
+    fn ad(&self) -> String
+    fn tanit(&self) -> String { "{self.ad()} (alan {self.alan():.2})" }
+}
+struct Daire { r: Float }
+struct Dikdortgen { en: Float, boy: Float }
+impl Sekil for Daire {
+    fn alan(&self) -> Float { PI * self.r * self.r }
+    fn ad(&self) -> String { "daire" }
+}
+impl Sekil for Dikdortgen {
+    fn alan(&self) -> Float { self.en * self.boy }
+    fn ad(&self) -> String { if self.en == self.boy { "kare" } else { "dikdörtgen" } }
+}
+
+/// Statik dağıtım: her T için ayrı, dolaylı çağrısız kod üretilir.
+fn en_buyuk[T: Sekil](l: &List[T]) -> Option[&T] {
+    l.iter().fold(None, |iyi: Option[&T], s| match iyi {
+        Some(b) if b.alan() >= s.alan() => Some(b)
+        _ => Some(s)
+    })
+}
+
+macro olc(ad, ifade) {
+    let sonuc = ifade
+    print("{ad}: {sonuc}")
+}
+
+fn main() {
+    // Dinamik dağıtım: farklı tipler aynı listede.
+    let hepsi: List[dyn Sekil] = [Daire { r: 1.0 }, Dikdortgen { en: 2.0, boy: 3.0 }, Dikdortgen { en: 2.0, boy: 2.0 }]
+    for s in hepsi { print(s.tanit()) }
+    let daireler = [Daire { r: 0.5 }, Daire { r: 2.5 }, Daire { r: 1.5 }]
+    if let Some(d) = en_buyuk(daireler) { print("en büyük daire r={d.r}") }
+    olc!("toplam alan", hepsi.iter().map(|s| s.alan()).sum())
+}

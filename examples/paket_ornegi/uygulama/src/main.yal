@@ -1,0 +1,9 @@
+use geometri.{Nokta, uzaklik}
+use geometri
+use rapor
+
+fn main() {
+    let a = Nokta { x: 0, y: 0 }
+    let b = geometri.kaydir(a, 3.0, 4.0)
+    rapor.yaz("uzaklık", uzaklik(a, b))
+}
