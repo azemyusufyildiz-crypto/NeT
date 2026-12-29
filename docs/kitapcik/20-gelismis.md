@@ -4,7 +4,7 @@
 
 Makro, derleme sırasında kod üretir ve `!` ile çağrılır:
 
-```yalin
+```net
 macro kontrol(kosul, ileti) {
     if not kosul { print("UYARI: {ileti}") }
 }
@@ -30,7 +30,7 @@ UYARI: x küçük
 
 ## Kendi yineleyiciniz
 
-```yalin
+```net
 struct Fib { a: Int, b: Int }
 
 impl Iterator[Int] for Fib {
@@ -54,7 +54,7 @@ fn main() { print(Fib { a: 0, b: 1 }.take_while(|x| *x < 50).collect()) }
 
 Derleyicinin doğrulayamadığı işlemler yalnızca `unsafe` içinde yapılabilir: ham işaretçi (`*T`) okuma/yazma ve `extern` ya da `unsafe fn` çağrıları.
 
-```yalin
+```net
 extern fn abs(x: I32) -> I32
 extern fn strlen(s: *Byte) -> Int
 
@@ -70,7 +70,7 @@ fn main() {
 
 `unsafe` kuralları kaldırmaz, sorumluluğu size verir. Küçük tutun ve güvenli bir fonksiyonun içine saklayın:
 
-```yalin
+```net
 /// Güvenli arayüz: iki konumun farklı ve geçerli olduğu önce denetlenir.
 fn iki_konum[T](l: &mut List[T], i: Int, j: Int) -> (&mut T, &mut T) {
     assert(i != j)
@@ -100,7 +100,7 @@ C'ye yalnızca sayılar ve işaretçiler geçirin. Struct'ların C ile aynı bi�
 
 `@track` ile işaretlenen fonksiyondaki panik, fonksiyonun içini değil çağrıldığı yeri gösterir:
 
-```yalin
+```net
 @track
 fn pozitif(n: Int) -> Int {
     if n <= 0 { panic("pozitif olmalı: {n}") }
@@ -118,9 +118,9 @@ fn main() { print(pozitif(3)) }
 Varsayılan derleme (`--release` olmadan) DWARF bilgisi içerir. `gdb` ve `lldb` satır satır ilerler, değişkenleri adıyla gösterir:
 
 ```sh
-yalin build program.yal -o program
+net build program.nt -o program
 gdb ./program
-(gdb) break program.yal:5
+(gdb) break program.nt:5
 (gdb) run
 (gdb) info locals
 (gdb) bt
@@ -130,4 +130,4 @@ Tipler C görünümündedir: `String` ve `List` iç alanlarıyla (`ptr`, `len`, 
 
 ## Üretilen kodu görmek
 
-`yalin ir dosya.yal --release` üretilen LLVM IR'yi yazar.
+`net ir dosya.nt --release` üretilen LLVM IR'yi yazar.

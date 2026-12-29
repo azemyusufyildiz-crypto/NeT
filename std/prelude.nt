@@ -1,0 +1,2317 @@
+// NeT standart kütüphanesi: prelude. Her modülde kendiliğinden görünür.
+
+// ================================================================ içsel işlemler
+
+pub unsafe extern "intrinsic" fn ptr_read[T](p: *T) -> T
+pub unsafe extern "intrinsic" fn ptr_write[T](p: *T, value: T)
+pub unsafe extern "intrinsic" fn ptr_offset[T](p: *T, n: Int) -> *T
+pub unsafe extern "intrinsic" fn ptr_copy[T](dst: *T, src: *T, n: Int)
+pub extern "intrinsic" fn ptr_cast[T, U](p: *T) -> *U
+pub extern "intrinsic" fn ptr_of[T](r: &T) -> *T
+pub extern "intrinsic" fn null[T]() -> *T
+pub extern "intrinsic" fn addr[T](p: *T) -> Int
+pub extern "intrinsic" fn size_of[T](p: *T) -> Int
+extern "intrinsic" fn needs_drop[T](p: *T) -> Bool
+pub unsafe extern "intrinsic" fn drop_in_place[T](p: *T)
+pub extern "intrinsic" fn forget[T](value: T)
+extern "intrinsic" fn caller_location() -> *Byte
+pub unsafe extern "intrinsic" fn atomic_add(p: *Int, n: Int) -> Int
+pub unsafe extern "intrinsic" fn atomic_load(p: *Int) -> Int
+pub unsafe extern "intrinsic" fn atomic_store(p: *Int, n: Int)
+pub unsafe extern "intrinsic" fn atomic_cas(p: *Int, old: Int, new: Int) -> Bool
+extern "intrinsic" fn wrapping_add[T](a: T, b: T) -> T
+extern "intrinsic" fn wrapping_sub[T](a: T, b: T) -> T
+extern "intrinsic" fn wrapping_mul[T](a: T, b: T) -> T
+extern "intrinsic" fn add_overflows[T](a: T, b: T) -> Bool
+extern "intrinsic" fn sub_overflows[T](a: T, b: T) -> Bool
+extern "intrinsic" fn mul_overflows[T](a: T, b: T) -> Bool
+pub extern "intrinsic" fn float_bits(x: Float) -> U64
+pub extern "intrinsic" fn float_from_bits(x: U64) -> Float
+extern "intrinsic" fn future_drop[T](f: &mut Future[T])
+
+pub extern fn malloc(n: Int) -> *Byte
+pub extern fn free(p: *Byte)
+extern fn memcmp(a: *Byte, b: *Byte, n: Int) -> I32
+extern fn y_panic(p: *Byte, n: Int, loc: *Byte)
+extern fn y_write(fd: Int, p: *Byte, n: Int)
+extern fn y_flush()
+extern fn y_read_line(out: *String) -> Int
+extern fn y_last_error(out: *String)
+extern fn y_float_show(f: Float, prec: Int, out: *String)
+extern fn y_float_parse(p: *Byte, n: Int, out: *Float) -> Int
+extern fn y_char_upper(c: Char) -> Char
+extern fn y_char_lower(c: Char) -> Char
+extern fn y_char_class(c: Char) -> Int
+extern fn y_utf8_valid(p: *Byte, n: Int) -> Int
+extern fn y_entropy() -> Int
+
+/// Elemanlar için bellek ayırır; bellek biterse panikler.
+@track
+unsafe fn alloc_array[T](n: Int) -> *T {
+    let sample: *T = null()
+    let size = size_of(sample)
+    if size == 0 or n == 0 { return ptr_cast(unsafe_dangling()) }
+    if mul_overflows(size, n) { panic("ayrılmak istenen bellek çok büyük") }
+    let p = malloc(size * n)
+    if addr(p) == 0 { panic("bellek yetersiz") }
+    ptr_cast(p)
+}
+unsafe fn free_array[T](p: *T, n: Int) {
+    if n > 0 and size_of(p) > 0 { free(ptr_cast(p)) }
+}
+/// Sıfır boyutlu ya da boş diziler için null olmayan, hiç okunmayan adres.
+fn unsafe_dangling() -> *Byte { unsafe { ptr_offset(null(), 16) } }
+
+// ================================================================ temel trait'ler
+
+/// Metne dönüştürme. `print` ve metin içi `{x}` bunu kullanır.
+pub trait Show {
+    fn show(&self, out: &mut String)
+    /// Koleksiyon içinde gösterim (metinler tırnaklı yazılır).
+    fn debug(&self, out: &mut String) { self.show(out) }
+}
+pub trait Eq { fn eq(&self, other: &Self) -> Bool }
+/// Sıralama: negatif küçük, sıfır eşit, pozitif büyük.
+pub trait Ord { fn cmp(&self, other: &Self) -> Int }
+pub trait Clone { fn clone(&self) -> Self }
+pub trait Hash { fn hash(&self) -> U64 }
+pub trait Default { fn default() -> Self }
+/// Değer kapsamdan çıkarken çağrılır.
+pub trait Drop { fn drop(&mut self) }
+pub trait SendMarker {}
+
+pub trait Add { fn add(&self, other: &Self) -> Self }
+pub trait Sub { fn sub(&self, other: &Self) -> Self }
+pub trait Mul { fn mul(&self, other: &Self) -> Self }
+pub trait Div { fn div(&self, other: &Self) -> Self }
+pub trait Rem { fn rem(&self, other: &Self) -> Self }
+pub trait Neg { fn neg(&self) -> Self }
+
+pub trait Deref[T] { fn deref(&self) -> &T }
+pub trait DerefMut[T] { fn deref_mut(&mut self) -> &mut T }
+pub trait Index[K, V] { @track fn index(&self, key: K) -> &V from self }
+pub trait IndexMut[K, V] { @track fn index_mut(&mut self, key: K) -> &mut V from self }
+
+impl[T: Show] Show for &T {
+    fn show(&self, out: &mut String) { (**self).show(out) }
+    fn debug(&self, out: &mut String) { (**self).debug(out) }
+}
+impl[T: Eq] Eq for &T { fn eq(&self, other: &Self) -> Bool { (**self).eq(*other) } }
+impl[T: Ord] Ord for &T { fn cmp(&self, other: &Self) -> Int { (**self).cmp(*other) } }
+impl[T: Hash] Hash for &T { fn hash(&self) -> U64 { (**self).hash() } }
+
+// ================================================================ temel fonksiyonlar
+
+/// Kurtarılamaz hata: iletiyi yazar ve programı 101 koduyla bitirir.
+@track
+pub fn panic(message: &String) -> Never {
+    unsafe { y_panic(message.ptr, message.len, caller_location()) }
+    loop {}
+}
+/// Henüz yazılmamış kod için yer tutucu.
+@track
+pub fn todo() -> Never { panic("henüz yazılmadı (todo)") }
+
+@track
+pub fn assert(condition: Bool) { if not condition { panic("doğrulama başarısız") } }
+@track
+pub fn assert_eq[T: Eq + Show](left: &T, right: &T) {
+    if not left.eq(right) {
+        var a = ""
+        left.debug(&mut a)
+        var b = ""
+        right.debug(&mut b)
+        panic("eşit değil\n    sol: {a}\n    sağ: {b}")
+    }
+}
+
+/// Değeri ve satır sonunu standart çıktıya yazar.
+pub fn print[T: Show](value: &T) {
+    var s = String.with_capacity(64)
+    value.show(&mut s)
+    s.push("\n")
+    unsafe { y_write(1, s.ptr, s.len) }
+}
+/// Satır sonu eklemeden yazar.
+pub fn write[T: Show](value: &T) {
+    var s = ""
+    value.show(&mut s)
+    unsafe { y_write(1, s.ptr, s.len) }
+}
+/// Standart hataya yazar.
+pub fn eprint[T: Show](value: &T) {
+    var s = ""
+    value.show(&mut s)
+    s.push("\n")
+    unsafe { y_write(2, s.ptr, s.len) }
+}
+pub fn flush() { unsafe { y_flush() } }
+/// Standart girdiden bir satır okur; girdi bittiyse None.
+pub fn read_line() -> String? {
+    var s = ""
+    if unsafe { y_read_line(ptr_of(&s)) } == 1 { Some(s) } else { None }
+}
+/// Soruyu yazar, yanıtı okur.
+pub fn input(prompt: &String) -> String {
+    write(prompt)
+    read_line().unwrap_or("")
+}
+pub fn to_string[T: Show](value: &T) -> String {
+    var s = ""
+    value.show(&mut s)
+    s
+}
+/// Değeri hemen yok eder.
+pub fn drop[T](value: T) { _ = value }
+pub fn min[T: Ord](a: T, b: T) -> T { if b.cmp(&a) < 0 { b } else { a } }
+pub fn max[T: Ord](a: T, b: T) -> T { if b.cmp(&a) > 0 { b } else { a } }
+pub fn swap[T](a: &mut T, b: &mut T) {
+    unsafe {
+        let (p, q) = (ptr_of(a), ptr_of(b))
+        let t = ptr_read(p)
+        ptr_copy(p, q, 1)
+        ptr_write(q, t)
+    }
+}
+/// Yerine yeni değer koyar, eskisini döndürür.
+pub fn replace[T](place: &mut T, value: T) -> T {
+    unsafe {
+        let p = ptr_of(place)
+        let old = ptr_read(p)
+        ptr_write(p, value)
+        old
+    }
+}
+
+pub fn hash_mix(h: U64, v: U64) -> U64 {
+    // İki turlu çarp-karıştır.
+    var x = wrapping_mul(h ^ v, 0x9E3779B97F4A7C15)
+    x = x ^ (x >> 32)
+    x = wrapping_mul(x, 0xD6E8FEB86659FD93)
+    x ^ (x >> 32)
+}
+
+// Derleyicinin metin içi ifadeler için kullandığı yardımcılar.
+pub fn str_new() -> String { "" }
+pub fn str_push(s: &mut String, x: &String) { s.push(x) }
+pub fn str_eq(a: &String, b: &String) -> Bool {
+    a.len == b.len and unsafe { memcmp(a.ptr, b.ptr, a.len) } == 0
+}
+pub fn show_to[T: Show](x: &T, out: &mut String) { x.show(out) }
+pub fn show_spec[T: Show](x: &T, out: &mut String, fill: Char, align: Int, width: Int, prec: Int) {
+    var s = ""
+    x.show(&mut s)
+    if prec >= 0 {
+        match s.to_float() {
+            Some(f) => {
+                s = ""
+                float_show(f, prec, &mut s)
+            }
+            None => { s = s.chars().take(prec).collect_string() }
+        }
+    }
+    let gap = width - s.char_count()
+    if gap <= 0 {
+        out.push(&s)
+        return
+    }
+    let left = match align { 0 => 0, 1 => gap / 2, _ => gap }
+    for _ in 0..left { out.push_char(fill) }
+    out.push(&s)
+    for _ in left..gap { out.push_char(fill) }
+}
+pub fn to_error[E: Show](e: E) -> Error { Error { message: to_string(&e) } }
+pub fn last_os_error() -> Error {
+    var s = ""
+    unsafe { y_last_error(ptr_of(&s)) }
+    Error { message: s }
+}
+pub fn main_result(r: Result[(), Error]) -> Int {
+    match r {
+        Ok(_) => 0
+        Err(e) => {
+            eprint("hata: {e}")
+            1
+        }
+    }
+}
+
+fn int_show(n: Int, out: &mut String) {
+    if n < 0 {
+        out.push("-")
+        uint_show(wrapping_sub(0, n as U64), out)
+    } else {
+        uint_show(n as U64, out)
+    }
+}
+fn uint_show(n: U64, out: &mut String) {
+    var buf = [0 as Byte; 20]
+    var i = 20
+    var x = n
+    loop {
+        i -= 1
+        buf[i] = (48 + x % 10) as Byte
+        x /= 10
+        if x == 0 { break }
+    }
+    unsafe { out.push_raw(ptr_of(&buf[i]), 20 - i) }
+}
+fn float_show(f: Float, prec: Int, out: &mut String) {
+    var s = ""
+    unsafe { y_float_show(f, prec, ptr_of(&s)) }
+    out.push(&s)
+}
+
+// ================================================================ Option, Result, Error
+
+/// Olmayabilecek bir değer. `T?` olarak yazılır.
+pub enum Option[T] with Copy, Clone, Eq, Ord, Hash { None, Some(T) }
+
+impl[T: Show] Show for Option[T] {
+    fn show(&self, out: &mut String) {
+        match self {
+            Some(x) => { out.push("Some("); x.debug(out); out.push(")") }
+            None => out.push("None")
+        }
+    }
+}
+impl[T] Default for Option[T] { fn default() -> Self { None } }
+
+impl[T] Option[T] {
+    pub fn is_some(&self) -> Bool { match self { Some(_) => true, None => false } }
+    pub fn is_none(&self) -> Bool { not self.is_some() }
+    /// İçteki değeri verir; None ise panikler.
+    @track
+    pub fn unwrap(self) -> T { match self { Some(x) => x, None => panic("None üzerinde unwrap çağrıldı") } }
+    @track
+    pub fn expect(self, message: &String) -> T { match self { Some(x) => x, None => panic(message) } }
+    pub fn unwrap_or(self, other: T) -> T { match self { Some(x) => x, None => other } }
+    pub fn unwrap_or_else[F: FnOnce() -> T](self, f: F) -> T { match self { Some(x) => x, None => f() } }
+    pub fn map[U, F: FnOnce(T) -> U](self, f: F) -> U? { match self { Some(x) => Some(f(x)), None => None } }
+    pub fn and_then[U, F: FnOnce(T) -> U?](self, f: F) -> U? { match self { Some(x) => f(x), None => None } }
+    pub fn otherwise(self, other: T?) -> T? { match self { Some(x) => Some(x), None => other } }
+    pub fn filter[F: FnOnce(&T) -> Bool](self, f: F) -> T? {
+        match self { Some(x) => { if f(&x) { Some(x) } else { None } }, None => None }
+    }
+    /// None'ı verilen iletiyle hataya çevirir.
+    pub fn ok_or(self, message: &String) -> T! { match self { Some(x) => Ok(x), None => Err(Error.new(message)) } }
+    /// İçerideki değere ödünç erişim.
+    pub fn as_ref(&self) -> Option[&T] { match self { Some(x) => Some(x), None => None } }
+    pub fn as_mut(&mut self) -> Option[&mut T] { match self { Some(x) => Some(x), None => None } }
+    /// Değeri alır, yerine None bırakır.
+    pub fn take(&mut self) -> T? { replace(self, None) }
+}
+impl[T: Clone] Option[&T] { pub fn cloned(self) -> T? { match self { Some(x) => Some(x.clone()), None => None } } }
+
+/// Başarı ya da hata. `T!`, `Result[T, Error]` demektir.
+pub enum Result[T, E] with Copy, Clone, Eq { Ok(T), Err(E) }
+
+impl[T: Show, E: Show] Show for Result[T, E] {
+    fn show(&self, out: &mut String) {
+        match self {
+            Ok(x) => { out.push("Ok("); x.debug(out); out.push(")") }
+            Err(e) => { out.push("Err("); e.debug(out); out.push(")") }
+        }
+    }
+}
+impl[T, E] Result[T, E] {
+    pub fn is_ok(&self) -> Bool { match self { Ok(_) => true, Err(_) => false } }
+    pub fn is_err(&self) -> Bool { not self.is_ok() }
+    pub fn ok(self) -> T? { match self { Ok(x) => Some(x), Err(_) => None } }
+    pub fn err(self) -> E? { match self { Ok(_) => None, Err(e) => Some(e) } }
+    pub fn unwrap_or(self, other: T) -> T { match self { Ok(x) => x, Err(_) => other } }
+    pub fn map[U, F: FnOnce(T) -> U](self, f: F) -> Result[U, E] { match self { Ok(x) => Ok(f(x)), Err(e) => Err(e) } }
+    pub fn map_err[G, F: FnOnce(E) -> G](self, f: F) -> Result[T, G] { match self { Ok(x) => Ok(x), Err(e) => Err(f(e)) } }
+    pub fn and_then[U, F: FnOnce(T) -> Result[U, E]](self, f: F) -> Result[U, E] { match self { Ok(x) => f(x), Err(e) => Err(e) } }
+}
+impl[T, E: Show] Result[T, E] {
+    /// İçteki değeri verir; hata ise iletisiyle panikler.
+    @track
+    pub fn unwrap(self) -> T { match self { Ok(x) => x, Err(e) => panic("hata üzerinde unwrap çağrıldı: {e}") } }
+    @track
+    pub fn expect(self, message: &String) -> T { match self { Ok(x) => x, Err(e) => panic("{message}: {e}") } }
+    /// Hatanın önüne açıklama ekler.
+    pub fn context(self, message: &String) -> T! { match self { Ok(x) => Ok(x), Err(e) => Err(Error.new("{message}: {e}")) } }
+}
+
+/// Genel amaçlı hata tipi: bir ileti taşır.
+pub struct Error with Clone, Eq { pub message: String }
+impl Error { pub fn new(message: &String) -> Error { Error { message: message.clone() } } }
+impl Show for Error { fn show(&self, out: &mut String) { out.push(&self.message) } }
+/// `Err(Error.new(..))` kısaltması.
+pub fn fail[T](message: &String) -> T! { Err(Error.new(message)) }
+
+// ================================================================ Bool, Char, ()
+
+impl Show for Bool { fn show(&self, out: &mut String) { out.push(if *self { "true" } else { "false" }) } }
+impl Eq for Bool { fn eq(&self, other: &Self) -> Bool { *self == *other } }
+impl Ord for Bool { fn cmp(&self, other: &Self) -> Int { *self as Int - *other as Int } }
+impl Hash for Bool { fn hash(&self) -> U64 { hash_mix(0, *self as U64) } }
+impl Clone for Bool { fn clone(&self) -> Self { *self } }
+impl Default for Bool { fn default() -> Self { false } }
+
+impl Show for () { fn show(&self, out: &mut String) { out.push("()") } }
+impl Eq for () { fn eq(&self, other: &Self) -> Bool { _ = other; true } }
+impl Clone for () { fn clone(&self) -> Self { () } }
+impl Default for () { fn default() -> Self { () } }
+
+impl Char {
+    /// Unicode kod noktasından karakter; geçersizse None.
+    pub fn from(code: Int) -> Char? {
+        if code < 0 or code > 0x10FFFF or (code >= 0xD800 and code < 0xE000) { return None }
+        let c = code as U32
+        Some(unsafe { ptr_read(ptr_cast(ptr_of(&c))) })
+    }
+    pub fn is_letter(self) -> Bool { unsafe { y_char_class(self) } & 1 != 0 }
+    pub fn is_number(self) -> Bool { unsafe { y_char_class(self) } & 2 != 0 }
+    pub fn is_space(self) -> Bool { unsafe { y_char_class(self) } & 4 != 0 }
+    pub fn is_upper(self) -> Bool { unsafe { y_char_class(self) } & 8 != 0 }
+    pub fn is_lower(self) -> Bool { unsafe { y_char_class(self) } & 16 != 0 }
+    pub fn to_upper(self) -> Char { unsafe { y_char_upper(self) } }
+    pub fn to_lower(self) -> Char { unsafe { y_char_lower(self) } }
+    /// '0'-'9' için 0-9.
+    pub fn digit(self) -> Int? { if self >= '0' and self <= '9' { Some(self as Int - 48) } else { None } }
+    /// UTF-8'de kaç bayt tuttuğu.
+    pub fn byte_len(self) -> Int {
+        let c = self as Int
+        if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+    }
+}
+impl Show for Char {
+    fn show(&self, out: &mut String) { out.push_char(*self) }
+    fn debug(&self, out: &mut String) { out.push("'"); out.push_char(*self); out.push("'") }
+}
+impl Eq for Char { fn eq(&self, other: &Self) -> Bool { *self == *other } }
+impl Ord for Char { fn cmp(&self, other: &Self) -> Int { *self as Int - *other as Int } }
+impl Hash for Char { fn hash(&self) -> U64 { hash_mix(0, *self as U64) } }
+impl Clone for Char { fn clone(&self) -> Self { *self } }
+
+impl Float {
+    pub fn abs(self) -> Float { float_from_bits(float_bits(self) & 0x7FFFFFFFFFFFFFFF) }
+    pub fn min(self, other: Float) -> Float { if other < self { other } else { self } }
+    pub fn max(self, other: Float) -> Float { if other > self { other } else { self } }
+    pub fn clamp(self, low: Float, high: Float) -> Float { self.max(low).min(high) }
+    pub fn sqrt(self) -> Float { unsafe { sqrt(self) } }
+    pub fn pow(self, exp: Float) -> Float { unsafe { pow(self, exp) } }
+    pub fn floor(self) -> Float { unsafe { floor(self) } }
+    pub fn ceil(self) -> Float { unsafe { ceil(self) } }
+    pub fn round(self) -> Float { unsafe { round(self) } }
+    pub fn trunc(self) -> Float { unsafe { trunc(self) } }
+    pub fn is_nan(self) -> Bool { self != self }
+    pub fn is_finite(self) -> Bool { self - self == 0.0 }
+    /// Belirli ondalık basamakla metin.
+    pub fn to_fixed(self, digits: Int) -> String {
+        var s = ""
+        float_show(self, digits.max(0), &mut s)
+        s
+    }
+}
+extern fn sqrt(x: Float) -> Float
+extern fn pow(x: Float, y: Float) -> Float
+extern fn floor(x: Float) -> Float
+extern fn ceil(x: Float) -> Float
+extern fn round(x: Float) -> Float
+extern fn trunc(x: Float) -> Float
+
+// ================================================================ String
+
+/// UTF-8 metin. Sabitler bellek ayırmaz (cap = 0); ilk değişiklikte kopyalanır.
+// cap < 0: `StringView`in gösterdiği ödünç metin; klonlanınca gerçekten kopyalanır.
+pub struct String { ptr: *Byte, len: Int, cap: Int }
+unsafe impl Send for String {}
+
+impl Drop for String { fn drop(&mut self) { if self.cap > 0 { unsafe { free(self.ptr) } } } }
+impl Clone for String {
+    fn clone(&self) -> Self {
+        if self.cap == 0 { return String { ptr: self.ptr, len: self.len, cap: 0 } }
+        var s = String.with_capacity(self.len)
+        s.push(self)
+        s
+    }
+}
+impl Show for String {
+    fn show(&self, out: &mut String) { out.push(self) }
+    fn debug(&self, out: &mut String) {
+        out.push("\"")
+        for c in self.chars() {
+            match c {
+                '"' => out.push("\\\"")
+                '\\' => out.push("\\\\")
+                '\n' => out.push("\\n")
+                '\t' => out.push("\\t")
+                '\r' => out.push("\\r")
+                _ => out.push_char(c)
+            }
+        }
+        out.push("\"")
+    }
+}
+impl Eq for String { fn eq(&self, other: &Self) -> Bool { str_eq(self, other) } }
+impl Ord for String {
+    fn cmp(&self, other: &Self) -> Int {
+        let r = unsafe { memcmp(self.ptr, other.ptr, self.len.min(other.len)) }
+        if r != 0 { r as Int } else { self.len - other.len }
+    }
+}
+impl Hash for String {
+    fn hash(&self) -> U64 {
+        var h: U64 = self.len as U64
+        var i = 0
+        unsafe {
+            while i + 8 <= self.len {
+                let w: *U64 = ptr_cast(ptr_offset(self.ptr, i))
+                h = hash_mix(h, ptr_read(w))
+                i += 8
+            }
+            while i < self.len {
+                h = hash_mix(h, *ptr_offset(self.ptr, i) as U64)
+                i += 1
+            }
+        }
+        h
+    }
+}
+impl Default for String { fn default() -> Self { "" } }
+impl Add for String {
+    fn add(&self, other: &Self) -> Self {
+        var s = String.with_capacity(self.len + other.len)
+        s.push(self)
+        s.push(other)
+        s
+    }
+}
+
+impl String {
+    pub fn new() -> String { "" }
+    pub fn with_capacity(n: Int) -> String {
+        if n <= 0 { return "" }
+        String { ptr: unsafe { alloc_array(n) }, len: 0, cap: n }
+    }
+    /// Bayt cinsinden uzunluk. Karakter sayısı için `char_count`.
+    pub fn len(&self) -> Int { self.len }
+    pub fn is_empty(&self) -> Bool { self.len == 0 }
+    pub fn char_count(&self) -> Int {
+        var n = 0
+        for i in 0..self.len { if unsafe { *ptr_offset(self.ptr, i) } & 0xC0 != 0x80 { n += 1 } }
+        n
+    }
+    fn grow(&mut self, extra: Int) {
+        let need = self.len + extra
+        if need <= self.cap { return }
+        let cap = need.max(self.cap * 2).max(16)
+        unsafe {
+            let p: *Byte = alloc_array(cap)
+            ptr_copy(p, self.ptr, self.len)
+            if self.cap > 0 { free(self.ptr) }
+            self.ptr = p
+        }
+        self.cap = cap
+    }
+    unsafe fn push_raw(&mut self, p: *Byte, n: Int) {
+        if n == 0 { return }
+        self.grow(n)
+        ptr_copy(ptr_offset(self.ptr, self.len), p, n)
+        self.len += n
+    }
+    /// Sonuna metin ekler.
+    pub fn push(&mut self, other: &String) { unsafe { self.push_raw(other.ptr, other.len) } }
+    pub fn push_char(&mut self, c: Char) {
+        let n = c as Int
+        self.grow(4)
+        if n < 0x80 {
+            self.put(n)
+        } else if n < 0x800 {
+            self.put(0xC0 | n >> 6)
+            self.put(0x80 | n & 0x3F)
+        } else if n < 0x10000 {
+            self.put(0xE0 | n >> 12)
+            self.put(0x80 | n >> 6 & 0x3F)
+            self.put(0x80 | n & 0x3F)
+        } else {
+            self.put(0xF0 | n >> 18)
+            self.put(0x80 | n >> 12 & 0x3F)
+            self.put(0x80 | n >> 6 & 0x3F)
+            self.put(0x80 | n & 0x3F)
+        }
+    }
+    fn put(&mut self, b: Int) {
+        unsafe { *ptr_offset(self.ptr, self.len) = b as Byte }
+        self.len += 1
+    }
+    pub fn clear(&mut self) { if self.cap > 0 { self.len = 0 } else { *self = "" } }
+    /// Ham baytların adresi (FFI için); metin yaşadığı sürece geçerlidir.
+    pub fn as_ptr(&self) -> *Byte { self.ptr }
+    /// Bayt; sınır dışındaysa None.
+    pub fn byte_at(&self, i: Int) -> Byte? { if i < 0 or i >= self.len { None } else { Some(unsafe { *ptr_offset(self.ptr, i) }) } }
+    pub fn bytes(&self) -> List[Byte] {
+        var l = List.with_capacity(self.len)
+        for i in 0..self.len { l.push(unsafe { *ptr_offset(self.ptr, i) }) }
+        l
+    }
+    /// Baytlardan metin; geçerli UTF-8 değilse hata.
+    pub fn from_bytes(b: &List[Byte]) -> String! {
+        if unsafe { y_utf8_valid(b.ptr, b.len) } == 0 { return fail("geçersiz UTF-8") }
+        var s = ""
+        unsafe { s.push_raw(b.ptr, b.len) }
+        Ok(s)
+    }
+    fn is_boundary(&self, i: Int) -> Bool {
+        i == 0 or i == self.len or (i > 0 and i < self.len and unsafe { *ptr_offset(self.ptr, i) } & 0xC0 != 0x80)
+    }
+    /// [start, end) bayt aralığının kopyası.
+    @track
+    pub fn slice(&self, start: Int, end: Int) -> String {
+        self.check_range(start, end)
+        self.part(start, end).to_string()
+    }
+    @track
+    fn check_range(&self, start: Int, end: Int) {
+        if start > end or not self.is_boundary(start) or not self.is_boundary(end) {
+            panic("geçersiz metin aralığı {start}..{end} (uzunluk {self.len})")
+        }
+    }
+    fn part(&self, start: Int, end: Int) -> StringView {
+        StringView { ptr: unsafe { ptr_offset(self.ptr, start) }, len: end - start, cap: -1, life: None }
+    }
+    /// Tümünün kopyasız görünümü.
+    pub fn as_view(&self) -> StringView { self.part(0, self.len) }
+    pub fn chars(&self) -> Chars { Chars { text: self, pos: 0 } }
+    pub fn iter(&self) -> Chars { self.chars() }
+    fn matches_at(&self, i: Int, p: &String) -> Bool {
+        i + p.len <= self.len and unsafe { memcmp(ptr_offset(self.ptr, i), p.ptr, p.len) } == 0
+    }
+    /// İlk geçtiği yerin bayt konumu.
+    pub fn find(&self, p: &String) -> Int? { self.find_from(p, 0) }
+    pub fn find_from(&self, p: &String, start: Int) -> Int? {
+        var i = start.max(0)
+        while i + p.len <= self.len {
+            if self.matches_at(i, p) { return Some(i) }
+            i += 1
+        }
+        None
+    }
+    pub fn contains(&self, p: &String) -> Bool { self.find(p).is_some() }
+    pub fn starts_with(&self, p: &String) -> Bool { self.matches_at(0, p) }
+    pub fn ends_with(&self, p: &String) -> Bool { p.len <= self.len and self.matches_at(self.len - p.len, p) }
+    pub fn replace(&self, from: &String, to: &String) -> String {
+        if from.is_empty() { return self.clone() }
+        self.split(from).join(to)
+    }
+    /// Ayraçla böler. Boş ayraç karakterlere böler.
+    pub fn split(&self, sep: &String) -> List[String] {
+        self.split_views(sep).map(|v| v.to_string()).collect()
+    }
+    /// İlk ayraçtan ikiye böler.
+    pub fn split_once(&self, sep: &String) -> (String, String)? {
+        let k = self.find(sep)?
+        Some((self.slice(0, k), self.slice(k + sep.len, self.len)))
+    }
+    pub fn lines(&self) -> List[String] { self.line_views().map(|v| v.to_string()).collect() }
+    /// Boşluklarla ayrılmış sözcükler.
+    pub fn words(&self) -> List[String] { self.word_views().map(|v| v.to_string()).collect() }
+    pub fn trim(&self) -> String { self.as_view().trim_view().to_string() }
+    pub fn trim_start(&self) -> String { self.part(self.space_end(), self.len).to_string() }
+    pub fn trim_end(&self) -> String { self.part(0, self.text_end()).to_string() }
+    /// Baştaki boşlukların bittiği yer.
+    fn space_end(&self) -> Int {
+        var it = self.chars()
+        loop {
+            let at = it.pos
+            match it.next() { Some(c) if c.is_space() => {}, _ => return at }
+        }
+    }
+    /// Sondaki boşlukların başladığı yer.
+    fn text_end(&self) -> Int {
+        var end = self.len
+        while end > 0 {
+            var at = end - 1
+            while not self.is_boundary(at) { at -= 1 }
+            var it = Chars { text: self, pos: at }
+            if not it.next().unwrap().is_space() { return end }
+            end = at
+        }
+        0
+    }
+
+    // `_view` ile biten metotlar kopyalamaz, metni ödünç alır.
+    pub fn trim_view(&self) -> StringView { self.as_view().trim_view() }
+    pub fn split_views(&self, sep: &String) -> SplitViews { self.as_view().split_views(sep) }
+    pub fn line_views(&self) -> LineViews { self.as_view().line_views() }
+    pub fn word_views(&self) -> WordViews { self.as_view().word_views() }
+    pub fn to_upper(&self) -> String { self.chars().map(|c| c.to_upper()).collect_string() }
+    pub fn to_lower(&self) -> String { self.chars().map(|c| c.to_lower()).collect_string() }
+    pub fn repeat(&self, n: Int) -> String {
+        var s = String.with_capacity(self.len * n.max(0))
+        for _ in 0..n { s.push(self) }
+        s
+    }
+    pub fn reversed(&self) -> String {
+        var l = self.chars().collect()
+        l.reverse()
+        l.into_iter().collect_string()
+    }
+    /// Onluk tamsayı; geçersizse ya da taşarsa None.
+    pub fn to_int(&self) -> Int? {
+        let neg = self.starts_with("-")
+        var i = if neg or self.starts_with("+") { 1 } else { 0 }
+        if i >= self.len { return None }
+        var n = 0
+        while i < self.len {
+            let d = unsafe { *ptr_offset(self.ptr, i) } as Int - 48
+            if d < 0 or d > 9 { return None }
+            n = n.checked_mul(10)?.checked_sub(d)?
+            i += 1
+        }
+        if neg { Some(n) } else { 0.checked_sub(n) }
+    }
+    pub fn to_float(&self) -> Float? {
+        var f = 0.0
+        if unsafe { y_float_parse(self.ptr, self.len, ptr_of(&f)) } == 1 { Some(f) } else { None }
+    }
+}
+
+/// Bir metnin kopyasız parçası: `s[a..b]`, `s.trim_view()`. `&String` beklenen her yerde kullanılabilir;
+/// saklamak için `to_string()`. İlk üç alanın yerleşimi `String` ile aynı olmalıdır.
+pub struct StringView with Copy { ptr: *Byte, len: Int, cap: Int, life: Option[&Byte] }
+unsafe impl Send for StringView {}
+impl Deref[String] for StringView { fn deref(&self) -> &String { unsafe { &*ptr_cast(ptr_of(self)) } } }
+impl Show for StringView {
+    fn show(&self, out: &mut String) { (**self).show(out) }
+    fn debug(&self, out: &mut String) { (**self).debug(out) }
+}
+impl Eq for StringView { fn eq(&self, other: &Self) -> Bool { str_eq(self, other) } }
+impl Ord for StringView { fn cmp(&self, other: &Self) -> Int { (**self).cmp(&**other) } }
+impl Hash for StringView { fn hash(&self) -> U64 { (**self).hash() } }
+@track
+pub fn string_view(s: &String, start: Int, end: Int) -> StringView {
+    s.check_range(start, end)
+    s.part(start, end)
+}
+@track
+pub fn string_view_part(s: StringView, start: Int, end: Int) -> StringView {
+    s.check_range(start, end)
+    s.sub(start, end)
+}
+impl StringView {
+    fn sub(self, start: Int, end: Int) -> StringView {
+        StringView { ptr: unsafe { ptr_offset(self.ptr, start) }, len: end - start, cap: -1, life: self.life }
+    }
+    /// Sahipli kopya.
+    pub fn to_string(self) -> String {
+        var s = String.with_capacity(self.len)
+        unsafe { s.push_raw(self.ptr, self.len) }
+        s
+    }
+    pub fn as_view(self) -> StringView { self }
+    pub fn trim_view(self) -> StringView {
+        let v = self.sub(0, self.text_end())
+        v.sub(v.space_end(), v.len)
+    }
+    /// Ayraçla böler. Boş ayraç karakterlere böler.
+    pub fn split_views(self, sep: &String) -> SplitViews from self { SplitViews { rest: Some(self), sep: sep.clone() } }
+    pub fn line_views(self) -> LineViews { LineViews { rest: self } }
+    /// Boşluklarla ayrılmış sözcükler.
+    pub fn word_views(self) -> WordViews { WordViews { rest: self } }
+}
+pub struct SplitViews { rest: Option[StringView], sep: String }
+impl Iterator[StringView] for SplitViews {
+    fn next(&mut self) -> Option[StringView] {
+        let r = self.rest?
+        if self.sep.is_empty() {
+            if r.len == 0 { return None }
+            var n = 1
+            while not r.is_boundary(n) { n += 1 }
+            self.rest = Some(r.sub(n, r.len))
+            return Some(r.sub(0, n))
+        }
+        match r.find(self.sep) {
+            Some(k) => {
+                self.rest = Some(r.sub(k + self.sep.len, r.len))
+                Some(r.sub(0, k))
+            }
+            None => {
+                self.rest = None
+                Some(r)
+            }
+        }
+    }
+}
+pub struct LineViews { rest: StringView }
+impl Iterator[StringView] for LineViews {
+    fn next(&mut self) -> Option[StringView] {
+        let r = self.rest
+        if r.len == 0 { return None }
+        let end = r.find("\n").unwrap_or(r.len)
+        self.rest = r.sub((end + 1).min(r.len), r.len)
+        Some(r.sub(0, if end > 0 and r.matches_at(end - 1, "\r") { end - 1 } else { end }))
+    }
+}
+pub struct WordViews { rest: StringView }
+impl Iterator[StringView] for WordViews {
+    fn next(&mut self) -> Option[StringView] {
+        let r = self.rest.sub(self.rest.space_end(), self.rest.len)
+        if r.len == 0 { return None }
+        var it = r.chars()
+        var end = r.len
+        loop {
+            let at = it.pos
+            match it.next() {
+                Some(c) => if c.is_space() {
+                    end = at
+                    break
+                }
+                None => break
+            }
+        }
+        self.rest = r.sub(end, r.len)
+        Some(r.sub(0, end))
+    }
+}
+
+/// Metnin karakterleri üzerinde yineleyici.
+pub struct Chars { text: &String, pos: Int }
+impl Chars { pub fn position(&self) -> Int { self.pos } }
+impl Iterator[Char] for Chars {
+    fn next(&mut self) -> Char? {
+        if self.pos >= self.text.len { return None }
+        unsafe {
+            let p = ptr_offset(self.text.ptr, self.pos)
+            let b = *p as Int
+            let k = |i: Int| *ptr_offset(p, i) as Int & 0x3F
+            let (code, n) = if b < 0x80 { (b, 1) } else if b < 0xE0 { ((b & 0x1F) << 6 | k(1), 2) } else if b < 0xF0 {
+                ((b & 0x0F) << 12 | k(1) << 6 | k(2), 3)
+            } else {
+                ((b & 7) << 18 | k(1) << 12 | k(2) << 6 | k(3), 4)
+            }
+            self.pos += n
+            let c = code as U32
+            Some(ptr_read(ptr_cast(ptr_of(&c))))
+        }
+    }
+}
+
+// ================================================================ List
+
+/// Heap'te büyüyebilen dizi.
+pub struct List[T] { ptr: *T, len: Int, cap: Int }
+unsafe impl[T: Send] Send for List[T] {}
+
+impl[T] Drop for List[T] {
+    fn drop(&mut self) {
+        unsafe {
+            if needs_drop(self.ptr) { for i in 0..self.len { drop_in_place(ptr_offset(self.ptr, i)) } }
+            free_array(self.ptr, self.cap)
+        }
+    }
+}
+impl[T: Clone] Clone for List[T] {
+    fn clone(&self) -> Self {
+        var l = List.with_capacity(self.len)
+        for x in self.iter() { l.push(x.clone()) }
+        l
+    }
+}
+impl[T: Show] Show for List[T] {
+    fn show(&self, out: &mut String) {
+        out.push("[")
+        for (i, x) in self.iter().enumerate() {
+            if i > 0 { out.push(", ") }
+            x.debug(out)
+        }
+        out.push("]")
+    }
+}
+impl[T: Eq] Eq for List[T] {
+    fn eq(&self, other: &Self) -> Bool {
+        if self.len != other.len { return false }
+        for i in 0..self.len { if not self[i].eq(&other[i]) { return false } }
+        true
+    }
+}
+impl[T: Ord] Ord for List[T] {
+    fn cmp(&self, other: &Self) -> Int {
+        for i in 0..self.len.min(other.len) {
+            let c = self[i].cmp(&other[i])
+            if c != 0 { return c }
+        }
+        self.len - other.len
+    }
+}
+impl[T: Hash] Hash for List[T] {
+    fn hash(&self) -> U64 {
+        var h: U64 = self.len as U64
+        for x in self.iter() { h = hash_mix(h, x.hash()) }
+        h
+    }
+}
+impl[T] Default for List[T] { fn default() -> Self { List.new() } }
+impl[T] Index[Int, T] for List[T] {
+    @track
+    fn index(&self, key: Int) -> &T from self {
+        if key < 0 or key >= self.len { index_fail(key, self.len) }
+        unsafe { &*ptr_offset(self.ptr, key) }
+    }
+}
+impl[T] IndexMut[Int, T] for List[T] {
+    @track
+    fn index_mut(&mut self, key: Int) -> &mut T from self {
+        if key < 0 or key >= self.len { index_fail(key, self.len) }
+        unsafe { &mut *ptr_offset(self.ptr, key) }
+    }
+}
+// Ayrı ve soğuk tutulur: ileti hazırlığı sıcak yolu (ve takma ad analizini) kirletmesin.
+@track @cold
+fn index_fail(key: Int, len: Int) -> Never { panic("indeks sınır dışında: {key} (uzunluk {len})") }
+pub fn list_with_capacity[T](n: Int) -> List[T] { List.with_capacity(n) }
+pub fn list_push[T](l: &mut List[T], x: T) { l.push(x) }
+
+impl[T] List[T] {
+    pub fn new() -> List[T] { List { ptr: ptr_cast(unsafe_dangling()), len: 0, cap: 0 } }
+    pub fn with_capacity(n: Int) -> List[T] { List { ptr: unsafe { alloc_array(n.max(0)) }, len: 0, cap: n.max(0) } }
+    pub fn len(&self) -> Int { self.len }
+    pub fn is_empty(&self) -> Bool { self.len == 0 }
+    pub fn capacity(&self) -> Int { self.cap }
+    pub fn reserve(&mut self, extra: Int) {
+        let need = self.len + extra
+        if need <= self.cap { return }
+        let cap = need.max(self.cap * 2).max(4)
+        unsafe {
+            let p = alloc_array(cap)
+            ptr_copy(p, self.ptr, self.len)
+            free_array(self.ptr, self.cap)
+            self.ptr = p
+        }
+        self.cap = cap
+    }
+    pub fn push(&mut self, value: T) {
+        if self.len == self.cap { self.reserve(1) }
+        unsafe { ptr_write(ptr_offset(self.ptr, self.len), value) }
+        self.len += 1
+    }
+    /// Son elemanı çıkarır.
+    pub fn pop(&mut self) -> T? {
+        if self.len == 0 { return None }
+        self.len -= 1
+        Some(unsafe { ptr_read(ptr_offset(self.ptr, self.len)) })
+    }
+    pub fn get(&self, i: Int) -> Option[&T] { if i < 0 or i >= self.len { None } else { Some(unsafe { &*ptr_offset(self.ptr, i) }) } }
+    pub fn get_mut(&mut self, i: Int) -> Option[&mut T] {
+        if i < 0 or i >= self.len { None } else { Some(unsafe { &mut *ptr_offset(self.ptr, i) }) }
+    }
+    pub fn first(&self) -> Option[&T] { self.get(0) }
+    pub fn last(&self) -> Option[&T] { self.get(self.len - 1) }
+    @track
+    pub fn insert(&mut self, i: Int, value: T) {
+        if i < 0 or i > self.len { panic("ekleme konumu sınır dışında: {i} (uzunluk {self.len})") }
+        self.reserve(1)
+        unsafe {
+            let p = ptr_offset(self.ptr, i)
+            ptr_copy(ptr_offset(p, 1), p, self.len - i)
+            ptr_write(p, value)
+        }
+        self.len += 1
+    }
+    @track
+    pub fn remove(&mut self, i: Int) -> T {
+        if i < 0 or i >= self.len { panic("silme konumu sınır dışında: {i} (uzunluk {self.len})") }
+        unsafe {
+            let p = ptr_offset(self.ptr, i)
+            let x = ptr_read(p)
+            self.len -= 1
+            ptr_copy(p, ptr_offset(p, 1), self.len - i)
+            x
+        }
+    }
+    /// Son elemanı araya koyarak O(1) siler; sıra bozulur.
+    @track
+    pub fn swap_remove(&mut self, i: Int) -> T {
+        if i < 0 or i >= self.len { panic("silme konumu sınır dışında: {i} (uzunluk {self.len})") }
+        self.swap(i, self.len - 1)
+        self.pop().unwrap()
+    }
+    @track
+    pub fn swap(&mut self, i: Int, j: Int) {
+        if i < 0 or i >= self.len or j < 0 or j >= self.len { panic("takas konumu sınır dışında: {i}, {j} (uzunluk {self.len})") }
+        unsafe {
+            let (p, q) = (ptr_offset(self.ptr, i), ptr_offset(self.ptr, j))
+            let t = ptr_read(p)
+            ptr_copy(p, q, 1)
+            ptr_write(q, t)
+        }
+    }
+    pub fn truncate(&mut self, n: Int) { while self.len > n.max(0) { _ = self.pop() } }
+    pub fn clear(&mut self) { self.truncate(0) }
+    pub fn reverse(&mut self) { for i in 0..self.len / 2 { self.swap(i, self.len - 1 - i) } }
+    /// Diğer listenin elemanlarını sona taşır.
+    pub fn append(&mut self, other: List[T]) { for x in other.into_iter() { self.push(x) } }
+    /// Koşulu sağlamayanları siler.
+    pub fn retain[F: Fn(&T) -> Bool](&mut self, f: F) {
+        for x in replace(self, List.new()).into_iter() { if f(&x) { self.push(x) } }
+    }
+    pub fn iter(&self) -> ListIter[T] { ListIter { list: self, pos: 0, end: self.len } }
+    pub fn iter_mut(&mut self) -> ListIterMut[T] { ListIterMut { end: self.len, list: self, pos: 0 } }
+    /// Listeyi tüketir, elemanları sahipliğiyle verir.
+    pub fn into_iter(self) -> ListInto[T] {
+        let it = ListInto { ptr: self.ptr, pos: 0, end: self.len, cap: self.cap }
+        forget(self)
+        it
+    }
+    /// Tüm liste üzerinde dilim. `&[T]` beklenen yerde kendiliğinden alınır.
+    pub fn as_slice(&self) -> &[T] { unsafe { Slice { first: &*self.ptr, len: self.len } } }
+    pub fn as_slice_mut(&mut self) -> &mut [T] { unsafe { SliceMut { first: &mut *self.ptr, len: self.len } } }
+    /// Kararlı sıralama (birleştirmeli); `f` negatifse a önce gelir.
+    pub fn sort_by[F: Fn(&T, &T) -> Int](&mut self, f: F) { self.as_slice_mut().sort_by(f) }
+    /// Verilen anahtara göre küçükten büyüğe sıralar.
+    pub fn sort_by_key[K: Ord, F: Fn(&T) -> K](&mut self, f: F) { self.sort_by(|a, b| f(a).cmp(&f(b))) }
+}
+impl[T: Ord] List[T] {
+    pub fn sort(&mut self) { self.sort_by(|a, b| a.cmp(b)) }
+    /// Sıralı listede arama.
+    pub fn binary_search(&self, x: &T) -> Int? {
+        var lo = 0
+        var hi = self.len
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            let c = self[mid].cmp(x)
+            if c == 0 { return Some(mid) }
+            if c < 0 { lo = mid + 1 } else { hi = mid }
+        }
+        None
+    }
+}
+impl[T: Eq] List[T] {
+    pub fn contains(&self, x: &T) -> Bool { self.index_of(x).is_some() }
+    pub fn index_of(&self, x: &T) -> Int? {
+        for i in 0..self.len { if self[i].eq(x) { return Some(i) } }
+        None
+    }
+}
+impl[T: Clone] List[T] {
+    /// Aynı değerden n tane.
+    pub fn filled(value: T, n: Int) -> List[T] {
+        var l = List.with_capacity(n)
+        for _ in 0..n { l.push(value.clone()) }
+        l
+    }
+    /// [start, end) aralığının kopyası.
+    @track
+    pub fn slice(&self, start: Int, end: Int) -> List[T] {
+        if start < 0 or start > end or end > self.len { panic("geçersiz liste aralığı {start}..{end} (uzunluk {self.len})") }
+        var l = List.with_capacity(end - start)
+        for i in start..end { l.push(self[i].clone()) }
+        l
+    }
+}
+impl[T: Show] List[T] {
+    /// Elemanları araya `sep` koyarak birleştirir.
+    pub fn join(&self, sep: &String) -> String { self.iter().join(sep) }
+}
+
+pub struct ListIter[T] { list: &List[T], pos: Int, end: Int }
+impl[T] Iterator[&T] for ListIter[T] {
+    fn next(&mut self) -> Option[&T] {
+        if self.pos >= self.end { return None }
+        self.pos += 1
+        Some(unsafe { &*ptr_offset(self.list.ptr, self.pos - 1) })
+    }
+}
+impl[T] ListIter[T] {
+    /// Sondan başa yineler.
+    pub fn rev(self) -> ListRev[T] { ListRev { it: self } }
+}
+pub struct ListRev[T] { it: ListIter[T] }
+impl[T] Iterator[&T] for ListRev[T] {
+    fn next(&mut self) -> Option[&T] {
+        if self.it.pos >= self.it.end { return None }
+        self.it.end -= 1
+        Some(unsafe { &*ptr_offset(self.it.list.ptr, self.it.end) })
+    }
+}
+pub struct ListIterMut[T] { list: &mut List[T], pos: Int, end: Int }
+impl[T] Iterator[&mut T] for ListIterMut[T] {
+    fn next(&mut self) -> Option[&mut T] {
+        if self.pos >= self.end { return None }
+        self.pos += 1
+        // Her eleman en çok bir kez verilir; örtüşme olmaz.
+        Some(unsafe { &mut *ptr_offset(self.list.ptr, self.pos - 1) })
+    }
+}
+pub struct ListInto[T] { ptr: *T, pos: Int, end: Int, cap: Int }
+unsafe impl[T: Send] Send for ListInto[T] {}
+impl[T] Iterator[T] for ListInto[T] {
+    fn next(&mut self) -> T? {
+        if self.pos >= self.end { return None }
+        self.pos += 1
+        Some(unsafe { ptr_read(ptr_offset(self.ptr, self.pos - 1)) })
+    }
+}
+impl[T] Drop for ListInto[T] {
+    fn drop(&mut self) {
+        unsafe {
+            if needs_drop(self.ptr) { for i in self.pos..self.end { drop_in_place(ptr_offset(self.ptr, i)) } }
+            free_array(self.ptr, self.cap)
+        }
+    }
+}
+
+// ================================================================ dilimler
+
+/// Ardışık elemanlara ödünç bakış: `&[T]`. Kopyalamaz; `l[a..b]` ile alınır.
+pub struct Slice[T] with Copy { first: &T, len: Int }
+/// Değiştirilebilir bakış: `&mut [T]`. `&mut l[a..b]` ile alınır.
+pub struct SliceMut[T] { first: &mut T, len: Int }
+
+@track @cold
+fn slice_fail(start: Int, end: Int, len: Int) -> Never { panic("geçersiz dilim aralığı {start}..{end} (uzunluk {len})") }
+
+// Derleyicinin kullandığı kurucular: `first`, ardışık `n` elemanın ilkidir.
+pub unsafe fn slice_new[T](first: &T, n: Int) -> &[T] { Slice { first, len: n } }
+pub unsafe fn slice_new_mut[T](first: &mut T, n: Int) -> &mut [T] { SliceMut { first, len: n } }
+pub fn slice_of_list[T](l: &List[T]) -> &[T] { l.as_slice() }
+pub fn slice_of_list_mut[T](l: &mut List[T]) -> &mut [T] { l.as_slice_mut() }
+pub fn slice_shorten[T](s: & &mut [T]) -> &[T] { s.as_slice() }
+pub fn slice_reborrow[T](s: &mut &mut [T]) -> &mut [T] { SliceMut { first: &mut *s.first, len: s.len } }
+pub fn slice_freeze[T](s: &mut [T]) -> &[T] { s.freeze() }
+@track
+pub fn slice_view[T](s: &[T], start: Int, end: Int) -> &[T] { s.view(start, end) }
+@track
+pub fn slice_view_mut[T](s: &mut [T], start: Int, end: Int) -> &mut [T] { s.view_mut(start, end) }
+@track
+pub fn slice_at[T](s: &[T], i: Int) -> &T from s {
+    if i < 0 or i >= s.len { index_fail(i, s.len) }
+    unsafe { &*ptr_offset(ptr_of(s.first), i) }
+}
+@track
+pub fn slice_at_mut[T](s: &mut [T], i: Int) -> &mut T from s {
+    if i < 0 or i >= s.len { index_fail(i, s.len) }
+    unsafe { &mut *ptr_offset(ptr_of(s.first), i) }
+}
+
+impl[T] Clone for &[T] { fn clone(&self) -> Self { *self } }
+impl[T: Show] Show for &[T] {
+    fn show(&self, out: &mut String) {
+        out.push("[")
+        for (i, x) in self.iter().enumerate() {
+            if i > 0 { out.push(", ") }
+            x.debug(out)
+        }
+        out.push("]")
+    }
+}
+impl[T: Show] Show for &mut [T] { fn show(&self, out: &mut String) { self.as_slice().show(out) } }
+impl[T: Eq] Eq for &[T] {
+    fn eq(&self, other: &Self) -> Bool {
+        if self.len != other.len { return false }
+        for i in 0..self.len { if not self[i].eq(&other[i]) { return false } }
+        true
+    }
+}
+
+impl[T] &[T] {
+    pub fn len(self) -> Int { self.len }
+    pub fn is_empty(self) -> Bool { self.len == 0 }
+    /// [start, end) aralığı; `s[start..end]` ile aynıdır.
+    @track
+    pub fn view(self, start: Int, end: Int) -> &[T] {
+        if start < 0 or start > end or end > self.len { slice_fail(start, end, self.len) }
+        unsafe { Slice { first: &*ptr_offset(ptr_of(self.first), start), len: end - start } }
+    }
+    pub fn get(self, i: Int) -> Option[&T] { if i < 0 or i >= self.len { None } else { Some(slice_at(self, i)) } }
+    pub fn first(self) -> Option[&T] { self.get(0) }
+    pub fn last(self) -> Option[&T] { self.get(self.len - 1) }
+    pub fn iter(self) -> SliceIter[T] { SliceIter { rest: self } }
+    /// İkiye böler: [0, i) ve [i, len).
+    @track
+    pub fn split_at(self, i: Int) -> (&[T], &[T]) { (self.view(0, i), self.view(i, self.len)) }
+    /// Art arda n'lik parçalar; sonuncusu kısa olabilir.
+    @track
+    pub fn chunks(self, n: Int) -> SliceChunks[T] {
+        if n <= 0 { panic("parça boyu pozitif olmalı: {n}") }
+        SliceChunks { rest: self, n }
+    }
+    /// Birer kayan n'lik pencereler.
+    @track
+    pub fn windows(self, n: Int) -> SliceWindows[T] {
+        if n <= 0 { panic("pencere boyu pozitif olmalı: {n}") }
+        SliceWindows { rest: self, n }
+    }
+}
+impl[T: Clone] &[T] {
+    /// Elemanları kopyalayarak sahipli liste kurar.
+    pub fn to_list(self) -> List[T] {
+        var l = List.with_capacity(self.len)
+        for x in self.iter() { l.push(x.clone()) }
+        l
+    }
+}
+impl[T: Eq] &[T] {
+    pub fn contains(self, x: &T) -> Bool { self.index_of(x).is_some() }
+    pub fn index_of(self, x: &T) -> Int? {
+        for i in 0..self.len { if self[i].eq(x) { return Some(i) } }
+        None
+    }
+    pub fn starts_with(self, p: &[T]) -> Bool { p.len <= self.len and self.view(0, p.len).eq(&p) }
+}
+impl[T: Ord] &[T] {
+    /// Sıralı dilimde arama.
+    pub fn binary_search(self, x: &T) -> Int? {
+        var lo = 0
+        var hi = self.len
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            let c = self[mid].cmp(x)
+            if c == 0 { return Some(mid) }
+            if c < 0 { lo = mid + 1 } else { hi = mid }
+        }
+        None
+    }
+}
+impl[T: Show] &[T] { pub fn join(self, sep: &String) -> String { self.iter().join(sep) } }
+
+impl[T] &mut [T] {
+    /// Salt okunur bakış; `&[T]` beklenen yerde kendiliğinden alınır.
+    pub fn as_slice(&self) -> &[T] { Slice { first: &*self.first, len: self.len } }
+    /// Değiştirme hakkını bırakıp salt okunur dilime çevirir.
+    pub fn freeze(self) -> &[T] { Slice { first: self.first, len: self.len } }
+    @track
+    pub fn view_mut(self, start: Int, end: Int) -> &mut [T] {
+        if start < 0 or start > end or end > self.len { slice_fail(start, end, self.len) }
+        unsafe { SliceMut { first: &mut *ptr_offset(ptr_of(self.first), start), len: end - start } }
+    }
+    pub fn get_mut(self, i: Int) -> Option[&mut T] { if i < 0 or i >= self.len { None } else { Some(slice_at_mut(self, i)) } }
+    pub fn iter_mut(self) -> SliceIterMut[T] { SliceIterMut { first: self.first, pos: 0, end: self.len } }
+    /// Örtüşmeyen iki parça: [0, i) ve [i, len).
+    @track
+    pub fn split_at_mut(self, i: Int) -> (&mut [T], &mut [T]) {
+        if i < 0 or i > self.len { slice_fail(0, i, self.len) }
+        let p: *T = ptr_of(self.first)
+        unsafe { (SliceMut { first: &mut *p, len: i }, SliceMut { first: &mut *ptr_offset(p, i), len: self.len - i }) }
+    }
+    @track
+    pub fn swap(self, i: Int, j: Int) {
+        if i < 0 or i >= self.len or j < 0 or j >= self.len { panic("takas konumu sınır dışında: {i}, {j} (uzunluk {self.len})") }
+        let base: *T = ptr_of(self.first)
+        unsafe {
+            let (p, q) = (ptr_offset(base, i), ptr_offset(base, j))
+            let t = ptr_read(p)
+            ptr_copy(p, q, 1)
+            ptr_write(q, t)
+        }
+    }
+    pub fn reverse(self) {
+        let n = self.len
+        for i in 0..n / 2 { self.swap(i, n - 1 - i) }
+    }
+    /// Kararlı sıralama (birleştirmeli); `f` negatifse a önce gelir.
+    pub fn sort_by[F: Fn(&T, &T) -> Int](self, f: F) {
+        let n = self.len
+        let base: *T = ptr_of(self.first)
+        unsafe {
+            // Küçük parçalar araya sokmayla, sonra ikişer birleştirme.
+            var i = 0
+            while i < n {
+                for j in i + 1..n.min(i + 12) {
+                    let x = ptr_read(ptr_offset(base, j))
+                    var k = j
+                    while k > i and f(&x, &*ptr_offset(base, k - 1)) < 0 {
+                        ptr_copy(ptr_offset(base, k), ptr_offset(base, k - 1), 1)
+                        k -= 1
+                    }
+                    ptr_write(ptr_offset(base, k), x)
+                }
+                i += 12
+            }
+            if n <= 12 { return }
+            let buf: *T = alloc_array(n)
+            var src = base
+            var dst = buf
+            var w = 12
+            while w < n {
+                var lo = 0
+                while lo < n {
+                    let mid = n.min(lo + w)
+                    let hi = n.min(lo + 2 * w)
+                    var a = lo
+                    var b = mid
+                    var k = lo
+                    // Karşılaştırma sonucu dallanma yerine aritmetikle kullanılır (tahmin hatası olmaz).
+                    while a < mid and b < hi {
+                        let right = f(&*ptr_offset(src, b), &*ptr_offset(src, a)) < 0
+                        ptr_copy(ptr_offset(dst, k), ptr_offset(src, if right { b } else { a }), 1)
+                        b += right as Int
+                        a += 1 - right as Int
+                        k += 1
+                    }
+                    ptr_copy(ptr_offset(dst, k), ptr_offset(src, a), mid - a)
+                    ptr_copy(ptr_offset(dst, k + mid - a), ptr_offset(src, b), hi - b)
+                    lo += 2 * w
+                }
+                let t = src
+                src = dst
+                dst = t
+                w *= 2
+            }
+            if addr(src) != addr(base) { ptr_copy(base, src, n) }
+            free_array(buf, n)
+        }
+    }
+    /// Verilen anahtara göre küçükten büyüğe sıralar.
+    pub fn sort_by_key[K: Ord, F: Fn(&T) -> K](self, f: F) { self.sort_by(|a, b| f(a).cmp(&f(b))) }
+}
+impl[T: Ord] &mut [T] { pub fn sort(self) { self.sort_by(|a, b| a.cmp(b)) } }
+impl[T: Clone] &mut [T] { pub fn fill(self, value: &T) { for x in self.iter_mut() { *x = value.clone() } } }
+
+pub struct SliceIter[T] { rest: &[T] }
+impl[T] Iterator[&T] for SliceIter[T] {
+    fn next(&mut self) -> Option[&T] {
+        let s = self.rest
+        if s.len == 0 { return None }
+        unsafe { self.rest = Slice { first: &*ptr_offset(ptr_of(s.first), 1), len: s.len - 1 } }
+        Some(s.first)
+    }
+}
+impl[T] SliceIter[T] {
+    /// Sondan başa yineler.
+    pub fn rev(self) -> SliceRev[T] { SliceRev { rest: self.rest } }
+}
+pub struct SliceRev[T] { rest: &[T] }
+impl[T] Iterator[&T] for SliceRev[T] {
+    fn next(&mut self) -> Option[&T] {
+        let s = self.rest
+        if s.len == 0 { return None }
+        self.rest = Slice { first: s.first, len: s.len - 1 }
+        Some(unsafe { &*ptr_offset(ptr_of(s.first), s.len - 1) })
+    }
+}
+pub struct SliceIterMut[T] { first: &mut T, pos: Int, end: Int }
+impl[T] Iterator[&mut T] for SliceIterMut[T] {
+    fn next(&mut self) -> Option[&mut T] {
+        if self.pos >= self.end { return None }
+        self.pos += 1
+        // Her eleman en çok bir kez verilir; örtüşme olmaz.
+        Some(unsafe { &mut *ptr_offset(ptr_of(self.first), self.pos - 1) })
+    }
+}
+pub struct SliceChunks[T] { rest: &[T], n: Int }
+impl[T] Iterator[&[T]] for SliceChunks[T] {
+    fn next(&mut self) -> Option[&[T]] {
+        let s = self.rest
+        if s.len == 0 { return None }
+        let k = self.n.min(s.len)
+        self.rest = s.view(k, s.len)
+        Some(s.view(0, k))
+    }
+}
+pub struct SliceWindows[T] { rest: &[T], n: Int }
+impl[T] Iterator[&[T]] for SliceWindows[T] {
+    fn next(&mut self) -> Option[&[T]] {
+        let s = self.rest
+        if s.len < self.n { return None }
+        self.rest = s.view(1, s.len)
+        Some(s.view(0, self.n))
+    }
+}
+
+// ================================================================ yineleyiciler
+
+pub trait Iterator[T] {
+    /// Sıradaki eleman; bitince None.
+    fn next(&mut self) -> T?
+    fn map[U, F: Fn(T) -> U](self, f: F) -> Mapped[Self, F] { Mapped { it: self, f } }
+    fn filter[F: Fn(&T) -> Bool](self, f: F) -> Filtered[Self, F] { Filtered { it: self, f } }
+    /// Her elemanı yineleyiciye çevirip art arda ekler.
+    fn flat_map[U, J: Iterator[U], F: Fn(T) -> J](self, f: F) -> FlatMapped[Self, J, F] { FlatMapped { it: self, cur: None, f } }
+    fn enumerate(self) -> Enumerated[Self] { Enumerated { it: self, i: 0 } }
+    fn zip[U, J: Iterator[U]](self, other: J) -> Zipped[Self, J] { Zipped { a: self, b: other } }
+    fn chain[J: Iterator[T]](self, other: J) -> Chained[Self, J] { Chained { a: Some(self), b: other } }
+    fn take(self, n: Int) -> Taken[Self] { Taken { it: self, n } }
+    fn skip(self, n: Int) -> Skipped[Self] { Skipped { it: self, n } }
+    fn take_while[F: Fn(&T) -> Bool](self, f: F) -> TakenWhile[Self, F] { TakenWhile { it: self, f, done: false } }
+    fn step_by(self, n: Int) -> Stepped[Self] { Stepped { it: self, n, first: true } }
+    fn fold[A, F: Fn(A, T) -> A](self, init: A, f: F) -> A {
+        var it = self
+        var acc = init
+        while let Some(x) = it.next() { acc = f(acc, x) }
+        acc
+    }
+    fn for_each[F: Fn(T)](self, f: F) {
+        var it = self
+        while let Some(x) = it.next() { f(x) }
+    }
+    fn count(self) -> Int {
+        var it = self
+        var n = 0
+        while let Some(_) = it.next() { n += 1 }
+        n
+    }
+    fn any[F: Fn(T) -> Bool](self, f: F) -> Bool {
+        var it = self
+        while let Some(x) = it.next() { if f(x) { return true } }
+        false
+    }
+    fn all[F: Fn(T) -> Bool](self, f: F) -> Bool {
+        var it = self
+        while let Some(x) = it.next() { if not f(x) { return false } }
+        true
+    }
+    fn find[F: Fn(&T) -> Bool](self, f: F) -> T? {
+        var it = self
+        while let Some(x) = it.next() { if f(&x) { return Some(x) } }
+        None
+    }
+    fn position[F: Fn(T) -> Bool](self, f: F) -> Int? {
+        var it = self
+        var i = 0
+        while let Some(x) = it.next() {
+            if f(x) { return Some(i) }
+            i += 1
+        }
+        None
+    }
+    fn last(self) -> T? {
+        var it = self
+        var r = None
+        while let Some(x) = it.next() { r = Some(x) }
+        r
+    }
+    /// Tüm elemanları listeye toplar.
+    fn collect(self) -> List[T] {
+        var it = self
+        var l = List.new()
+        while let Some(x) = it.next() { l.push(x) }
+        l
+    }
+}
+impl[T, I: Iterator[T]] Iterator[T] for &mut I { fn next(&mut self) -> T? { (**self).next() } }
+
+pub struct Mapped[I, F] { it: I, f: F }
+impl[T, U, I: Iterator[T], F: Fn(T) -> U] Iterator[U] for Mapped[I, F] {
+    fn next(&mut self) -> U? { match self.it.next() { Some(x) => Some((self.f)(x)), None => None } }
+}
+pub struct Filtered[I, F] { it: I, f: F }
+impl[T, I: Iterator[T], F: Fn(&T) -> Bool] Iterator[T] for Filtered[I, F] {
+    fn next(&mut self) -> T? {
+        while let Some(x) = self.it.next() { if (self.f)(&x) { return Some(x) } }
+        None
+    }
+}
+pub struct FlatMapped[I, J, F] { it: I, cur: J?, f: F }
+impl[T, U, I: Iterator[T], J: Iterator[U], F: Fn(T) -> J] Iterator[U] for FlatMapped[I, J, F] {
+    fn next(&mut self) -> U? {
+        loop {
+            if let Some(c) = &mut self.cur { if let Some(x) = c.next() { return Some(x) } }
+            match self.it.next() {
+                Some(x) => { self.cur = Some((self.f)(x)) }
+                None => return None
+            }
+        }
+    }
+}
+pub struct Enumerated[I] { it: I, i: Int }
+impl[T, I: Iterator[T]] Iterator[(Int, T)] for Enumerated[I] {
+    fn next(&mut self) -> (Int, T)? {
+        let x = self.it.next()?
+        self.i += 1
+        Some((self.i - 1, x))
+    }
+}
+pub struct Zipped[I, J] { a: I, b: J }
+impl[T, U, I: Iterator[T], J: Iterator[U]] Iterator[(T, U)] for Zipped[I, J] {
+    fn next(&mut self) -> (T, U)? {
+        let x = self.a.next()?
+        let y = self.b.next()?
+        Some((x, y))
+    }
+}
+pub struct Chained[I, J] { a: I?, b: J }
+impl[T, I: Iterator[T], J: Iterator[T]] Iterator[T] for Chained[I, J] {
+    fn next(&mut self) -> T? {
+        if let Some(a) = &mut self.a { if let Some(x) = a.next() { return Some(x) } }
+        self.a = None
+        self.b.next()
+    }
+}
+pub struct Taken[I] { it: I, n: Int }
+impl[T, I: Iterator[T]] Iterator[T] for Taken[I] {
+    fn next(&mut self) -> T? {
+        if self.n <= 0 { return None }
+        self.n -= 1
+        self.it.next()
+    }
+}
+pub struct Skipped[I] { it: I, n: Int }
+impl[T, I: Iterator[T]] Iterator[T] for Skipped[I] {
+    fn next(&mut self) -> T? {
+        while self.n > 0 {
+            self.n -= 1
+            if self.it.next().is_none() { return None }
+        }
+        self.it.next()
+    }
+}
+pub struct TakenWhile[I, F] { it: I, f: F, done: Bool }
+impl[T, I: Iterator[T], F: Fn(&T) -> Bool] Iterator[T] for TakenWhile[I, F] {
+    fn next(&mut self) -> T? {
+        if self.done { return None }
+        let x = self.it.next()?
+        if (self.f)(&x) { return Some(x) }
+        self.done = true
+        None
+    }
+}
+pub struct Stepped[I] { it: I, n: Int, first: Bool }
+impl[T, I: Iterator[T]] Iterator[T] for Stepped[I] {
+    fn next(&mut self) -> T? {
+        if self.first {
+            self.first = false
+        } else {
+            for _ in 1..self.n { if self.it.next().is_none() { return None } }
+        }
+        self.it.next()
+    }
+}
+
+/// `sum` için: elemanın toplam tipine nasıl eklendiği.
+pub trait Summable[N] {
+    fn zero() -> N
+    fn add_to(self, acc: N) -> N
+}
+impl[N, T: Summable[N] + Copy] Summable[N] for &T {
+    fn zero() -> N { T.zero() }
+    fn add_to(self, acc: N) -> N { (*self).add_to(acc) }
+}
+pub trait SumIter[N] { fn sum(self) -> N }
+impl[N, T: Summable[N], I: Iterator[T]] SumIter[N] for I {
+    fn sum(self) -> N {
+        var it = self
+        var acc = T.zero()
+        while let Some(x) = it.next() { acc = x.add_to(acc) }
+        acc
+    }
+}
+pub trait OrdIter[T] {
+    fn min(self) -> T?
+    fn max(self) -> T?
+    fn sorted(self) -> List[T]
+}
+impl[T: Ord, I: Iterator[T]] OrdIter[T] for I {
+    fn min(self) -> T? {
+        var it = self
+        var best = it.next()?
+        while let Some(x) = it.next() { if x.cmp(&best) < 0 { best = x } }
+        Some(best)
+    }
+    fn max(self) -> T? {
+        var it = self
+        var best = it.next()?
+        while let Some(x) = it.next() { if x.cmp(&best) > 0 { best = x } }
+        Some(best)
+    }
+    fn sorted(self) -> List[T] {
+        var l = self.collect()
+        l.sort()
+        l
+    }
+}
+pub trait ShowIter {
+    fn join(self, sep: &String) -> String
+    /// Ayraçsız birleştirme.
+    fn collect_string(self) -> String
+}
+impl[T: Show, I: Iterator[T]] ShowIter for I {
+    fn join(self, sep: &String) -> String {
+        var it = self
+        var s = ""
+        var first = true
+        while let Some(x) = it.next() {
+            if not first { s.push(sep) }
+            first = false
+            x.show(&mut s)
+        }
+        s
+    }
+    fn collect_string(self) -> String { self.join("") }
+}
+pub trait SetIter[T] { fn to_set(self) -> Set[T] }
+impl[T: Hash + Eq, I: Iterator[T]] SetIter[T] for I {
+    fn to_set(self) -> Set[T] {
+        var it = self
+        var s = Set.new()
+        while let Some(x) = it.next() { s.insert(x) }
+        s
+    }
+}
+pub trait MapIter[K, V] { fn to_map(self) -> Map[K, V] }
+impl[K: Hash + Eq, V, I: Iterator[(K, V)]] MapIter[K, V] for I {
+    fn to_map(self) -> Map[K, V] {
+        var it = self
+        var m = Map.new()
+        while let Some((k, v)) = it.next() { m.insert(k, v) }
+        m
+    }
+}
+
+/// `a..b`: b hariç.
+pub struct Range with Copy, Clone, Eq { pub start: Int, pub end: Int }
+impl Range {
+    pub fn contains(&self, x: Int) -> Bool { x >= self.start and x < self.end }
+    pub fn rev(self) -> RangeRev { RangeRev { start: self.start, end: self.end } }
+}
+impl Iterator[Int] for Range {
+    fn next(&mut self) -> Int? {
+        if self.start >= self.end { return None }
+        let x = self.start
+        self.start = x + 1
+        Some(x)
+    }
+}
+/// `a..=b`: b dahil.
+pub struct RangeInclusive with Clone { pub start: Int, pub end: Int, done: Bool }
+impl RangeInclusive {
+    pub fn contains(&self, x: Int) -> Bool { x >= self.start and x <= self.end }
+    pub fn rev(self) -> RangeRev { RangeRev { start: self.start, end: self.end + 1 } }
+}
+impl Iterator[Int] for RangeInclusive {
+    fn next(&mut self) -> Int? {
+        if self.done or self.start > self.end { return None }
+        let x = self.start
+        if x == self.end { self.done = true } else { self.start = x + 1 }
+        Some(x)
+    }
+}
+pub struct RangeRev { start: Int, end: Int }
+impl Iterator[Int] for RangeRev {
+    fn next(&mut self) -> Int? {
+        if self.start >= self.end { return None }
+        self.end -= 1
+        Some(self.end)
+    }
+}
+
+// ================================================================ Map ve Set
+
+struct MapEntry[K, V] { hash: U64, key: K, value: V }
+
+/// Karma tablo. Yineleme sırası eklenme sırasıdır (silme sırayı bozabilir).
+pub struct Map[K, V] {
+    entries: List[MapEntry[K, V]]
+    /// Açık adresli dizin: -1 boş, -2 silinmiş, yoksa (özetin 31 biti << 32 | `entries` konumu).
+    /// Özet bitleri, uymayan girdilere hiç bakmadan geçmeyi sağlar.
+    table: List[Int]
+    used: Int
+    seed: U64
+}
+impl[K: Clone, V: Clone] Clone for Map[K, V] {
+    fn clone(&self) -> Self {
+        var e = List.with_capacity(self.entries.len)
+        for x in self.entries { e.push(MapEntry { hash: x.hash, key: x.key.clone(), value: x.value.clone() }) }
+        Map { entries: e, table: self.table.clone(), used: self.used, seed: self.seed }
+    }
+}
+impl[K: Show, V: Show] Show for Map[K, V] {
+    fn show(&self, out: &mut String) {
+        out.push("\{")
+        for (i, e) in self.entries.iter().enumerate() {
+            if i > 0 { out.push(", ") }
+            e.key.debug(out)
+            out.push(": ")
+            e.value.debug(out)
+        }
+        out.push("\}")
+    }
+}
+impl[K: Hash + Eq, V: Eq] Eq for Map[K, V] {
+    fn eq(&self, other: &Self) -> Bool {
+        if self.len() != other.len() { return false }
+        for (k, v) in self { match other.get(k) { Some(w) => { if not v.eq(w) { return false } }, None => return false } }
+        true
+    }
+}
+impl[K, V] Default for Map[K, V] { fn default() -> Self { Map.new() } }
+impl[K: Hash + Eq, V] Index[&K, V] for Map[K, V] {
+    @track
+    fn index(&self, key: &K) -> &V from self { match self.get(key) { Some(v) => v, None => panic("anahtar haritada yok") } }
+}
+impl[K: Hash + Eq, V] IndexMut[&K, V] for Map[K, V] {
+    @track
+    fn index_mut(&mut self, key: &K) -> &mut V from self { match self.get_mut(key) { Some(v) => v, None => panic("anahtar haritada yok") } }
+}
+impl[K, V] Map[K, V] {
+    /// Tohum rastgeledir: dışarıdan gelen anahtarlarla bilerek çakışma üretmek zorlaşır.
+    pub fn new() -> Map[K, V] { Map { entries: List.new(), table: List.new(), used: 0, seed: map_seed() } }
+    pub fn len(&self) -> Int { self.entries.len }
+    pub fn is_empty(&self) -> Bool { self.entries.len == 0 }
+    pub fn iter(&self) -> MapIterator[K, V] { MapIterator { it: self.entries.iter() } }
+    pub fn iter_mut(&mut self) -> MapIterMut[K, V] { MapIterMut { it: self.entries.iter_mut() } }
+    pub fn into_iter(self) -> MapInto[K, V] { MapInto { it: self.entries.into_iter() } }
+    pub fn keys(&self) -> MapKeys[K, V] { MapKeys { it: self.entries.iter() } }
+    pub fn values(&self) -> MapValues[K, V] { MapValues { it: self.entries.iter() } }
+    pub fn clear(&mut self) {
+        self.entries.clear()
+        self.table.clear()
+        self.used = 0
+    }
+}
+/// Özetin üst 31 biti, tablo girdisinin üst yarısında.
+fn map_tag(h: U64) -> Int { (h >> 33) as Int << 32 }
+fn map_seed() -> U64 { unsafe { y_entropy() } as U64 }
+
+impl[K: Hash + Eq, V] Map[K, V] {
+    fn hash_of(&self, key: &K) -> U64 { hash_mix(self.seed, key.hash()) }
+    /// Tablodaki yuva; yoksa None.
+    fn slot(&self, key: &K, h: U64) -> Int? {
+        let size = self.table.len
+        if size == 0 { return None }
+        let tag = map_tag(h)
+        var i = h as Int & size - 1
+        // i her zaman maskelidir ve girdi konumları tabloyla birlikte güncellenir; sınır denetimi gereksiz.
+        unsafe {
+            loop {
+                let e = *ptr_offset(self.table.ptr, i)
+                if e == -1 { return None }
+                if e & -4294967296 == tag and (*ptr_offset(self.entries.ptr, e & 0xFFFFFFFF)).key.eq(key) { return Some(i) }
+                i = i + 1 & size - 1
+            }
+        }
+    }
+    fn rebuild(&mut self) {
+        let n = self.entries.len
+        if n >= 2147483647 { panic("harita çok büyük") }
+        var size = 8
+        while size < (n + 1) * 2 { size *= 2 }
+        self.table = List.filled(-1, size)
+        self.used = n
+        for k in 0..n {
+            let h = self.entries[k].hash
+            var i = h as Int & size - 1
+            while self.table[i] != -1 { i = i + 1 & size - 1 }
+            self.table[i] = map_tag(h) | k
+        }
+    }
+    /// Ekler ya da günceller; önceki değeri döndürür.
+    pub fn insert(&mut self, key: K, value: V) -> V? {
+        let h = self.hash_of(&key)
+        if let Some(s) = self.slot(&key, h) {
+            let e = self.table[s] & 0xFFFFFFFF
+            return Some(replace(&mut self.entries[e].value, value))
+        }
+        // Doluluk en çok 3/4.
+        if (self.used + 1) * 4 > self.table.len * 3 { self.rebuild() }
+        let mask = self.table.len - 1
+        var i = h as Int & mask
+        while self.table[i] >= 0 { i = i + 1 & mask }
+        if self.table[i] == -1 { self.used += 1 }
+        self.table[i] = map_tag(h) | self.entries.len
+        self.entries.push(MapEntry { hash: h, key, value })
+        None
+    }
+    pub fn get(&self, key: &K) -> Option[&V] from self {
+        match self.slot(key, self.hash_of(key)) { Some(s) => Some(&self.entries[self.table[s] & 0xFFFFFFFF].value), None => None }
+    }
+    pub fn get_mut(&mut self, key: &K) -> Option[&mut V] from self {
+        match self.slot(key, self.hash_of(key)) {
+            Some(s) => {
+                let e = self.table[s] & 0xFFFFFFFF
+                Some(&mut self.entries[e].value)
+            }
+            None => None
+        }
+    }
+    pub fn contains(&self, key: &K) -> Bool { self.slot(key, self.hash_of(key)).is_some() }
+    pub fn remove(&mut self, key: &K) -> V? {
+        let s = self.slot(key, self.hash_of(key))?
+        let e = self.table[s] & 0xFFFFFFFF
+        self.table[s] = -2
+        let last = self.entries.len - 1
+        if e != last {
+            // Sondaki girdi e'ye taşınacak: tablodaki konumunu düzelt.
+            let mask = self.table.len - 1
+            let h = self.entries[last].hash
+            var i = h as Int & mask
+            while self.table[i] != map_tag(h) | last { i = i + 1 & mask }
+            self.table[i] = map_tag(h) | e
+        }
+        Some(self.entries.swap_remove(e).value)
+    }
+    /// Anahtar yoksa `f()` ekler; değere değiştirilebilir erişim verir.
+    pub fn get_or_insert[F: FnOnce() -> V](&mut self, key: K, f: F) -> &mut V from self {
+        let h = self.hash_of(&key)
+        let e = match self.slot(&key, h) {
+            Some(s) => self.table[s] & 0xFFFFFFFF
+            None => {
+                self.insert(key, f())
+                self.entries.len - 1
+            }
+        }
+        &mut self.entries[e].value
+    }
+}
+pub struct MapIterator[K, V] { it: ListIter[MapEntry[K, V]] }
+impl[K, V] Iterator[(&K, &V)] for MapIterator[K, V] {
+    fn next(&mut self) -> (&K, &V)? { match self.it.next() { Some(e) => Some((&e.key, &e.value)), None => None } }
+}
+pub struct MapIterMut[K, V] { it: ListIterMut[MapEntry[K, V]] }
+impl[K, V] Iterator[(&K, &mut V)] for MapIterMut[K, V] {
+    fn next(&mut self) -> (&K, &mut V)? { match self.it.next() { Some(e) => Some((&e.key, &mut e.value)), None => None } }
+}
+pub struct MapInto[K, V] { it: ListInto[MapEntry[K, V]] }
+impl[K, V] Iterator[(K, V)] for MapInto[K, V] {
+    fn next(&mut self) -> (K, V)? { match self.it.next() { Some(e) => Some((e.key, e.value)), None => None } }
+}
+pub struct MapKeys[K, V] { it: ListIter[MapEntry[K, V]] }
+impl[K, V] Iterator[&K] for MapKeys[K, V] {
+    fn next(&mut self) -> Option[&K] { match self.it.next() { Some(e) => Some(&e.key), None => None } }
+}
+pub struct MapValues[K, V] { it: ListIter[MapEntry[K, V]] }
+impl[K, V] Iterator[&V] for MapValues[K, V] {
+    fn next(&mut self) -> Option[&V] { match self.it.next() { Some(e) => Some(&e.value), None => None } }
+}
+
+/// Yinelenmeyen değerler kümesi.
+pub struct Set[T] { map: Map[T, ()] }
+impl[T: Clone] Clone for Set[T] { fn clone(&self) -> Self { Set { map: self.map.clone() } } }
+impl[T: Show] Show for Set[T] {
+    fn show(&self, out: &mut String) {
+        out.push("\{")
+        for (i, x) in self.iter().enumerate() {
+            if i > 0 { out.push(", ") }
+            x.debug(out)
+        }
+        out.push("\}")
+    }
+}
+impl[T: Hash + Eq] Eq for Set[T] {
+    fn eq(&self, other: &Self) -> Bool { self.len() == other.len() and self.iter().all(|x| other.contains(x)) }
+}
+impl[T] Default for Set[T] { fn default() -> Self { Set.new() } }
+impl[T] Set[T] {
+    pub fn new() -> Set[T] { Set { map: Map.new() } }
+    pub fn len(&self) -> Int { self.map.len() }
+    pub fn is_empty(&self) -> Bool { self.map.is_empty() }
+    pub fn iter(&self) -> MapKeys[T, ()] { self.map.keys() }
+}
+impl[T: Hash + Eq] Set[T] {
+    /// Yeni eklendiyse true.
+    pub fn insert(&mut self, x: T) -> Bool { self.map.insert(x, ()).is_none() }
+    pub fn contains(&self, x: &T) -> Bool { self.map.contains(x) }
+    pub fn remove(&mut self, x: &T) -> Bool { self.map.remove(x).is_some() }
+}
+impl[T: Hash + Eq + Clone] Set[T] {
+    pub fn union(&self, other: &Set[T]) -> Set[T] {
+        var s = self.clone()
+        for x in other { s.insert(x.clone()) }
+        s
+    }
+    pub fn intersection(&self, other: &Set[T]) -> Set[T] {
+        var s = Set.new()
+        for x in self { if other.contains(x) { s.insert(x.clone()) } }
+        s
+    }
+    pub fn difference(&self, other: &Set[T]) -> Set[T] {
+        var s = Set.new()
+        for x in self { if not other.contains(x) { s.insert(x.clone()) } }
+        s
+    }
+}
+
+// ================================================================ Box ve Shared
+
+/// Heap'te tek sahipli değer. Özyinelemeli tipler için gereklidir.
+pub struct Box[T] { ptr: *T }
+unsafe impl[T: Send] Send for Box[T] {}
+impl[T] Box[T] {
+    pub fn new(value: T) -> Box[T] {
+        unsafe {
+            let p = alloc_array(1)
+            ptr_write(p, value)
+            Box { ptr: p }
+        }
+    }
+    /// Sahipliği bırakır; bellek artık `free` ile elle yönetilir.
+    pub fn leak(self) -> *T {
+        let p = self.ptr
+        forget(self)
+        p
+    }
+    /// Değeri kutudan çıkarır.
+    pub fn into_inner(self) -> T {
+        unsafe {
+            let x = ptr_read(self.ptr)
+            free_array(self.ptr, 1)
+            forget(self)
+            x
+        }
+    }
+}
+impl[T] Drop for Box[T] {
+    fn drop(&mut self) {
+        unsafe {
+            drop_in_place(self.ptr)
+            free_array(self.ptr, 1)
+        }
+    }
+}
+impl[T] Deref[T] for Box[T] { fn deref(&self) -> &T { unsafe { &*self.ptr } } }
+impl[T] DerefMut[T] for Box[T] { fn deref_mut(&mut self) -> &mut T { unsafe { &mut *self.ptr } } }
+impl[T: Clone] Clone for Box[T] { fn clone(&self) -> Self { Box.new((**self).clone()) } }
+impl[T: Show] Show for Box[T] { fn show(&self, out: &mut String) { (**self).show(out) } }
+impl[T: Eq] Eq for Box[T] { fn eq(&self, other: &Self) -> Bool { (**self).eq(&**other) } }
+impl[T: Ord] Ord for Box[T] { fn cmp(&self, other: &Self) -> Int { (**self).cmp(&**other) } }
+impl[T: Hash] Hash for Box[T] { fn hash(&self) -> U64 { (**self).hash() } }
+
+struct SharedBox[T] { count: Int, value: T }
+/// Atomik sayaçlı ortak sahiplik. İçerik yalnızca okunur; değişim için `Shared[Mutex[T]]`.
+pub struct Shared[T] { ptr: *SharedBox[T] }
+unsafe impl[T: Send] Send for Shared[T] {}
+impl[T] Shared[T] {
+    pub fn new(value: T) -> Shared[T] {
+        unsafe {
+            let p = alloc_array(1)
+            ptr_write(p, SharedBox { count: 1, value })
+            Shared { ptr: p }
+        }
+    }
+    /// Kaç sahibi var?
+    pub fn count(&self) -> Int { unsafe { atomic_load(ptr_of(&(*self.ptr).count)) } }
+}
+impl[T] Clone for Shared[T] {
+    fn clone(&self) -> Self {
+        unsafe { _ = atomic_add(ptr_of(&(*self.ptr).count), 1) }
+        Shared { ptr: self.ptr }
+    }
+}
+impl[T] Drop for Shared[T] {
+    fn drop(&mut self) {
+        unsafe {
+            if atomic_add(ptr_of(&(*self.ptr).count), -1) == 1 {
+                drop_in_place(self.ptr)
+                free_array(self.ptr, 1)
+            }
+        }
+    }
+}
+impl[T] Deref[T] for Shared[T] { fn deref(&self) -> &T { unsafe { &(*self.ptr).value } } }
+impl[T: Show] Show for Shared[T] { fn show(&self, out: &mut String) { (**self).show(out) } }
+impl[T: Eq] Eq for Shared[T] { fn eq(&self, other: &Self) -> Bool { (**self).eq(&**other) } }
+
+/// `async fn` çağrısının sonucu; `await` ya da `task.run` ile çalışır.
+/// Çerçevesi her türden yerel tutabildiği için başka iş parçacığına geçemez.
+pub struct Future[T] { frame: *Byte }
+impl[T] Drop for Future[T] { fn drop(&mut self) { future_drop(self) } }
+
+// ---- Bu noktadan sonrası std/prelude.py ile üretilir ----
+
+
+impl Int {
+    pub fn min_value() -> Int { -9223372036854775808 }
+    pub fn max_value() -> Int { 9223372036854775807 }
+    /// Mutlak değer.
+    pub fn abs(self) -> Int { if self < 0 { -self } else { self } }
+    /// İşaret: -1, 0 ya da 1.
+    pub fn sign(self) -> Int { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+    pub fn min(self, other: Int) -> Int { if other < self { other } else { self } }
+    pub fn max(self, other: Int) -> Int { if other > self { other } else { self } }
+    pub fn clamp(self, low: Int, high: Int) -> Int { self.max(low).min(high) }
+    /// Tamsayı üs alma; taşarsa panikler (release'te sarar).
+    pub fn pow(self, exp: Int) -> Int {
+        var r: Int = 1
+        var b = self
+        var e = exp
+        while e > 0 {
+            if e & 1 == 1 { r *= b }
+            e >>= 1
+            if e > 0 { b *= b }
+        }
+        r
+    }
+    /// Taşma olursa None döner.
+    pub fn checked_add(self, other: Int) -> Int? { if add_overflows(self, other) { None } else { Some(wrapping_add(self, other)) } }
+    pub fn checked_sub(self, other: Int) -> Int? { if sub_overflows(self, other) { None } else { Some(wrapping_sub(self, other)) } }
+    pub fn checked_mul(self, other: Int) -> Int? { if mul_overflows(self, other) { None } else { Some(wrapping_mul(self, other)) } }
+    pub fn wrapping_add(self, other: Int) -> Int { wrapping_add(self, other) }
+    pub fn wrapping_sub(self, other: Int) -> Int { wrapping_sub(self, other) }
+    pub fn wrapping_mul(self, other: Int) -> Int { wrapping_mul(self, other) }
+    pub fn to_string(self) -> String { to_string(&self) }
+}
+impl Show for Int { fn show(&self, out: &mut String) { int_show(*self as Int, out) } }
+impl Eq for Int { fn eq(&self, other: &Self) -> Bool { *self == *other } }
+impl Ord for Int { fn cmp(&self, other: &Self) -> Int { if *self < *other { -1 } else if *self > *other { 1 } else { 0 } } }
+impl Hash for Int { fn hash(&self) -> U64 { hash_mix(0, *self as U64) } }
+impl Clone for Int { fn clone(&self) -> Self { *self } }
+impl Default for Int { fn default() -> Self { 0 } }
+impl Add for Int { fn add(&self, other: &Self) -> Self { *self + *other } }
+impl Sub for Int { fn sub(&self, other: &Self) -> Self { *self - *other } }
+impl Mul for Int { fn mul(&self, other: &Self) -> Self { *self * *other } }
+impl Div for Int { fn div(&self, other: &Self) -> Self { *self / *other } }
+impl Rem for Int { fn rem(&self, other: &Self) -> Self { *self % *other } }
+impl Summable[Int] for Int { fn zero() -> Int { 0 }  fn add_to(self, acc: Int) -> Int { acc + self } }
+impl Neg for Int { fn neg(&self) -> Self { -*self } }
+
+impl I8 {
+    pub fn min_value() -> I8 { -128 }
+    pub fn max_value() -> I8 { 127 }
+    /// Mutlak değer.
+    pub fn abs(self) -> I8 { if self < 0 { -self } else { self } }
+    /// İşaret: -1, 0 ya da 1.
+    pub fn sign(self) -> I8 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+    pub fn min(self, other: I8) -> I8 { if other < self { other } else { self } }
+    pub fn max(self, other: I8) -> I8 { if other > self { other } else { self } }
+    pub fn clamp(self, low: I8, high: I8) -> I8 { self.max(low).min(high) }
+    /// Tamsayı üs alma; taşarsa panikler (release'te sarar).
+    pub fn pow(self, exp: Int) -> I8 {
+        var r: I8 = 1
+        var b = self
+        var e = exp
+        while e > 0 {
+            if e & 1 == 1 { r *= b }
+            e >>= 1
+            if e > 0 { b *= b }
+        }
+        r
+    }
+    /// Taşma olursa None döner.
+    pub fn checked_add(self, other: I8) -> I8? { if add_overflows(self, other) { None } else { Some(wrapping_add(self, other)) } }
+    pub fn checked_sub(self, other: I8) -> I8? { if sub_overflows(self, other) { None } else { Some(wrapping_sub(self, other)) } }
+    pub fn checked_mul(self, other: I8) -> I8? { if mul_overflows(self, other) { None } else { Some(wrapping_mul(self, other)) } }
+    pub fn wrapping_add(self, other: I8) -> I8 { wrapping_add(self, other) }
+    pub fn wrapping_sub(self, other: I8) -> I8 { wrapping_sub(self, other) }
+    pub fn wrapping_mul(self, other: I8) -> I8 { wrapping_mul(self, other) }
+    pub fn to_string(self) -> String { to_string(&self) }
+}
+impl Show for I8 { fn show(&self, out: &mut String) { int_show(*self as Int, out) } }
+impl Eq for I8 { fn eq(&self, other: &Self) -> Bool { *self == *other } }
+impl Ord for I8 { fn cmp(&self, other: &Self) -> Int { if *self < *other { -1 } else if *self > *other { 1 } else { 0 } } }
+impl Hash for I8 { fn hash(&self) -> U64 { hash_mix(0, *self as U64) } }
+impl Clone for I8 { fn clone(&self) -> Self { *self } }
+impl Default for I8 { fn default() -> Self { 0 } }
+impl Add for I8 { fn add(&self, other: &Self) -> Self { *self + *other } }
+impl Sub for I8 { fn sub(&self, other: &Self) -> Self { *self - *other } }
+impl Mul for I8 { fn mul(&self, other: &Self) -> Self { *self * *other } }
+impl Div for I8 { fn div(&self, other: &Self) -> Self { *self / *other } }
+impl Rem for I8 { fn rem(&self, other: &Self) -> Self { *self % *other } }
+impl Summable[I8] for I8 { fn zero() -> I8 { 0 }  fn add_to(self, acc: I8) -> I8 { acc + self } }
+impl Neg for I8 { fn neg(&self) -> Self { -*self } }
+
+impl I16 {
+    pub fn min_value() -> I16 { -32768 }
+    pub fn max_value() -> I16 { 32767 }
+    /// Mutlak değer.
+    pub fn abs(self) -> I16 { if self < 0 { -self } else { self } }
+    /// İşaret: -1, 0 ya da 1.
+    pub fn sign(self) -> I16 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+    pub fn min(self, other: I16) -> I16 { if other < self { other } else { self } }
+    pub fn max(self, other: I16) -> I16 { if other > self { other } else { self } }
+    pub fn clamp(self, low: I16, high: I16) -> I16 { self.max(low).min(high) }
+    /// Tamsayı üs alma; taşarsa panikler (release'te sarar).
+    pub fn pow(self, exp: Int) -> I16 {
+        var r: I16 = 1
+        var b = self
+        var e = exp
+        while e > 0 {
+            if e & 1 == 1 { r *= b }
+            e >>= 1
+            if e > 0 { b *= b }
+        }
+        r
+    }
+    /// Taşma olursa None döner.
+    pub fn checked_add(self, other: I16) -> I16? { if add_overflows(self, other) { None } else { Some(wrapping_add(self, other)) } }
+    pub fn checked_sub(self, other: I16) -> I16? { if sub_overflows(self, other) { None } else { Some(wrapping_sub(self, other)) } }
+    pub fn checked_mul(self, other: I16) -> I16? { if mul_overflows(self, other) { None } else { Some(wrapping_mul(self, other)) } }
+    pub fn wrapping_add(self, other: I16) -> I16 { wrapping_add(self, other) }
+    pub fn wrapping_sub(self, other: I16) -> I16 { wrapping_sub(self, other) }
+    pub fn wrapping_mul(self, other: I16) -> I16 { wrapping_mul(self, other) }
+    pub fn to_string(self) -> String { to_string(&self) }
+}
+impl Show for I16 { fn show(&self, out: &mut String) { int_show(*self as Int, out) } }
+impl Eq for I16 { fn eq(&self, other: &Self) -> Bool { *self == *other } }
+impl Ord for I16 { fn cmp(&self, other: &Self) -> Int { if *self < *other { -1 } else if *self > *other { 1 } else { 0 } } }
+impl Hash for I16 { fn hash(&self) -> U64 { hash_mix(0, *self as U64) } }
+impl Clone for I16 { fn clone(&self) -> Self { *self } }
+impl Default for I16 { fn default() -> Self { 0 } }
+impl Add for I16 { fn add(&self, other: &Self) -> Self { *self + *other } }
+impl Sub for I16 { fn sub(&self, other: &Self) -> Self { *self - *other } }
+impl Mul for I16 { fn mul(&self, other: &Self) -> Self { *self * *other } }
+impl Div for I16 { fn div(&self, other: &Self) -> Self { *self / *other } }
+impl Rem for I16 { fn rem(&self, other: &Self) -> Self { *self % *other } }
+impl Summable[I16] for I16 { fn zero() -> I16 { 0 }  fn add_to(self, acc: I16) -> I16 { acc + self } }
+impl Neg for I16 { fn neg(&self) -> Self { -*self } }
+
+impl I32 {
+    pub fn min_value() -> I32 { -2147483648 }
+    pub fn max_value() -> I32 { 2147483647 }
+    /// Mutlak değer.
+    pub fn abs(self) -> I32 { if self < 0 { -self } else { self } }
+    /// İşaret: -1, 0 ya da 1.
+    pub fn sign(self) -> I32 { if self < 0 { -1 } else if self > 0 { 1 } else { 0 } }
+    pub fn min(self, other: I32) -> I32 { if other < self { other } else { self } }
+    pub fn max(self, other: I32) -> I32 { if other > self { other } else { self } }
+    pub fn clamp(self, low: I32, high: I32) -> I32 { self.max(low).min(high) }
+    /// Tamsayı üs alma; taşarsa panikler (release'te sarar).
+    pub fn pow(self, exp: Int) -> I32 {
+        var r: I32 = 1
+        var b = self
+        var e = exp
+        while e > 0 {
+            if e & 1 == 1 { r *= b }
+            e >>= 1
+            if e > 0 { b *= b }
+        }
+        r
+    }
+    /// Taşma olursa None döner.
+    pub fn checked_add(self, other: I32) -> I32? { if add_overflows(self, other) { None } else { Some(wrapping_add(self, other)) } }
+    pub fn checked_sub(self, other: I32) -> I32? { if sub_overflows(self, other) { None } else { Some(wrapping_sub(self, other)) } }
+    pub fn checked_mul(self, other: I32) -> I32? { if mul_overflows(self, other) { None } else { Some(wrapping_mul(self, other)) } }
+    pub fn wrapping_add(self, other: I32) -> I32 { wrapping_add(self, other) }
+    pub fn wrapping_sub(self, other: I32) -> I32 { wrapping_sub(self, other) }
+    pub fn wrapping_mul(self, other: I32) -> I32 { wrapping_mul(self, other) }
+    pub fn to_string(self) -> String { to_string(&self) }
+}
+impl Show for I32 { fn show(&self, out: &mut String) { int_show(*self as Int, out) } }
+impl Eq for I32 { fn eq(&self, other: &Self) -> Bool { *self == *other } }
+impl Ord for I32 { fn cmp(&self, other: &Self) -> Int { if *self < *other { -1 } else if *self > *other { 1 } else { 0 } } }
+impl Hash for I32 { fn hash(&self) -> U64 { hash_mix(0, *self as U64) } }
+impl Clone for I32 { fn clone(&self) -> Self { *self } }
+impl Default for I32 { fn default() -> Self { 0 } }
+impl Add for I32 { fn add(&self, other: &Self) -> Self { *self + *other } }
+impl Sub for I32 { fn sub(&self, other: &Self) -> Self { *self - *other } }
+impl Mul for I32 { fn mul(&self, other: &Self) -> Self { *self * *other } }
+impl Div for I32 { fn div(&self, other: &Self) -> Self { *self / *other } }
+impl Rem for I32 { fn rem(&self, other: &Self) -> Self { *self % *other } }
+impl Summable[I32] for I32 { fn zero() -> I32 { 0 }  fn add_to(self, acc: I32) -> I32 { acc + self } }
+impl Neg for I32 { fn neg(&self) -> Self { -*self } }
+
+impl Byte {
+    pub fn min_value() -> Byte { 0 }
+    pub fn max_value() -> Byte { 255 }
+    pub fn min(self, other: Byte) -> Byte { if other < self { other } else { self } }
+    pub fn max(self, other: Byte) -> Byte { if other > self { other } else { self } }
+    pub fn clamp(self, low: Byte, high: Byte) -> Byte { self.max(low).min(high) }
+    /// Tamsayı üs alma; taşarsa panikler (release'te sarar).
+    pub fn pow(self, exp: Int) -> Byte {
+        var r: Byte = 1
+        var b = self
+        var e = exp
+        while e > 0 {
+            if e & 1 == 1 { r *= b }
+            e >>= 1
+            if e > 0 { b *= b }
+        }
+        r
+    }
+    /// Taşma olursa None döner.
+    pub fn checked_add(self, other: Byte) -> Byte? { if add_overflows(self, other) { None } else { Some(wrapping_add(self, other)) } }
+    pub fn checked_sub(self, other: Byte) -> Byte? { if sub_overflows(self, other) { None } else { Some(wrapping_sub(self, other)) } }
+    pub fn checked_mul(self, other: Byte) -> Byte? { if mul_overflows(self, other) { None } else { Some(wrapping_mul(self, other)) } }
+    pub fn wrapping_add(self, other: Byte) -> Byte { wrapping_add(self, other) }
+    pub fn wrapping_sub(self, other: Byte) -> Byte { wrapping_sub(self, other) }
+    pub fn wrapping_mul(self, other: Byte) -> Byte { wrapping_mul(self, other) }
+    pub fn to_string(self) -> String { to_string(&self) }
+}
+impl Show for Byte { fn show(&self, out: &mut String) { int_show(*self as Int, out) } }
+impl Eq for Byte { fn eq(&self, other: &Self) -> Bool { *self == *other } }
+impl Ord for Byte { fn cmp(&self, other: &Self) -> Int { if *self < *other { -1 } else if *self > *other { 1 } else { 0 } } }
+impl Hash for Byte { fn hash(&self) -> U64 { hash_mix(0, *self as U64) } }
+impl Clone for Byte { fn clone(&self) -> Self { *self } }
+impl Default for Byte { fn default() -> Self { 0 } }
+impl Add for Byte { fn add(&self, other: &Self) -> Self { *self + *other } }
+impl Sub for Byte { fn sub(&self, other: &Self) -> Self { *self - *other } }
+impl Mul for Byte { fn mul(&self, other: &Self) -> Self { *self * *other } }
+impl Div for Byte { fn div(&self, other: &Self) -> Self { *self / *other } }
+impl Rem for Byte { fn rem(&self, other: &Self) -> Self { *self % *other } }
+impl Summable[Byte] for Byte { fn zero() -> Byte { 0 }  fn add_to(self, acc: Byte) -> Byte { acc + self } }
+
+
+impl U16 {
+    pub fn min_value() -> U16 { 0 }
+    pub fn max_value() -> U16 { 65535 }
+    pub fn min(self, other: U16) -> U16 { if other < self { other } else { self } }
+    pub fn max(self, other: U16) -> U16 { if other > self { other } else { self } }
+    pub fn clamp(self, low: U16, high: U16) -> U16 { self.max(low).min(high) }
+    /// Tamsayı üs alma; taşarsa panikler (release'te sarar).
+    pub fn pow(self, exp: Int) -> U16 {
+        var r: U16 = 1
+        var b = self
+        var e = exp
+        while e > 0 {
+            if e & 1 == 1 { r *= b }
+            e >>= 1
+            if e > 0 { b *= b }
+        }
+        r
+    }
+    /// Taşma olursa None döner.
+    pub fn checked_add(self, other: U16) -> U16? { if add_overflows(self, other) { None } else { Some(wrapping_add(self, other)) } }
+    pub fn checked_sub(self, other: U16) -> U16? { if sub_overflows(self, other) { None } else { Some(wrapping_sub(self, other)) } }
+    pub fn checked_mul(self, other: U16) -> U16? { if mul_overflows(self, other) { None } else { Some(wrapping_mul(self, other)) } }
+    pub fn wrapping_add(self, other: U16) -> U16 { wrapping_add(self, other) }
+    pub fn wrapping_sub(self, other: U16) -> U16 { wrapping_sub(self, other) }
+    pub fn wrapping_mul(self, other: U16) -> U16 { wrapping_mul(self, other) }
+    pub fn to_string(self) -> String { to_string(&self) }
+}
+impl Show for U16 { fn show(&self, out: &mut String) { int_show(*self as Int, out) } }
+impl Eq for U16 { fn eq(&self, other: &Self) -> Bool { *self == *other } }
+impl Ord for U16 { fn cmp(&self, other: &Self) -> Int { if *self < *other { -1 } else if *self > *other { 1 } else { 0 } } }
+impl Hash for U16 { fn hash(&self) -> U64 { hash_mix(0, *self as U64) } }
+impl Clone for U16 { fn clone(&self) -> Self { *self } }
+impl Default for U16 { fn default() -> Self { 0 } }
+impl Add for U16 { fn add(&self, other: &Self) -> Self { *self + *other } }
+impl Sub for U16 { fn sub(&self, other: &Self) -> Self { *self - *other } }
+impl Mul for U16 { fn mul(&self, other: &Self) -> Self { *self * *other } }
+impl Div for U16 { fn div(&self, other: &Self) -> Self { *self / *other } }
+impl Rem for U16 { fn rem(&self, other: &Self) -> Self { *self % *other } }
+impl Summable[U16] for U16 { fn zero() -> U16 { 0 }  fn add_to(self, acc: U16) -> U16 { acc + self } }
+
+
+impl U32 {
+    pub fn min_value() -> U32 { 0 }
+    pub fn max_value() -> U32 { 4294967295 }
+    pub fn min(self, other: U32) -> U32 { if other < self { other } else { self } }
+    pub fn max(self, other: U32) -> U32 { if other > self { other } else { self } }
+    pub fn clamp(self, low: U32, high: U32) -> U32 { self.max(low).min(high) }
+    /// Tamsayı üs alma; taşarsa panikler (release'te sarar).
+    pub fn pow(self, exp: Int) -> U32 {
+        var r: U32 = 1
+        var b = self
+        var e = exp
+        while e > 0 {
+            if e & 1 == 1 { r *= b }
+            e >>= 1
+            if e > 0 { b *= b }
+        }
+        r
+    }
+    /// Taşma olursa None döner.
+    pub fn checked_add(self, other: U32) -> U32? { if add_overflows(self, other) { None } else { Some(wrapping_add(self, other)) } }
+    pub fn checked_sub(self, other: U32) -> U32? { if sub_overflows(self, other) { None } else { Some(wrapping_sub(self, other)) } }
+    pub fn checked_mul(self, other: U32) -> U32? { if mul_overflows(self, other) { None } else { Some(wrapping_mul(self, other)) } }
+    pub fn wrapping_add(self, other: U32) -> U32 { wrapping_add(self, other) }
+    pub fn wrapping_sub(self, other: U32) -> U32 { wrapping_sub(self, other) }
+    pub fn wrapping_mul(self, other: U32) -> U32 { wrapping_mul(self, other) }
+    pub fn to_string(self) -> String { to_string(&self) }
+}
+impl Show for U32 { fn show(&self, out: &mut String) { int_show(*self as Int, out) } }
+impl Eq for U32 { fn eq(&self, other: &Self) -> Bool { *self == *other } }
+impl Ord for U32 { fn cmp(&self, other: &Self) -> Int { if *self < *other { -1 } else if *self > *other { 1 } else { 0 } } }
+impl Hash for U32 { fn hash(&self) -> U64 { hash_mix(0, *self as U64) } }
+impl Clone for U32 { fn clone(&self) -> Self { *self } }
+impl Default for U32 { fn default() -> Self { 0 } }
+impl Add for U32 { fn add(&self, other: &Self) -> Self { *self + *other } }
+impl Sub for U32 { fn sub(&self, other: &Self) -> Self { *self - *other } }
+impl Mul for U32 { fn mul(&self, other: &Self) -> Self { *self * *other } }
+impl Div for U32 { fn div(&self, other: &Self) -> Self { *self / *other } }
+impl Rem for U32 { fn rem(&self, other: &Self) -> Self { *self % *other } }
+impl Summable[U32] for U32 { fn zero() -> U32 { 0 }  fn add_to(self, acc: U32) -> U32 { acc + self } }
+
+
+impl U64 {
+    pub fn min_value() -> U64 { 0 }
+    pub fn max_value() -> U64 { 18446744073709551615 }
+    pub fn min(self, other: U64) -> U64 { if other < self { other } else { self } }
+    pub fn max(self, other: U64) -> U64 { if other > self { other } else { self } }
+    pub fn clamp(self, low: U64, high: U64) -> U64 { self.max(low).min(high) }
+    /// Tamsayı üs alma; taşarsa panikler (release'te sarar).
+    pub fn pow(self, exp: Int) -> U64 {
+        var r: U64 = 1
+        var b = self
+        var e = exp
+        while e > 0 {
+            if e & 1 == 1 { r *= b }
+            e >>= 1
+            if e > 0 { b *= b }
+        }
+        r
+    }
+    /// Taşma olursa None döner.
+    pub fn checked_add(self, other: U64) -> U64? { if add_overflows(self, other) { None } else { Some(wrapping_add(self, other)) } }
+    pub fn checked_sub(self, other: U64) -> U64? { if sub_overflows(self, other) { None } else { Some(wrapping_sub(self, other)) } }
+    pub fn checked_mul(self, other: U64) -> U64? { if mul_overflows(self, other) { None } else { Some(wrapping_mul(self, other)) } }
+    pub fn wrapping_add(self, other: U64) -> U64 { wrapping_add(self, other) }
+    pub fn wrapping_sub(self, other: U64) -> U64 { wrapping_sub(self, other) }
+    pub fn wrapping_mul(self, other: U64) -> U64 { wrapping_mul(self, other) }
+    pub fn to_string(self) -> String { to_string(&self) }
+}
+impl Show for U64 { fn show(&self, out: &mut String) { uint_show(*self, out) } }
+impl Eq for U64 { fn eq(&self, other: &Self) -> Bool { *self == *other } }
+impl Ord for U64 { fn cmp(&self, other: &Self) -> Int { if *self < *other { -1 } else if *self > *other { 1 } else { 0 } } }
+impl Hash for U64 { fn hash(&self) -> U64 { hash_mix(0, *self as U64) } }
+impl Clone for U64 { fn clone(&self) -> Self { *self } }
+impl Default for U64 { fn default() -> Self { 0 } }
+impl Add for U64 { fn add(&self, other: &Self) -> Self { *self + *other } }
+impl Sub for U64 { fn sub(&self, other: &Self) -> Self { *self - *other } }
+impl Mul for U64 { fn mul(&self, other: &Self) -> Self { *self * *other } }
+impl Div for U64 { fn div(&self, other: &Self) -> Self { *self / *other } }
+impl Rem for U64 { fn rem(&self, other: &Self) -> Self { *self % *other } }
+impl Summable[U64] for U64 { fn zero() -> U64 { 0 }  fn add_to(self, acc: U64) -> U64 { acc + self } }
+
+
+impl Show for Float { fn show(&self, out: &mut String) { float_show(*self as Float, -1, out) } }
+impl Eq for Float { fn eq(&self, other: &Self) -> Bool { *self == *other } }
+/// NaN tüm sayılardan büyük sayılır; böylece sıralama her zaman tanımlıdır.
+impl Ord for Float {
+    fn cmp(&self, other: &Self) -> Int {
+        if *self < *other { -1 } else if *self > *other { 1 } else if *self == *other { 0 } else { (*self != *self) as Int - (*other != *other) as Int }
+    }
+}
+impl Clone for Float { fn clone(&self) -> Self { *self } }
+impl Default for Float { fn default() -> Self { 0.0 } }
+impl Add for Float { fn add(&self, other: &Self) -> Self { *self + *other } }
+impl Sub for Float { fn sub(&self, other: &Self) -> Self { *self - *other } }
+impl Mul for Float { fn mul(&self, other: &Self) -> Self { *self * *other } }
+impl Div for Float { fn div(&self, other: &Self) -> Self { *self / *other } }
+impl Neg for Float { fn neg(&self) -> Self { -*self } }
+impl Summable[Float] for Float { fn zero() -> Float { 0.0 }  fn add_to(self, acc: Float) -> Float { acc + self } }
+
+impl Show for F32 { fn show(&self, out: &mut String) { float_show(*self as Float, -1, out) } }
+impl Eq for F32 { fn eq(&self, other: &Self) -> Bool { *self == *other } }
+/// NaN tüm sayılardan büyük sayılır; böylece sıralama her zaman tanımlıdır.
+impl Ord for F32 {
+    fn cmp(&self, other: &Self) -> Int {
+        if *self < *other { -1 } else if *self > *other { 1 } else if *self == *other { 0 } else { (*self != *self) as Int - (*other != *other) as Int }
+    }
+}
+impl Clone for F32 { fn clone(&self) -> Self { *self } }
+impl Default for F32 { fn default() -> Self { 0.0 } }
+impl Add for F32 { fn add(&self, other: &Self) -> Self { *self + *other } }
+impl Sub for F32 { fn sub(&self, other: &Self) -> Self { *self - *other } }
+impl Mul for F32 { fn mul(&self, other: &Self) -> Self { *self * *other } }
+impl Div for F32 { fn div(&self, other: &Self) -> Self { *self / *other } }
+impl Neg for F32 { fn neg(&self) -> Self { -*self } }
+impl Summable[F32] for F32 { fn zero() -> F32 { 0.0 }  fn add_to(self, acc: F32) -> F32 { acc + self } }
+
+impl[A: Show, B: Show] Show for (A, B) { fn show(&self, out: &mut String) { out.push("("); self.0.debug(out); out.push(", "); self.1.debug(out); out.push(")") } }
+impl[A: Eq, B: Eq] Eq for (A, B) { fn eq(&self, other: &Self) -> Bool { self.0.eq(&other.0) and self.1.eq(&other.1) } }
+impl[A: Ord, B: Ord] Ord for (A, B) {
+    fn cmp(&self, other: &Self) -> Int {
+        let c0 = self.0.cmp(&other.0); if c0 != 0 { return c0 }; let c1 = self.1.cmp(&other.1); if c1 != 0 { return c1 }
+        0
+    }
+}
+impl[A: Hash, B: Hash] Hash for (A, B) { fn hash(&self) -> U64 { hash_mix(hash_mix(7, self.0.hash()), self.1.hash()) } }
+impl[A: Clone, B: Clone] Clone for (A, B) { fn clone(&self) -> Self { (self.0.clone(), self.1.clone()) } }
+impl[A: Default, B: Default] Default for (A, B) { fn default() -> Self { (Default.default(), Default.default()) } }
+
+impl[A: Show, B: Show, C: Show] Show for (A, B, C) { fn show(&self, out: &mut String) { out.push("("); self.0.debug(out); out.push(", "); self.1.debug(out); out.push(", "); self.2.debug(out); out.push(")") } }
+impl[A: Eq, B: Eq, C: Eq] Eq for (A, B, C) { fn eq(&self, other: &Self) -> Bool { self.0.eq(&other.0) and self.1.eq(&other.1) and self.2.eq(&other.2) } }
+impl[A: Ord, B: Ord, C: Ord] Ord for (A, B, C) {
+    fn cmp(&self, other: &Self) -> Int {
+        let c0 = self.0.cmp(&other.0); if c0 != 0 { return c0 }; let c1 = self.1.cmp(&other.1); if c1 != 0 { return c1 }; let c2 = self.2.cmp(&other.2); if c2 != 0 { return c2 }
+        0
+    }
+}
+impl[A: Hash, B: Hash, C: Hash] Hash for (A, B, C) { fn hash(&self) -> U64 { hash_mix(hash_mix(hash_mix(7, self.0.hash()), self.1.hash()), self.2.hash()) } }
+impl[A: Clone, B: Clone, C: Clone] Clone for (A, B, C) { fn clone(&self) -> Self { (self.0.clone(), self.1.clone(), self.2.clone()) } }
+impl[A: Default, B: Default, C: Default] Default for (A, B, C) { fn default() -> Self { (Default.default(), Default.default(), Default.default()) } }
+
+impl[A: Show, B: Show, C: Show, D: Show] Show for (A, B, C, D) { fn show(&self, out: &mut String) { out.push("("); self.0.debug(out); out.push(", "); self.1.debug(out); out.push(", "); self.2.debug(out); out.push(", "); self.3.debug(out); out.push(")") } }
+impl[A: Eq, B: Eq, C: Eq, D: Eq] Eq for (A, B, C, D) { fn eq(&self, other: &Self) -> Bool { self.0.eq(&other.0) and self.1.eq(&other.1) and self.2.eq(&other.2) and self.3.eq(&other.3) } }
+impl[A: Ord, B: Ord, C: Ord, D: Ord] Ord for (A, B, C, D) {
+    fn cmp(&self, other: &Self) -> Int {
+        let c0 = self.0.cmp(&other.0); if c0 != 0 { return c0 }; let c1 = self.1.cmp(&other.1); if c1 != 0 { return c1 }; let c2 = self.2.cmp(&other.2); if c2 != 0 { return c2 }; let c3 = self.3.cmp(&other.3); if c3 != 0 { return c3 }
+        0
+    }
+}
+impl[A: Hash, B: Hash, C: Hash, D: Hash] Hash for (A, B, C, D) { fn hash(&self) -> U64 { hash_mix(hash_mix(hash_mix(hash_mix(7, self.0.hash()), self.1.hash()), self.2.hash()), self.3.hash()) } }
+impl[A: Clone, B: Clone, C: Clone, D: Clone] Clone for (A, B, C, D) { fn clone(&self) -> Self { (self.0.clone(), self.1.clone(), self.2.clone(), self.3.clone()) } }
+impl[A: Default, B: Default, C: Default, D: Default] Default for (A, B, C, D) { fn default() -> Self { (Default.default(), Default.default(), Default.default(), Default.default()) } }

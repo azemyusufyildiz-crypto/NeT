@@ -1,4 +1,4 @@
-# prelude.yal içindeki tamsayı/float uygulamalarını üretir (tekrarı elle yazmamak için).
+# prelude.nt içindeki tamsayı/float uygulamalarını üretir (tekrarı elle yazmamak için).
 ints=["Int","I8","I16","I32","Byte","U16","U32","U64"]
 o=["\n// ---- Bu noktadan sonrası std/prelude.py ile üretilir ----\n"]
 R={"Int":(-2**63,2**63-1),"I8":(-128,127),"I16":(-2**15,2**15-1),"I32":(-2**31,2**31-1),"Byte":(0,255),"U16":(0,2**16-1),"U32":(0,2**32-1),"U64":(0,2**64-1)}
@@ -89,4 +89,4 @@ impl[{g('Clone')}] Clone for {ty} {{ fn clone(&self) -> Self {{ ({", ".join(f"se
 impl[{g('Default')}] Default for {ty} {{ fn default() -> Self {{ ({", ".join("Default.default()" for i in range(n))}) }} }}""")
 import os,sys
 d=os.path.dirname(os.path.abspath(__file__))
-open(d+"/prelude.yal","w").write(open(d+"/prelude.base.yal").read()+"\n".join(o)+"\n")
+open(d+"/prelude.nt","w").write(open(d+"/prelude.base.nt").read()+"\n".join(o)+"\n")

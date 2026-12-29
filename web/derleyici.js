@@ -1,6 +1,6 @@
-// Derleyici modülünü (yalin.wasm) yükler; hem Worker içinde hem Node.js'te çalışır.
+// Derleyici modülünü (net.wasm) yükler; hem Worker içinde hem Node.js'te çalışır.
 "use strict";
-async function yalinDerleyici(bayt) {
+async function netDerleyici(bayt) {
   // Her derleme temiz bir örnekte yapılır: önceki programdan bellek kalmaz.
   const mod = await WebAssembly.compile(bayt);
   const cagir = async (ad, metin) => {
@@ -22,4 +22,4 @@ async function yalinDerleyici(bayt) {
     },
   };
 }
-if (typeof module !== "undefined") module.exports = { yalinDerleyici };
+if (typeof module !== "undefined") module.exports = { netDerleyici };

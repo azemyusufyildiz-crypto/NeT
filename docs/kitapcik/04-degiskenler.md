@@ -2,7 +2,7 @@
 
 İki sözcük vardır: `let` değişmez, `var` değişebilir.
 
-```yalin
+```net
 fn main() {
     let sabit = 10
     var sayac = 0
@@ -17,7 +17,7 @@ fn main() {
 
 `let` ile tanımlanan değer sonradan değiştirilemez:
 
-```yalin-hata E0207
+```net-hata E0207
 fn main() {
     let x = 1
     x = 2
@@ -30,7 +30,7 @@ Bu bir kısıtlama değil, kolaylıktır: `let` gördüğünüzde değerin hep a
 
 Tipler çoğunlukla kendiliğinden bulunur. İsterseniz açıkça yazabilirsiniz:
 
-```yalin
+```net
 fn main() {
     let oran: Float = 1
     let harfler: List[Char] = []
@@ -45,7 +45,7 @@ fn main() {
 
 Yeni bir `let`, eski adı gölgeler. Değeri dönüştürürken yeni ad bulmanız gerekmez:
 
-```yalin
+```net
 fn main() {
     let girdi = " 42 "
     let girdi = girdi.trim().to_int().unwrap()
@@ -58,7 +58,7 @@ fn main() {
 
 ## Birden çok değişken
 
-```yalin
+```net
 fn main() {
     let (en, boy) = (3, 4)
     print(en * boy)
@@ -72,7 +72,7 @@ fn main() {
 
 `const` dosya düzeyinde tanımlanır ve kullanıldığı yere yerleştirilir:
 
-```yalin
+```net
 const KDV = 0.20
 
 fn main() { print(100.0 * KDV) }

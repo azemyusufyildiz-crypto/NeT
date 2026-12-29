@@ -1,9 +1,9 @@
 # Mimari ve teknik kararlar
 
 ```text
-.yal -> lexer -> token -> parser -> AST -> resolve -> check -> HIR
+.nt -> lexer -> token -> parser -> AST -> resolve -> check -> HIR
      -> exhaust -> lower -> MIR -> borrowck -> codegen (monomorfizasyon) -> LLVM IR
-     -> clang (en iyileştirme, makine kodu) + libyalin_rt.a -> çalıştırılabilir dosya
+     -> clang (en iyileştirme, makine kodu) + libnet_rt.a -> çalıştırılabilir dosya
 ```
 
 | Aşama | Dosya | Not |
@@ -18,7 +18,7 @@
 | Code generator | `codegen.rs` | kendi bellek yerleşimimiz, metin LLVM IR |
 | Hata ayıklama bilgisi | `dwarf.rs` | LLVM metadata; değişken kapsamları `StorageDead`den okunur |
 | WebAssembly arka ucu | `wasm.rs` | Üretilen LLVM IR alt kümesini doğrudan wasm'a çevirir |
-| Runtime | `yalin_rt` | işletim sistemi çağrıları, iş parçacığı, ağ |
+| Runtime | `net_rt` | işletim sistemi çağrıları, iş parçacığı, ağ |
 
 ## Ödünç denetleyicisi
 
@@ -31,11 +31,11 @@
 
 ## Kararlar
 
-**LLVM IR metni + clang.** Kendi kod üreticimiz en iyileştirmede yıllarca geride kalırdı. IR'yi metin olarak üretmek, derleyiciyi LLVM kütüphanesine bağlamaz. Bedeli: clang gerekir. Rust kaynağına çeviri hiçbir aşamada yoktur; Yalın programı derlemek için rustc gerekmez.
+**LLVM IR metni + clang.** Kendi kod üreticimiz en iyileştirmede yıllarca geride kalırdı. IR'yi metin olarak üretmek, derleyiciyi LLVM kütüphanesine bağlamaz. Bedeli: clang gerekir. Rust kaynağına çeviri hiçbir aşamada yoktur; NeT programı derlemek için rustc gerekmez.
 
-**Standart kütüphane Yalın ile.** Koleksiyonlar, metin, JSON ve yineleyiciler dilin kendisiyle yazıldı. Böylece hem generic kod programla birlikte en iyileştirilir hem de derleyici her derlemede ~3000 satır gerçek kodla sınanır. Çalışma zamanı Rust'tır ve yalnızca işletim sistemi işlerini yapar.
+**Standart kütüphane NeT ile.** Koleksiyonlar, metin, JSON ve yineleyiciler dilin kendisiyle yazıldı. Böylece hem generic kod programla birlikte en iyileştirilir hem de derleyici her derlemede ~3000 satır gerçek kodla sınanır. Çalışma zamanı Rust'tır ve yalnızca işletim sistemi işlerini yapar.
 
-`std/prelude.yal` üretilen bir dosyadır: elle yazılan kısım `prelude.base.yal`, sayı tiplerinin tekrarlı uygulamaları `prelude.py` ile eklenir.
+`std/prelude.nt` üretilen bir dosyadır: elle yazılan kısım `prelude.base.nt`, sayı tiplerinin tekrarlı uygulamaları `prelude.py` ile eklenir.
 
 **Tek metin tipi.** `String`/`&str` ayrımı yeni başlayanların en sık takıldığı yerdir. Sabitler `cap = 0` ile statik belleği gösterir ve ayırma yapmaz. Bedeli: `slice` kopyalar.
 
@@ -69,7 +69,7 @@
 
 `bench/calistir.sh`, telefonda (aarch64, Termux), Rust `-O` ile. Süreler ısınmaya göre oynar; oranlar anlamlıdır:
 
-| Yük | Yalın / Rust |
+| Yük | NeT / Rust |
 |---|---|
 | n-body, matris çarpımı | 0,65–0,85 |
 | asal eleme | 1,0–1,3 |
@@ -77,6 +77,6 @@
 | metin üretme + harita | ~0,8 |
 | 1 milyon tamsayı sıralama | **2,1–2,3** (Rust'ın sıralaması daha gelişmiş) |
 
-Farkların bir kısmı LLVM ayarlarından ve karma fonksiyonlarından gelir; tablo "Yalın Rust'tan hızlıdır" demek değildir. Aynı düzeyde olduğunu gösterir.
+Farkların bir kısmı LLVM ayarlarından ve karma fonksiyonlarından gelir; tablo "NeT Rust'tan hızlıdır" demek değildir. Aynı düzeyde olduğunu gösterir.
 
 Bulunan ve giderilen bir darboğaz: indeks hatasının ileti hazırlığı, liste başlığının adresini sızdırıp vektörleştirmeyi engelliyordu. Soğuk bir fonksiyona alınınca matris çarpımı 163 ms'den 20 ms'ye indi.

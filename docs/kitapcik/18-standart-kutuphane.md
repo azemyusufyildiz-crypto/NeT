@@ -7,8 +7,8 @@
 | `std.json` | JSON |
 | `std.math` | matematik |
 | `std.time` | tarih, saat, kronometre |
-| `std.net` | TCP, basit HTTP istemcisi |
-| `std.thread` | iş parçacığı, `Mutex`, kanal, `Atomic` |
+| `std.net` | TCP (engelleyen ve async), basit HTTP istemcisi |
+| `std.thread` | iş parçacığı, `scope`, `par_iter`, `Mutex`, kanal, `Atomic` |
 | `std.task` | async yürütücü |
 | `std.os` | argümanlar, ortam, süreç çalıştırma |
 | `std.random` | rastgele sayılar |
@@ -16,7 +16,7 @@
 
 ## Tarih ve saat
 
-```yalin
+```net
 use std.time
 use std.time.DateTime
 
@@ -40,7 +40,7 @@ true
 
 ## Matematik ve rastgelelik
 
-```yalin
+```net
 use std.{math, random}
 
 fn main() {
@@ -63,7 +63,7 @@ true
 
 ## Sistem
 
-```yalin
+```net
 use std.os
 
 fn main() -> ()! {
@@ -84,7 +84,7 @@ None
 
 ## Ağ
 
-```yalin
+```net
 use std.{net, thread}
 
 fn main() -> ()! {

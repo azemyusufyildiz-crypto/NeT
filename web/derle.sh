@@ -5,10 +5,10 @@
 set -e
 cd "$(dirname "$0")/.."
 export RUSTFLAGS="-C link-arg=-zstack-size=8388608"
-set -- cargo build --release -p yalin_web --target wasm32-unknown-unknown --target-dir "${WEB_TARGET:-target/web}"
+set -- cargo build --release -p net_web --target wasm32-unknown-unknown --target-dir "${WEB_TARGET:-target/web}"
 if [ -n "$WEB_STD" ]; then export RUSTC_BOOTSTRAP=1; set -- "$@" -Zbuild-std=std,panic_abort; fi
 "$@"
 mkdir -p web/dist
-cp web/index.html web/calisma.js web/derleyici.js web/ornekler.js web/dist/
-cp "${WEB_TARGET:-target/web}/wasm32-unknown-unknown/release/yalin_web.wasm" web/dist/yalin.wasm
+cp web/index.html web/calisma.js web/derleyici.js web/ornekler.js docs/logo/net.svg web/dist/
+cp "${WEB_TARGET:-target/web}/wasm32-unknown-unknown/release/net_web.wasm" web/dist/net.wasm
 ls -l web/dist

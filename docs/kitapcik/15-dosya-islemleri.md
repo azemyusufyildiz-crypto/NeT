@@ -2,7 +2,7 @@
 
 `std.fs` içindeki işlemler `Result` döndürür. Hata iletisi dosya yolunu içerir.
 
-```yalin
+```net
 use std.fs
 
 fn main() -> ()! {
@@ -40,7 +40,7 @@ Err(yok.txt: bulunamadı)
 
 ## Kullanıcıdan girdi
 
-```yalin-parça
+```net-parça
 let ad = input("Adınız: ")
 print("Merhaba {ad}")
 while let Some(satir) = read_line() { print(satir.to_upper()) }
@@ -48,7 +48,7 @@ while let Some(satir) = read_line() { print(satir.to_upper()) }
 
 ## JSON
 
-```yalin
+```net
 use std.json
 use std.json.ToJson
 

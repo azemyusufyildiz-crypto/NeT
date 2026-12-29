@@ -44,5 +44,5 @@ None
 Err(bilerek)
 --- stderr
 panik: indeks sınır dışında: 3 (uzunluk 1)
-  --> tests/pass/std.yal:70:11
+  --> tests/pass/std.nt:70:11
 --- çıkış 101

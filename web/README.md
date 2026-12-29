@@ -13,4 +13,4 @@ python3 -m http.server -d web/dist   # http://localhost:8000
 
 Yerelden farkları: iş parçacıkları açıldıkları anda sırayla çalışır, `sleep` beklemez, dosyalar bellektedir, ağ yoktur.
 
-Komut satırından: `yalin build --wasm program.yal -o program.wasm && node web/dugum.js program.wasm`
+Komut satırından: `net build --wasm program.nt -o program.wasm && node web/dugum.js program.wasm`

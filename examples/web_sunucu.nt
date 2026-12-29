@@ -1,0 +1,42 @@
+// Küçük HTTP sunucusu. `net run examples/web_sunucu.nt -- 8080` ile kalıcı çalışır;
+// argümansız çalışınca kendine iki istek gönderip kapanır.
+use std.{net, os, thread}
+use std.net.{Connection, Listener}
+
+fn sayfa(yol: &String) -> (Int, String) {
+    match yol {
+        "/" => (200, "<h1>NeT</h1>")
+        "/saat" => (200, "saat kaç?")
+        _ => (404, "bulunamadı: {yol}")
+    }
+}
+
+fn karsila(var c: Connection) -> ()! {
+    c.set_timeout(5000)?
+    let ilk = c.read_line()?.ok_or("boş istek")?
+    while let Some(b) = c.read_line()? { if b.is_empty() { break } }
+    let parcalar = ilk.split(" ")
+    let (kod, govde) = if parcalar.len() == 3 and parcalar[0] == "GET" { sayfa(&parcalar[1]) } else { (400, "geçersiz istek") }
+    c.write("HTTP/1.0 {kod} OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {govde.len()}\r\n\r\n{govde}")
+}
+
+fn main() -> ()! {
+    let args = os.args()
+    if let Some(p) = args.first() {
+        let l = Listener.bind("127.0.0.1", p.to_int().ok_or("port sayı olmalı")?)?
+        print("http://127.0.0.1:{p} dinleniyor")
+        loop {
+            let c = l.accept()?
+            thread.spawn(move || { if let Err(e) = karsila(c) { eprint("istek hatası: {e}") } })
+        }
+    }
+    let l = Listener.bind("127.0.0.1", 0)?
+    let port = l.port()?
+    let sunucu = thread.spawn(move || { for _ in 0..2 { karsila(l.accept().unwrap()).unwrap() } })
+    for yol in ["/", "/yok"] {
+        let r = net.http_get("http://127.0.0.1:{port}{yol}")?
+        print("{yol} -> {r.status} {r.body}")
+    }
+    sunucu.join()
+    Ok(())
+}

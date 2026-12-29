@@ -1,0 +1,12 @@
+[package]
+name = "net_web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Tarayıcıda çalışan NeT derleyicisi (WebAssembly)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+net = { path = "../net" }

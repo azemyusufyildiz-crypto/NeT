@@ -2,7 +2,7 @@
 
 ## `for`
 
-```yalin
+```net
 fn main() {
     for i in 0..3 { write("{i} ") }      // 3 hariç
     for i in 1..=3 { write("{i} ") }     // 3 dahil
@@ -19,7 +19,7 @@ armut
 
 Sıra numarası için `enumerate`, haritalar için anahtar ve değer çifti:
 
-```yalin
+```net
 fn main() {
     for (i, h) in "abc".chars().enumerate() { write("{i}:{h} ") }
     var m = Map.new()
@@ -33,7 +33,7 @@ fn main() {
 
 `for x in liste` listeyi ödünç alır, döngüden sonra liste hâlâ sizindir. Elemanları değiştirmek için `&mut` yazın:
 
-```yalin
+```net
 fn main() {
     var fiyatlar = [10, 20]
     for f in &mut fiyatlar { *f *= 2 }
@@ -48,7 +48,7 @@ Elemanların sahipliğini almak için `liste.into_iter()` kullanın.
 
 ## `while` ve `loop`
 
-```yalin
+```net
 fn main() {
     var n = 27
     var adim = 0
@@ -74,7 +74,7 @@ fn main() {
 
 `break` döngüden çıkar, `continue` sonraki tura geçer. `while let` bir desen uyduğu sürece döner:
 
-```yalin
+```net
 fn main() {
     var yigin = [1, 2, 3]
     while let Some(x) = yigin.pop() { write("{x} ") }
@@ -89,7 +89,7 @@ fn main() {
 
 Birçok döngü, zincirleme işlemlerle daha açık yazılır:
 
-```yalin
+```net
 fn main() {
     let toplam = (1..=10).filter(|x| x % 2 == 0).map(|x| x * x).sum()
     print(toplam)

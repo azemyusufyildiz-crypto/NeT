@@ -1,6 +1,6 @@
 # 7. If / Else ve match
 
-```yalin
+```net
 fn main() {
     let sicaklik = 28
     if sicaklik > 30 {
@@ -20,7 +20,7 @@ Koşul mutlaka `Bool` olmalıdır, `if 1` yazılamaz.
 
 ## `if` bir değer üretir
 
-```yalin
+```net
 fn main() {
     let n = 7
     let tur = if n % 2 == 0 { "çift" } else { "tek" }
@@ -37,7 +37,7 @@ Bir bloğun değeri, son ifadesidir. Aynı kural fonksiyonlar için de geçerlid
 
 Bir değeri birçok desenle karşılaştırır:
 
-```yalin
+```net
 fn acikla(n: Int) -> String {
     match n {
         0 => "sıfır"
@@ -62,7 +62,7 @@ negatif (-7)
 
 Derleyici **tüm durumların** ele alındığını denetler. Unutulan bir durum hatadır:
 
-```yalin-hata E0301
+```net-hata E0301
 enum Isik { Kirmizi, Sari, Yesil }
 
 fn main() {
@@ -78,7 +78,7 @@ fn main() {
 
 Yalnızca bir desenle ilgileniyorsanız:
 
-```yalin
+```net
 fn ilk_sayi(s: &String) -> Int {
     let Some(ilk) = s.words().into_iter().next() else { return -1 }
     if let Some(n) = ilk.to_int() { n } else { 0 }

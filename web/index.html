@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Yalın deneme sayfası</title>
-<meta name="claude:search" content="Yalın programlama dilini kurulum yapmadan tarayıcıda deneme sayfası. Solda kod yazılan düzenleyici, sağda nane yeşili alanda programın çıktısı ya da Türkçe derleyici iletileri. Hazır örnekler, biçimlendirme ve girdi kutusu var. Oyun alanı, playground, çevrim içi derleyici.">
+<title>NeT deneme sayfası</title>
+<meta name="claude:search" content="NeT programlama dilini kurulum yapmadan tarayıcıda deneme sayfası. Solda kod yazılan düzenleyici, sağda nane yeşili alanda programın çıktısı ya da Türkçe derleyici iletileri. Hazır örnekler, biçimlendirme ve girdi kutusu var. Oyun alanı, playground, çevrim içi derleyici.">
+<link rel="icon" href="net.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;700&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#000);--ink:light-dark(#000,#fff);--soft:light-dark(#666,#999);--line:light-dark(#ddd,#2c2c2c);--field:light-dark(#b8f5d0,#0c1a12);--fink:light-dark(#000,#b8f5d0);--sel:light-dark(#b8f5d0,#24513a)}
@@ -13,7 +14,7 @@
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr)}
 header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
-h1{font:700 26px/1.05 "Space Grotesk",Inter,sans-serif;margin:0 auto 0 0}
+h1{font:700 26px/1.05 "Space Grotesk",Inter,sans-serif;margin:0 auto 0 0;display:flex;align-items:center;gap:10px}
 button,select,textarea{font:inherit;font-size:16px;color:inherit;background:none;border:1px solid var(--ink);border-radius:0}
 button,select{height:44px;padding:0 14px;cursor:pointer}
 select{max-width:100%;background:var(--bg)}
@@ -46,14 +47,14 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 </head>
 <body>
 <header>
-  <h1>Yalın</h1>
+  <h1><img src="net.svg" alt="" width="36" height="36">NeT</h1>
   <select id="ornek" aria-label="Örnek seç"></select>
   <button id="bicim" type="button">Biçimlendir</button>
   <button id="calistir" type="button" disabled>Çalıştır</button>
 </header>
 <main>
   <section class="sol" aria-label="Kod">
-    <div class="duzen"><pre id="no" aria-hidden="true"></pre><div class="kat"><div class="ic"><pre id="renk" aria-hidden="true"></pre><textarea id="kod" aria-label="Yalın kodu" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div></div></div>
+    <div class="duzen"><pre id="no" aria-hidden="true"></pre><div class="kat"><div class="ic"><pre id="renk" aria-hidden="true"></pre><textarea id="kod" aria-label="NeT kodu" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div></div></div>
     <div class="girdi"><label for="girdi">Programın girdisi</label><textarea id="girdi" spellcheck="false" autocapitalize="off"></textarea></div>
   </section>
   <section class="sag" aria-label="Çıktı">
@@ -66,8 +67,8 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 <script>
 {
 const $ = i => document.getElementById(i), kod = $("kod"), girdi = $("girdi"), cikti = $("cikti"), durum = $("durum"), dugme = $("calistir"), sec = $("ornek");
-const sakla = (k, v) => { try { localStorage.setItem("yalin." + k, v); } catch {} };
-const bul = k => { try { return localStorage.getItem("yalin." + k); } catch { return null; } };
+const sakla = (k, v) => { try { localStorage.setItem("net." + k, v); } catch {} };
+const bul = k => { try { return localStorage.getItem("net." + k); } catch { return null; } };
 const kac = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 const SOZ = /(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"|`[^`]*`)|\b(fn|let|var|const|if|else|match|for|in|while|loop|break|continue|return|struct|enum|trait|impl|use|pub|async|await|move|unsafe|extern|from|with|type|and|or|not|as|true|false|test|macro|mut|dyn|self|Self)\b/g;
 let hataSatiri = 0;
@@ -85,14 +86,14 @@ const ISCI = `
 let d;
 onmessage = async ({ data: m }) => {
   try {
-    if (m.bayt) { d = await yalinDerleyici(m.bayt); postMessage({ hazir: 1 }); return; }
+    if (m.bayt) { d = await netDerleyici(m.bayt); postMessage({ hazir: 1 }); return; }
     if (m.bicim !== undefined) { postMessage({ bicim: await d.bicimle(m.bicim) }); return; }
     const r = await d.derle(m.kod);
     postMessage({ derlendi: r.tamam, ileti: r.ileti });
     if (!r.tamam) return;
     let n = 0;
     const t = performance.now(), yaz = (fd, s) => { if (n > 400000) return; n += s.length; postMessage({ yaz: n > 400000 ? "\\n... çıktı çok uzun, kesildi\\n" : s }); };
-    const k = await yalinCalistir(r.modul, { yaz, girdi: m.girdi });
+    const k = await netCalistir(r.modul, { yaz, girdi: m.girdi });
     postMessage({ bitti: k, sure: performance.now() - t });
   } catch (e) { postMessage({ coktu: String(e && e.message || e) }); }
 };`;
@@ -107,7 +108,7 @@ const mod = b => { mesgul = b; dugme.textContent = b ? "Durdur" : "Çalıştır"
 const iletiler = (s, hata) => {
   cikti.classList.toggle("hata", hata);
   for (const l of s.trimEnd().split("\n")) {
-    const m = /program\.yal:(\d+):(\d+)/.exec(l);
+    const m = /program\.nt:(\d+):(\d+)/.exec(l);
     if (m) {
       const b = document.createElement("button"); b.type = "button"; b.textContent = `satır ${m[1]}, sütun ${m[2]}`;
       b.onclick = () => git(+m[1], +m[2]);
@@ -175,8 +176,8 @@ hot?.ready ? hot.ready(ac_ilk) : ac_ilk(hot?.data);
 (async () => {
   try {
     const metin = async u => { const r = await fetch(u); if (!r.ok) throw new Error(u + ": " + r.status); return r.text(); };
-    const [a, b, r] = await Promise.all([metin("calisma.js"), metin("derleyici.js"), fetch("yalin.wasm")]);
-    if (!r.ok) throw new Error("yalin.wasm: " + r.status);
+    const [a, b, r] = await Promise.all([metin("calisma.js"), metin("derleyici.js"), fetch("net.wasm")]);
+    if (!r.ok) throw new Error("net.wasm: " + r.status);
     const p = []; let n = 0;
     for (const o = r.body.getReader(); ;) { const { done, value } = await o.read(); if (done) break; p.push(value); n += value.length; durum.textContent = `Derleyici yükleniyor, ${(n / 1048576).toFixed(1).replace(".", ",")} MB`; }
     bayt = new Uint8Array(n); n = 0; for (const x of p) { bayt.set(x, n); n += x.length; }

@@ -3,12 +3,12 @@
 ## Yeni paket
 
 ```sh
-yalin new uygulama          # çalıştırılabilir (src/main.yal)
-yalin new arac --lib        # kütüphane (src/lib.yal)
-cd uygulama && yalin run
+net new uygulama          # çalıştırılabilir (src/main.nt)
+net new arac --lib        # kütüphane (src/lib.nt)
+cd uygulama && net run
 ```
 
-`yalin.toml`:
+`net.toml`:
 
 ```toml
 [package]
@@ -26,15 +26,15 @@ libs = ["z"]                # isteğe bağlı C kütüphaneleri
 ## Bağımlılıklar
 
 ```sh
-yalin add arac --path ../arac
-yalin add hizli --git https://ornek.com/hizli.git --rev v1.2
-yalin remove arac
-yalin update                # git bağımlılıklarını yenile
+net add arac --path ../arac
+net add hizli --git https://ornek.com/hizli.git --rev v1.2
+net remove arac
+net update                # git bağımlılıklarını yenile
 ```
 
-Kodda bağımlılığın adıyla ulaşılır: `use arac` ya da `use arac.Oge`. `use arac`, paketin `src/lib.yal` dosyasını getirir.
+Kodda bağımlılığın adıyla ulaşılır: `use arac` ya da `use arac.Oge`. `use arac`, paketin `src/lib.nt` dosyasını getirir.
 
-- Git bağımlılıklarının tam commit'i `yalin.lock` dosyasına yazılır. Böylece herkes aynı kodu derler. Bu dosyayı sürüm denetimine ekleyin.
+- Git bağımlılıklarının tam commit'i `net.lock` dosyasına yazılır. Böylece herkes aynı kodu derler. Bu dosyayı sürüm denetimine ekleyin.
 - Aynı paket iki farklı kaynaktan istenirse hata verilir.
 - Merkezî paket kaydı ve sürüm aralığı (`^1.2`) henüz yoktur.
 
@@ -42,7 +42,7 @@ Kodda bağımlılığın adıyla ulaşılır: `use arac` ya da `use arac.Oge`. `
 
 Test, kodun yanına yazılır:
 
-```yalin
+```net
 fn iki_kat(n: Int) -> Int { n * 2 }
 
 test "iki kat" {
@@ -52,8 +52,8 @@ test "iki kat" {
 ```
 
 ```sh
-yalin test                  # tümü
-yalin test iki              # adında "iki" geçenler
+net test                  # tümü
+net test iki              # adında "iki" geçenler
 ```
 
 Her test ayrı süreçte çalışır, birinin paniklemesi diğerlerini etkilemez.

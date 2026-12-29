@@ -1,8 +1,8 @@
 # 3. İlk program
 
-`merhaba.yal` adlı bir dosya oluşturun:
+`merhaba.nt` adlı bir dosya oluşturun:
 
-```yalin
+```net
 fn main() {
     print("Merhaba, Dünya!")
 }
@@ -14,7 +14,7 @@ Merhaba, Dünya!
 Çalıştırın:
 
 ```sh
-yalin run merhaba.yal
+net run merhaba.nt
 ```
 
 - `fn main()` programın başladığı yerdir.
@@ -23,7 +23,7 @@ yalin run merhaba.yal
 
 ## Metin içine değer gömmek
 
-```yalin
+```net
 fn main() {
     let ad = "Ayşe"
     let yas = 30
@@ -38,12 +38,12 @@ Metinde gerçek bir süslü parantez gerekiyorsa `\{` yazın.
 
 ## Yorumlar
 
-```yalin
+```net
 // Tek satırlık yorum
 /* Birden çok
    satırlık yorum */
 
-/// Belge yorumu: `yalin doc` ve editörler gösterir.
+/// Belge yorumu: `net doc` ve editörler gösterir.
 fn topla(a: Int, b: Int) -> Int { a + b }
 ```
 
@@ -51,11 +51,11 @@ fn topla(a: Int, b: Int) -> Int { a + b }
 
 | Komut | İşi |
 |---|---|
-| `yalin run dosya.yal` | derle ve çalıştır |
-| `yalin check dosya.yal` | yalnızca denetle (en hızlısı) |
-| `yalin build --release dosya.yal` | en hızlı çalışan sürümü üret |
-| `yalin fmt .` | kodu biçimlendir |
-| `yalin test` | testleri çalıştır |
+| `net run dosya.nt` | derle ve çalıştır |
+| `net check dosya.nt` | yalnızca denetle (en hızlısı) |
+| `net build --release dosya.nt` | en hızlı çalışan sürümü üret |
+| `net fmt .` | kodu biçimlendir |
+| `net test` | testleri çalıştır |
 
 ## Hata iletileri
 
@@ -63,7 +63,7 @@ Derleyici hatayı, nedenini ve çoğu zaman çözümünü gösterir:
 
 ```text
 hata[E0207]: 'sayac' değiştirilemez
-  --> ornek.yal:3:5
+  --> ornek.nt:3:5
    3 |     sayac += 1
      |     ^^^^^ 
    2 |     let sayac = 0

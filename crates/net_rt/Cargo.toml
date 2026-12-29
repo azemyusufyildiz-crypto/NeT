@@ -1,0 +1,9 @@
+[package]
+name = "net_rt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "NeT çalışma zamanı (derlenen programlara statik bağlanır)"
+
+[lib]
+crate-type = ["staticlib"]

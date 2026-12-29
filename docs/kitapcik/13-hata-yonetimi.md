@@ -1,12 +1,12 @@
 # 13. Hata yönetimi
 
-Yalın'da istisna (exception) yoktur. Olabilecek her durum tipte görünür.
+NeT'te istisna (exception) yoktur. Olabilecek her durum tipte görünür.
 
 ## `T?`: değer olmayabilir
 
 `Int?`, `Option[Int]` demektir: ya `Some(değer)` ya `None`.
 
-```yalin
+```net
 fn bul(l: &List[String], ad: &String) -> Int? { l.index_of(ad) }
 
 fn main() {
@@ -24,7 +24,7 @@ sıra 1
 
 `Int!`, `Result[Int, Error]` demektir: ya `Ok(değer)` ya `Err(hata)`.
 
-```yalin
+```net
 fn bol(a: Int, b: Int) -> Int! {
     if b == 0 { return fail("sıfıra bölünemez") }
     Ok(a / b)
@@ -44,7 +44,7 @@ Err(sıfıra bölünemez)
 
 `?`, başarılıysa değeri çıkarır. Değilse hatayı hemen çağırana döndürür:
 
-```yalin
+```net
 fn oku(s: &String) -> Int! { s.trim().to_int().ok_or("sayı değil: '{s}'") }
 
 fn topla(metin: &String) -> Int! {
@@ -70,7 +70,7 @@ Yararlı metotlar: `ok_or(ileti)`, `unwrap_or(varsayılan)`, `map`, `map_err`, `
 
 ## Kendi hata tipiniz
 
-```yalin
+```net
 enum GirisHatasi { BosAd, KisaSifre(Int) }
 
 impl Show for GirisHatasi {

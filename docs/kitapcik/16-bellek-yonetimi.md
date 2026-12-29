@@ -9,7 +9,7 @@
 
 ## Drop: kapsam sonunda iş yapmak
 
-```yalin
+```net
 struct Dosya { ad: String }
 impl Drop for Dosya { fn drop(&mut self) { print("{self.ad} kapandı") } }
 
@@ -42,7 +42,7 @@ Değişkenler tanımlanma sırasının tersiyle yok edilir.
 
 `Shared[T]` sahipleri sayar. Son sahip gidince değer yok edilir:
 
-```yalin
+```net
 fn main() {
     let ayar = Shared.new(["tr", "en"])
     let diger = ayar.clone()      // liste kopyalanmaz, sayaç artar
@@ -64,7 +64,7 @@ fn main() {
 
 `&mut` arkasındaki bir değer taşınamaz ama yerine yenisi konabilir:
 
-```yalin
+```net
 struct Kuyruk { bekleyen: List[Int], son: Int? }
 impl Kuyruk {
     fn bosalt(&mut self) -> List[Int] { replace(&mut self.bekleyen, []) }

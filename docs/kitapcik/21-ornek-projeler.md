@@ -1,24 +1,24 @@
 # 21. Örnek projeler
 
-Tamamı `examples/` klasöründedir ve `yalin run examples/<ad>.yal` ile çalışır.
+Tamamı `examples/` klasöründedir ve `net run examples/<ad>.nt` ile çalışır.
 
 | Dosya | Gösterdiği konular |
 |---|---|
-| `merhaba.yal` | ilk program |
-| `sekiller.yal` | trait, generic, `dyn`, makro |
-| `hesap_makinesi.yal` | ifade çözümleyici, `Box`, hata iletimi, testler |
-| `yapilacaklar.yal` | JSON ile kalıcı veri |
-| `yasam_oyunu.yal` | listeler ve `match` |
-| `paralel_asal.yal` | iş parçacığı, kanal, `Atomic` |
-| `async_gorevler.yal` | async, zaman aşımı, iptal |
-| `web_sunucu.yal` | TCP ve HTTP sunucusu |
+| `merhaba.nt` | ilk program |
+| `sekiller.nt` | trait, generic, `dyn`, makro |
+| `hesap_makinesi.nt` | ifade çözümleyici, `Box`, hata iletimi, testler |
+| `yapilacaklar.nt` | JSON ile kalıcı veri |
+| `yasam_oyunu.nt` | listeler ve `match` |
+| `paralel_asal.nt` | iş parçacığı, kanal, `Atomic` |
+| `async_gorevler.nt` | async, zaman aşımı, iptal |
+| `web_sunucu.nt` | TCP ve HTTP sunucusu |
 | `paket_ornegi/` | iki paketli proje |
 
 ## Adım adım: kelime sayacı
 
 Amaç: bir metindeki en sık kelimeleri bulmak. Önce işi yapan fonksiyonu yazalım:
 
-```yalin
+```net
 fn say(metin: &String) -> Map[String, Int] {
     var m = Map.new()
     for k in metin.to_lower().words() {

@@ -4,7 +4,7 @@
 
 İlişkili değerleri tek tipte toplar. Metotlar `impl` içine yazılır:
 
-```yalin
+```net
 struct Hesap with Show {
     sahip: String
     bakiye: Int
@@ -48,7 +48,7 @@ Hesap { sahip: "Deniz", bakiye: 150 }
 
 Birkaç seçenekten biri olan değer. Her seçenek veri taşıyabilir:
 
-```yalin
+```net
 enum Sekil {
     Daire(Float)
     Dikdortgen(en: Float, boy: Float)
@@ -81,7 +81,7 @@ Kurarken `Sekil.Daire(...)`, desende yalnızca `Daire(...)` yazılır.
 
 Kendini içeren bir tip için araya `Box` gerekir. `Box`, değeri heap'te tutar:
 
-```yalin
+```net
 enum Agac { Yaprak, Dugum(Box[Agac], Int, Box[Agac]) }
 
 fn toplam(a: &Agac) -> Int {
@@ -99,7 +99,7 @@ fn main() {
 
 ## Trait: ortak davranış
 
-```yalin
+```net
 trait Hayvan {
     fn ses(&self) -> String
     fn tanit(&self) -> String { "bu hayvan {self.ses()} der" }

@@ -1,0 +1,53 @@
+// Yapılacaklar listesi: struct, JSON ve dosya işlemleri.
+use std.{fs, json}
+use std.json.{Json, ToJson}
+
+struct Gorev with Clone, Show { baslik: String, bitti: Bool }
+struct Defter { yol: String, gorevler: List[Gorev] }
+
+impl ToJson for Gorev {
+    fn to_json(&self) -> Json { json.object([("baslik", self.baslik.to_json()), ("bitti", self.bitti.to_json())]) }
+}
+
+impl Defter {
+    fn ac(yol: &String) -> Defter! {
+        var gorevler = []
+        if fs.exists(yol) {
+            let veri = json.parse(fs.read(yol)?)?
+            for g in veri.as_array().ok_or("dosya bir JSON listesi olmalı")? {
+                gorevler.push(Gorev {
+                    baslik: g.get("baslik").and_then(|x| x.as_text()).cloned().ok_or("'baslik' eksik")?
+                    bitti: g.get("bitti").and_then(|x| x.as_bool()).unwrap_or(false)
+                })
+            }
+        }
+        Ok(Defter { yol: yol.clone(), gorevler })
+    }
+    fn kaydet(&self) -> ()! { fs.write(self.yol, self.gorevler.to_json().pretty()) }
+    fn ekle(&mut self, baslik: String) { self.gorevler.push(Gorev { baslik, bitti: false }) }
+    fn bitir(&mut self, i: Int) -> ()! {
+        let g = self.gorevler.get_mut(i).ok_or("{i} numaralı görev yok")?
+        g.bitti = true
+        Ok(())
+    }
+    fn yaz(&self) {
+        for (i, g) in self.gorevler.iter().enumerate() {
+            let isaret = if g.bitti { "x" } else { " " }
+            print("{i:>2} [{isaret}] {g.baslik}")
+        }
+    }
+}
+
+fn main() -> ()! {
+    let yol = "build/gorevler.json"
+    if fs.exists(yol) { fs.remove(yol)? }
+    var d = Defter.ac(yol)?
+    d.ekle("NeT kitapçığını oku")
+    d.ekle("İlk programı yaz")
+    d.bitir(0)?
+    d.kaydet()?
+    let tekrar = Defter.ac(yol)?
+    tekrar.yaz()
+    if let Err(e) = d.bitir(9) { print("beklenen hata: {e}") }
+    fs.remove(yol)
+}

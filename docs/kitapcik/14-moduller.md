@@ -1,16 +1,16 @@
 # 14. Modüller
 
-Her `.yal` dosyası bir modüldür. `use` ile çağrılır:
+Her `.nt` dosyası bir modüldür. `use` ile çağrılır:
 
 ```text
 src/
-  main.yal
-  rapor.yal
+  main.nt
+  rapor.nt
   sekil/
-    daire.yal
+    daire.nt
 ```
 
-```yalin-parça
+```net-parça
 use rapor                    // rapor.yaz(...)
 use sekil.daire              // daire.alan(...)
 use sekil.daire.Daire        // yalnızca Daire
@@ -25,7 +25,7 @@ Yollar her zaman paketin `src` klasöründen başlar.
 
 Tanımlar modüle özeldir. Dışarı açmak için `pub` yazın:
 
-```yalin-parça
+```net-parça
 pub struct Hesap { pub sahip: String, bakiye: Int }   // bakiye dışarıdan görünmez
 
 impl Hesap {
@@ -39,7 +39,7 @@ impl Hesap {
 
 ## Standart modüller
 
-```yalin
+```net
 use std.{math, time}
 use std.time.DateTime
 

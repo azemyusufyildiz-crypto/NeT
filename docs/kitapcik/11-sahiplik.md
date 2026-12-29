@@ -1,12 +1,12 @@
 # 11. Ownership (sahiplik) ve Borrowing (ödünç alma)
 
-Yalın'ın en önemli konusu budur. Üç kural vardır.
+NeT'in en önemli konusu budur. Üç kural vardır.
 
 ## Kural 1: Her değerin tek sahibi vardır
 
 Değer başka bir değişkene ya da fonksiyona verildiğinde sahiplik **taşınır**. Eski ad artık kullanılamaz:
 
-```yalin-hata E0401
+```net-hata E0401
 fn tuket(s: String) { print(s) }
 
 fn main() {
@@ -24,7 +24,7 @@ Neden? Sahip kapsamdan çıkınca değer yok edilir. İki sahip olsaydı aynı b
 
 Üç çözüm vardır: ödünç vermek, kopyalamak ya da `Copy` bir tip kullanmak.
 
-```yalin
+```net
 fn oku(s: &String) { print(s) }
 
 fn main() {
@@ -49,7 +49,7 @@ Sayılar, `Bool`, `Char`, `&T` ve `with Copy` yazılmış struct'lar `Copy`'dir.
 
 Bir değer aynı anda ya istenen sayıda `&` ile okunabilir ya da **tek bir** `&mut` ile değiştirilebilir:
 
-```yalin-hata E0403
+```net-hata E0403
 fn main() {
     var sayilar = [1, 2, 3]
     let ilk = &sayilar[0]
@@ -58,11 +58,11 @@ fn main() {
 }
 ```
 
-`push` listeyi bellekte başka yere taşıyabilir; o zaman `ilk` boş bir adresi gösterirdi. C'de bu sessiz bir hatadır, Yalın derlemez.
+`push` listeyi bellekte başka yere taşıyabilir; o zaman `ilk` boş bir adresi gösterirdi. C'de bu sessiz bir hatadır, NeT derlemez.
 
 Ödünç, **son kullanıldığı yerde** biter. Sırayı değiştirmek yeterlidir:
 
-```yalin
+```net
 fn main() {
     var sayilar = [1, 2, 3]
     let ilk = &sayilar[0]
@@ -78,7 +78,7 @@ fn main() {
 
 ## Kural 3: Ödünç, sahibinden uzun yaşayamaz
 
-```yalin-hata E0404
+```net-hata E0404
 fn main() {
     var r = &"boş"
     {
@@ -99,7 +99,7 @@ fn main() {
 
 Dönen referansın nereden ödünç alındığı bilinmelidir. Kural basittir: metotta `self`, fonksiyonda tüm referans parametreler kaynak sayılır.
 
-```yalin
+```net
 fn uzun_olan(a: &String, b: &String) -> &String { if a.len() > b.len() { a } else { b } }
 
 fn main() { print(uzun_olan("kısa", "daha uzun")) }
@@ -110,7 +110,7 @@ daha uzun
 
 Yalnızca birinden döndürüyorsanız `from` ile söyleyin. Böylece diğeri gereksiz yere kilitlenmez:
 
-```yalin
+```net
 fn sec(l: &List[String], i: &Int) -> &String from l { &l[*i] }
 
 fn main() {
@@ -127,7 +127,7 @@ b
 
 Bir listenin bir bölümünü **kopyalamadan** ödünç almak için dilim kullanılır. `&[T]` okur, `&mut [T]` değiştirir:
 
-```yalin
+```net
 fn topla(s: &[Int]) -> Int { s.iter().sum() }
 fn sifirla(s: &mut [Int]) { for x in s { *x = 0 } }
 
@@ -151,7 +151,7 @@ fn main() {
 
 `&[T]` bekleyen fonksiyona liste, sabit dizi ya da başka bir dilim verilebilir. Aralığın iki ucu da yazılır, sınır dışıysa program panikler. Ödünç kuralları aynen geçerlidir:
 
-```yalin-hata E0403
+```net-hata E0403
 fn main() {
     var l = [1, 2, 3]
     let s = l[0..2]
@@ -162,7 +162,7 @@ fn main() {
 
 Aynı listenin iki parçasını birlikte değiştirmek için `split_at_mut` kullanılır:
 
-```yalin
+```net
 fn main() {
     var l = [1, 2, 3, 4]
     let (a, b) = (&mut l[0..4]).split_at_mut(2)
@@ -181,7 +181,7 @@ Sahipli kopya gerekiyorsa `l[1..3].to_list()` ya da `l.slice(1, 3)` yazın. Meti
 
 Doğrudan yazılır, ek işaret gerekmez. Derleyici, struct'ın gösterdiği değerden uzun yaşamasını önler:
 
-```yalin
+```net
 struct Bakis { metin: &String }
 
 impl Bakis { fn ilk_kelime(&self) -> String { self.metin.words()[0].clone() } }

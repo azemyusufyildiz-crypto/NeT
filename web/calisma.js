@@ -1,4 +1,4 @@
-// Yalın çalışma zamanının tarayıcı karşılığı (crates/yalin_rt ile aynı arayüz).
+// NeT çalışma zamanının tarayıcı karşılığı (crates/net_rt ile aynı arayüz).
 // Farkları: iş parçacıkları açıldıkları anda sırayla çalışır, `sleep` saati ileri sarar,
 // dosyalar bellekte tutulur, ağ yoktur. Node.js'te de çalışır (testler bunu kullanır).
 "use strict";
@@ -6,7 +6,7 @@
 class Cikis extends Error { constructor(kod) { super("çıkış " + kod); this.kod = kod; } }
 
 // modul: Uint8Array; yaz(fd, metin): çıktı. Çıkış kodunu döndürür.
-async function yalinCalistir(modul, { yaz, girdi = "", klasorler = [] }) {
+async function netCalistir(modul, { yaz, girdi = "", klasorler = [] }) {
   const mod = await WebAssembly.compile(modul);
   let ex, buf, u8, dv, heap;
   const tara = () => { if (buf !== ex.memory.buffer) { buf = ex.memory.buffer; u8 = new Uint8Array(buf); dv = new DataView(buf); } };
@@ -206,4 +206,4 @@ async function yalinCalistir(modul, { yaz, girdi = "", klasorler = [] }) {
     throw e;
   }
 }
-if (typeof module !== "undefined") module.exports = { yalinCalistir };
+if (typeof module !== "undefined") module.exports = { netCalistir };

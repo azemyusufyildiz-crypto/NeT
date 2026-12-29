@@ -1,8 +1,8 @@
 # 1. Dile giriş
 
-Yalın, hızlı ve güvenli programlar yazmak için tasarlanmış, derlenen bir dildir. Kaynak dosyaları `.yal` uzantılıdır ve doğrudan makine koduna çevrilir.
+NeT, hızlı ve güvenli programlar yazmak için tasarlanmış, derlenen bir dildir. Kaynak dosyaları `.nt` uzantılıdır ve doğrudan makine koduna çevrilir.
 
-Yalın'ın üç sözü vardır:
+NeT'in üç sözü vardır:
 
 1. **Bellek güvenliği.** Çöp toplayıcı yoktur. Serbest bırakılmış belleğe erişmek ya da bir değeri iki yerden aynı anda değiştirmek gibi hatalar derleme sırasında yakalanır.
 2. **Hız.** Generic'ler ve kapanışlar çalışma zamanında ek yük getirmez.
@@ -10,7 +10,7 @@ Yalın'ın üç sözü vardır:
 
 ## Rust bilenler için kısa karşılaştırma
 
-| Rust | Yalın |
+| Rust | NeT |
 |---|---|
 | `String` ve `&str` | tek tip: `String` (sabitler bellek ayırmaz) |
 | `Vec<T>`, `HashMap<K, V>` | `List[T]`, `Map[K, V]` |

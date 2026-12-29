@@ -1,10 +1,10 @@
 # 17. Concurrency (eşzamanlılık)
 
-Yalın'da veri yarışı içeren güvenli kod derlenmez. Kurallar 11. bölümdekilerle aynıdır.
+NeT'te veri yarışı içeren güvenli kod derlenmez. Kurallar 11. bölümdekilerle aynıdır.
 
 ## İş parçacıkları
 
-```yalin
+```net
 use std.thread
 
 fn main() {
@@ -19,7 +19,7 @@ fn main() {
 
 `move` gereklidir. İş parçacığı ödünç alınmış değer taşıyamaz, çünkü sahibi ondan önce bitebilir:
 
-```yalin-hata E0203
+```net-hata E0203
 use std.thread
 
 fn main() {
@@ -32,7 +32,7 @@ fn main() {
 
 `thread.scope` içindeki bütün iş parçacıkları bitmeden dönmez. Bu yüzden `s.spawn` çevredeki değişkenleri ödünç alabilir, kopya ya da `Shared` gerekmez:
 
-```yalin
+```net
 use std.thread
 
 fn main() {
@@ -58,7 +58,7 @@ fn main() {
 
 Ödünç kuralları iş parçacıkları arasında da geçerlidir, veri yarışı derlenmez:
 
-```yalin-hata E0403
+```net-hata E0403
 use std.thread
 
 fn main() {
@@ -76,7 +76,7 @@ fn main() {
 
 ## Paralel döngüler: `par_iter`
 
-```yalin
+```net
 use std.thread
 
 fn asal(n: Int) -> Bool { n > 1 and (2..n).take_while(|i| i * i <= n).all(|i| n % i != 0) }
@@ -100,7 +100,7 @@ fn main() {
 
 ## Ortak veri: `Shared[Mutex[T]]`
 
-```yalin
+```net
 use std.thread
 use std.thread.Mutex
 
@@ -125,7 +125,7 @@ Basit sayaçlar için kilitsiz `thread.Atomic` vardır.
 
 ## Kanallar
 
-```yalin
+```net
 use std.thread
 
 fn main() {
@@ -148,7 +148,7 @@ fn main() {
 
 Çok sayıda *bekleyen* iş için iş parçacığı yerine `async` kullanılır. Görevler tek iş parçacığında sırayla ilerler:
 
-```yalin
+```net
 use std.task
 
 async fn hazirla(ad: String, sure: Int) -> String {
@@ -181,7 +181,7 @@ None
 
 `net.AsyncListener` ve `net.AsyncConnection` binlerce bağlantıyı tek iş parçacığında bekleyebilir:
 
-```yalin
+```net
 use std.{net, task}
 use std.net.{AsyncConnection, AsyncListener}
 

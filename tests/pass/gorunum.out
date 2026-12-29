@@ -26,5 +26,5 @@ eşleşti
 11
 --- stderr
 panik: geçersiz metin aralığı 1..3 (uzunluk 19)
-  --> tests/pass/gorunum.yal:26:11
+  --> tests/pass/gorunum.nt:26:11
 --- çıkış 101

@@ -18,7 +18,7 @@
 
 Tipler sessizce dönüşmez, `as` yazmanız gerekir:
 
-```yalin
+```net
 fn main() {
     let adet = 7
     print(adet as Float / 2.0)
@@ -38,7 +38,7 @@ Some('ç')
 
 ## Metinler
 
-```yalin
+```net
 fn main() {
     let s = "çay ve kahve"
     print(s.len())          // bayt sayısı
@@ -66,7 +66,7 @@ Ham metin için ters tırnak kullanılır. İçinde `\` ve `{` özel anlam taş�
 
 `{değer:biçim}` yazımında `<` sola, `>` sağa, `^` ortaya hizalar; `.2` ondalık basamak sayısıdır:
 
-```yalin
+```net
 fn main() {
     print("[{42:>6}] [{"sol":<6}] [{"orta":^8}]")
     print("{3.14159:.2} {7:0>3}")
@@ -81,7 +81,7 @@ fn main() {
 
 `s[a..b]` ve adı `_view`/`_views` ile biten metotlar metni kopyalamaz, ödünç alır:
 
-```yalin
+```net
 fn uzunluk(s: &String) -> Int { s.len() }
 
 fn main() {
@@ -107,7 +107,7 @@ Aralık bayt cinsindendir, karakterin ortasına denk gelirse program panikler. G
 
 Farklı tipteki birkaç değeri bir arada tutar:
 
-```yalin
+```net
 fn main() {
     let kisi = ("Ali", 25)
     print("{kisi.0} {kisi.1}")
@@ -121,7 +121,7 @@ Ali 25
 
 `List[T]` büyüyebilir ve heap'te durur. `[T; N]` sabit boyutludur ve stack'te durur.
 
-```yalin
+```net
 fn main() {
     var liste = [3, 1, 2]
     liste.push(4)
@@ -142,7 +142,7 @@ Sınır dışı indeks her zaman yakalanır ve program açıklayıcı bir iletiy
 
 ## Haritalar ve kümeler
 
-```yalin
+```net
 fn main() {
     var stok = Map.new()
     stok.insert("elma", 5)

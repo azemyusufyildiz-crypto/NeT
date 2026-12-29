@@ -4,7 +4,7 @@
 
 `+ - * / %` bilinen anlamdadır. Tamsayı bölmesi kesirli kısmı atar.
 
-```yalin
+```net
 fn main() {
     print("{7 / 2} {7 % 2} {7.0 / 2.0} {2.pow(10)}")
 }
@@ -15,7 +15,7 @@ fn main() {
 
 **Taşma:** Normal derlemede taşan işlem programı iletiyle durdurur. `--release` derlemesinde sonuç sarar. Taşmayı kendiniz ele almak için:
 
-```yalin
+```net
 fn main() {
     print(Int.max_value().checked_add(1))
     let b: Byte = 250
@@ -33,7 +33,7 @@ Sıfıra bölme her iki derlemede de programı durdurur.
 
 `== != < <= > >=` ile `and`, `or`, `not` kullanılır:
 
-```yalin
+```net
 fn main() {
     let yas = 20
     print(yas >= 18 and yas < 65)
@@ -51,7 +51,7 @@ true
 
 `&` ve, `|` veya, `^` özel veya, `~` tersi, `<<` ve `>>` kaydırma.
 
-```yalin
+```net
 fn main() { print("{6 & 3} {6 | 3} {6 ^ 3} {1 << 4} {~0}") }
 ```
 ```çıktı
@@ -83,7 +83,7 @@ fn main() { print("{6 & 3} {6 | 3} {6 ^ 3} {1 << 4} {~0}") }
 
 `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq` ve `Ord` trait'lerini uygulayın:
 
-```yalin
+```net
 struct Vektor with Copy, Show, Eq { x: Int, y: Int }
 
 impl Add for Vektor {

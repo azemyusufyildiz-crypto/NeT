@@ -37,7 +37,7 @@ Bu bir ilk sürümdür: uçtan uca çalışır ve sınanmıştır, ama üretim i
 - Makrolar başka bir modülden yalnızca `use modül.makro` ile alınır, `modül.makro!()` yazılamaz.
 
 **Çalışma zamanı ve kütüphane**
-- Async ağ/dosya yok; kapsamlı (scoped) iş parçacığı yok; zayıf referans yok.
+- Async dosya işlemi yok (`task.blocking` kullanın); zayıf referans yok.
 - TLS/HTTPS, UDP, saat dilimi, akışlı dosya okuma, düzenli ifade yok.
 - Panik yakalanamaz.
 

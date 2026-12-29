@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/yalin", "crates/yalin_rt", "crates/yalin_web"]
-default-members = ["crates/yalin", "crates/yalin_rt"]
+members = ["crates/net", "crates/net_rt", "crates/net_web"]
+default-members = ["crates/net", "crates/net_rt"]
 resolver = "2"
 
 [workspace.package]

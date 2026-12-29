@@ -41,5 +41,5 @@ None
 2
 --- stderr
 panik: geçersiz dilim aralığı 4..9 (uzunluk 6)
-  --> tests/pass/dilim.yal:46:5
+  --> tests/pass/dilim.nt:46:5
 --- çıkış 101

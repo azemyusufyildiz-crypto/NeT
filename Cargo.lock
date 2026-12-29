@@ -3,16 +3,16 @@
 version = 4
 
 [[package]]
-name = "yalin"
+name = "net"
 version = "0.1.0"
 
 [[package]]
-name = "yalin_rt"
+name = "net_rt"
 version = "0.1.0"
 
 [[package]]
-name = "yalin_web"
+name = "net_web"
 version = "0.1.0"
 dependencies = [
- "yalin",
+ "net",
 ]

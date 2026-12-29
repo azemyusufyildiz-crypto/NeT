@@ -2,7 +2,7 @@
 
 Aynı kodu farklı tipler için yazmamak için tip parametresi kullanılır. Köşeli parantezle yazılır:
 
-```yalin
+```net
 struct Kutu[T] { icerik: T }
 
 impl[T] Kutu[T] {
@@ -24,7 +24,7 @@ metin
 
 `T` herhangi bir tip olabileceği için onunla ne yapabileceğinizi trait sınırı belirler:
 
-```yalin
+```net
 fn en_buyuk[T: Ord + Show](l: &List[T]) -> String {
     match l.iter().max() { Some(x) => "en büyük: {x}", None => "boş" }
 }
@@ -41,7 +41,7 @@ en büyük: b
 
 Sınır sağlanmazsa çağrıda açık bir hata alırsınız:
 
-```yalin-hata E0203
+```net-hata E0203
 struct Araba { hiz: Int }
 
 fn main() { print(Araba { hiz: 90 }) }
@@ -49,7 +49,7 @@ fn main() { print(Araba { hiz: 90 }) }
 
 ## Generic trait
 
-```yalin
+```net
 trait Donustur[T] { fn donustur(&self) -> T }
 struct Derece { c: Float }
 impl Donustur[Float] for Derece { fn donustur(&self) -> Float { self.c * 1.8 + 32.0 } }
@@ -66,7 +66,7 @@ Bir tip, bir trait'i yalnızca **bir kez** uygulayabilir. Yani `Donustur[Float]`
 
 Bir trait'in kullandığı tipi, onu uygulayan tip belirleyecekse `type` yazılır:
 
-```yalin
+```net
 trait Kap {
     type Oge: Show
     fn al(&self, i: Int) -> Self.Oge

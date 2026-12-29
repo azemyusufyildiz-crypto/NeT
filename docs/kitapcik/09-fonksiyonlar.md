@@ -2,7 +2,7 @@
 
 Parametre ve dönüş tipleri yazılır. Son ifade dönüş değeridir:
 
-```yalin
+```net
 fn alan(en: Int, boy: Int) -> Int { en * boy }
 
 fn mutlak(n: Int) -> Int {
@@ -25,7 +25,7 @@ fn main() { print("{alan(3, 4)} {mutlak(-5)}") }
 | `x: &mut T` | değiştirmek için ödünç alır | `f(&mut x)` |
 | `var x: T` | sahipliği alır, içeride değiştirebilir | `f(x)` |
 
-```yalin
+```net
 fn uzunluk(s: &String) -> Int { s.len() }
 fn unlem(s: &mut String) { s.push("!") }
 
@@ -43,7 +43,7 @@ selam! 6
 
 Kapanış, çevresindeki değişkenleri kullanabilen adsız fonksiyondur:
 
-```yalin
+```net
 fn main() {
     let carpan = 3
     let carp = |x| x * carpan
@@ -65,7 +65,7 @@ Kapanış, yakaladığı değişkenleri gerektiği kadar ödünç alır. `move |
 
 ## Fonksiyon alan fonksiyonlar
 
-```yalin
+```net
 fn iki_kez[F: Fn(Int) -> Int](f: F, x: Int) -> Int { f(f(x)) }
 fn arttir(x: Int) -> Int { x + 1 }
 
@@ -83,7 +83,7 @@ fn main() {
 - `F: FnOnce(..) -> ..` yalnızca bir kez çağrılacak kapanış içindir. Yakaladığı değeri dışarı verebilir.
 - `Fn(Int) -> Int` bir **tip** olarak da yazılabilir. O zaman kapanış heap'te saklanır ve listelere, struct alanlarına konabilir:
 
-```yalin
+```net
 fn toplayici(n: Int) -> Fn(Int) -> Int { move |x| x + n }
 
 fn main() {

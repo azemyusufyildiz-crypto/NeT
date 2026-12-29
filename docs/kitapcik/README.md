@@ -1,4 +1,4 @@
-# Yalın Programlama Dili Kitapçığı
+# NeT Programlama Dili Kitapçığı
 
 Sade anlatımlı, örnekli Türkçe kılavuz (sürüm 0.1).
 

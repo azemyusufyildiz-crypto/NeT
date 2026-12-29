@@ -1,16 +1,16 @@
 #!/bin/sh
-# Yalın'ı derler ve kurar. Hedef: YALIN_PREFIX, yoksa Termux'ta $PREFIX, yoksa ~/.yalin
+# NeT'i derler ve kurar. Hedef: NET_PREFIX, yoksa Termux'ta $PREFIX, yoksa ~/.net
 set -e
 cd "$(dirname "$0")"
 for t in cargo clang; do
   command -v $t >/dev/null || { echo "hata: '$t' bulunamadı" >&2; exit 1; }
 done
-if [ -n "$YALIN_PREFIX" ]; then P=$YALIN_PREFIX
+if [ -n "$NET_PREFIX" ]; then P=$NET_PREFIX
 elif [ -n "$TERMUX_VERSION" ] && [ -n "$PREFIX" ]; then P=$PREFIX
-else P=$HOME/.yalin; fi
+else P=$HOME/.net; fi
 cargo build --release
-mkdir -p "$P/bin" "$P/lib/yalin"
-cp target/release/yalin "$P/bin/yalin"
-cp target/release/libyalin_rt.a "$P/lib/yalin/"
-echo "kuruldu: $P/bin/yalin"
+mkdir -p "$P/bin" "$P/lib/net"
+cp target/release/net "$P/bin/net"
+cp target/release/libnet_rt.a "$P/lib/net/"
+echo "kuruldu: $P/bin/net"
 case ":$PATH:" in *":$P/bin:"*) ;; *) echo "PATH'e ekleyin: export PATH=\"$P/bin:\$PATH\"" ;; esac
