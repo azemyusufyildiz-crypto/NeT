@@ -294,6 +294,7 @@ pub type Option[T]: Copy, Clone, Eq, Ord, Hash = None | Some(T)
 
 /// Ödünç içeriğin kopyası; derleyici `Option[&T]` yerine `T?` beklenince kendisi çağırır.
 pub option_copied[T: Clone](o: Option[&T]) -> T? = o.cloned()
+pub result_copied[T: Clone, E](r: Result[&T, E]) -> Result[T, E] = when r: Ok(x) -> Ok(x.clone()), Err(e) -> Err(e)
 /// Ödünç elemanların kopyaları; derleyici `List[&T]` yerine `List[T]` beklenince kendisi çağırır.
 pub list_copied[T: Clone](l: List[&T]) -> List[T]
     var r = List.with_capacity(l.len())

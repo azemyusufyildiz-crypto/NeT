@@ -73,6 +73,20 @@ print("bitti")
 3 2 1 bitti
 ```
 
+İç içe döngülerde dıştakine ad verip `break ad` ya da `continue ad` yazabilirsiniz:
+
+```net
+satirlar: for i in 1..=3
+    for j in 1..=3
+        if j == 2: continue satirlar
+        if i == 3: break satirlar
+        print(i, j)
+```
+```çıktı
+1 1
+2 1
+```
+
 ## Yineleyicilerle çalışmak
 
 Birçok döngü, zincirleme işlemlerle daha açık yazılır:

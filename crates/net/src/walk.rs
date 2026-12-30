@@ -55,7 +55,7 @@ pub fn children<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
                 f(t);
             }
         }
-        EK::Return(Some(a)) | EK::Break(Some(a)) => f(a),
+        EK::Return(Some(a)) | EK::Break(Some(a), _) => f(a),
         _ => {}
     }
 }
@@ -134,7 +134,7 @@ pub fn types_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Ty, Span)) {
                 types_mut(t, f);
             }
         }
-        EK::Return(Some(a)) | EK::Break(Some(a)) => types_mut(a, f),
+        EK::Return(Some(a)) | EK::Break(Some(a), _) => types_mut(a, f),
         _ => {}
     }
 }

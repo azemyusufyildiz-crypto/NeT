@@ -499,8 +499,8 @@ impl<'a> Lower<'a> {
                 self.set_term(Term::Return, s);
                 self.dead(s);
             }
-            EK::Break(v) => {
-                let l = self.loops.last().unwrap();
+            EK::Break(v, n) => {
+                let l = &self.loops[self.loops.len() - 1 - n];
                 let (brk, depth, dest) = (l.brk, l.depth, l.dest.clone());
                 match v {
                     Some(v) => self.scoped_into(dest, v),
@@ -510,8 +510,8 @@ impl<'a> Lower<'a> {
                 self.goto(brk, s);
                 self.dead(s);
             }
-            EK::Continue => {
-                let l = self.loops.last().unwrap();
+            EK::Continue(n) => {
+                let l = &self.loops[self.loops.len() - 1 - n];
                 let (cont, depth) = (l.cont, l.depth);
                 self.unwind(depth, s);
                 self.goto(cont, s);

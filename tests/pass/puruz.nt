@@ -1,0 +1,60 @@
+// Etiketli döngüler, Int/Float karışımı, daha az tip yazımı.
+type Log(name: String)
+Log: Drop
+    drop(~self) = print("-", .name)
+
+find(m: List[List[Int]], x: Int) -> (Int, Int)?
+    pos = None
+    rows: for i in 0..m.len()
+        for j in 0..m[i].len()
+            if m[i][j] < 0: continue rows
+            if m[i][j] == x
+                pos = Some((i, j))
+                break rows
+    pos
+
+print(find([[1, 2], [-1, 7], [3, 7]], 7), find([[1]], 5))
+n = 0
+outer: while true
+    _a = Log("a{n}")
+    inner: loop
+        _b = Log("b")
+        n += 1
+        while let_go(n)
+            if n > 2: break outer
+            continue outer
+        break inner
+print(n)
+let_go(n: Int) -> Bool = n > 1
+i = 0
+top: while Some(x) := [5, 6, 7].get(i)
+    i += 1
+    for y in 0..3
+        if y == 1: continue top
+        print(x, y)
+v = loop: break 5
+print(v)
+
+total = 7.5
+count = 2
+print(total / count, count * total, 1 + total, count < total, total == 7, 10 % total)
+total += count
+total /= 2
+print(total)
+f(x: Float) -> Float = x * 2
+k = 3
+print(f(k * 1.5), (k as Float) / count)
+
+ages = ["Ada": 36]
+age(m: Map[String, Int], n: String) -> Int! = m.get(n).ok_or("no {n}")
+print(age(ages, "Ada"), age(ages, "x"))
+names(l: ~List[String]) = l.push("z")
+names([])
+put(m: ~Map[String, Int], k: String) -> Int
+    m[k] = 1
+    m.len()
+print(put([:], "a"), put(["b": 2], "a"))
+copy = [:]
+for (k, v) in &ages: copy[k] = v
+total_age(m: Map[String, Int]) -> Int = m.values().sum()
+print(total_age(copy), put(~copy, "q"), copy)

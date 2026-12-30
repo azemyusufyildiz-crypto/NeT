@@ -624,6 +624,7 @@ Uyguladığı trait'ler: Clone, Eq, Hash, Ord, Show
 - `replace[T](place: ~T, value: T) -> T` — Yerine yeni değer koyar, eskisini döndürür.
 - `local_text(m: String) -> String` — Kütüphane iletisini kullanıcının diline çevirir (NET_LANG ya da sistem dili).
 - `option_copied[T: Clone](o: &T?) -> T?` — Ödünç içeriğin kopyası; derleyici `Option[&T]` yerine `T?` beklenince kendisi çağırır.
+- `result_copied[T: Clone, E](r: Result[&T, E]) -> Result[T, E]`
 - `fail[T](message: &String) -> Result[T, Error]` — `Err(Error.new(..))` kısaltması.
 - `view_copied(s: StringView) -> String` — Derleyici, `String` beklenen yerde metin parçası bulunca kendisi çağırır.
 

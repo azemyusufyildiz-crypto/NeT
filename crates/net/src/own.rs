@@ -498,7 +498,7 @@ fn note(p: &Program, b: &mut Body, bi: Bb, s: Span, t: &Ty) {
 
 /// `&` elemanlardan sahipli değer üreten dönüşümler (`List[&T]` -> `List[T]`) de kopyadır.
 fn note_copied(p: &Program, b: &mut Body) {
-    let fs = ["list_copied", "option_copied", "view_copied"].map(|n| p.lang.fns.get(n).copied());
+    let fs = ["list_copied", "option_copied", "view_copied", "result_copied"].map(|n| p.lang.fns.get(n).copied());
     for (bi, si) in points(b) {
         let s = &b.blocks[bi].stmts[si];
         if let StmtK::Call { f, dest, .. } = &s.k {

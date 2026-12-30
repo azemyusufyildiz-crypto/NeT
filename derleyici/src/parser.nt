@@ -784,6 +784,12 @@ Parser
 
     stmt(~self) -> Result[Stmt, ()]
         lo := .span()
+        // `dis: for x in l`
+        if .ident_at(0) and .is_at(1, ":") and not .at(2).nl and .at(2).t is T.Sym("for" | "while" | "loop")
+            n := .ident()?.name
+            .i += 1
+            e := .primary()?
+            return Ok(Stmt.Expr(.mk(lo, ExprK.Label(n, Box.new(e)))))
         mutable := .is("var")
         if mutable or .let_ahead(true)
             .i += mutable as Int
@@ -1256,7 +1262,7 @@ Parser
                         ExprK.Break(v)
                 "continue" ->
                     .i += 1
-                    ExprK.Continue
+                    ExprK.Continue(if .ident_at(0) and not .tok().nl: Some(.ident()?) else None)
                 _ ->
                     .expected("ifade")
                     return Err(())

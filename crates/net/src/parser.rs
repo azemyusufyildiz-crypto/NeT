@@ -997,6 +997,13 @@ impl Parser {
 
     fn stmt(&mut self) -> R<Stmt> {
         let lo = self.span();
+        // `dis: for x in l`
+        if self.ident_at(0) && self.is_at(1, ":") && !self.at(2).nl && matches!(self.at(2).t, T::Sym("for" | "while" | "loop")) {
+            let n = self.ident()?.name;
+            self.i += 1;
+            let e = self.primary()?;
+            return Ok(Stmt::Expr(self.mk(lo, ExprK::Label(n, Box::new(e)))));
+        }
         let mutable = self.is("var");
         if mutable || self.let_ahead(true) {
             self.i += mutable as usize;
@@ -1584,7 +1591,7 @@ impl Parser {
                 }
                 "continue" => {
                     self.i += 1;
-                    ExprK::Continue
+                    ExprK::Continue(if self.ident_at(0) && !self.tok().nl { Some(self.ident()?) } else { None })
                 }
                 _ => {
                     self.expected("ifade");

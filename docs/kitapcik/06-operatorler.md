@@ -11,6 +11,17 @@ print("{7 / 2} {7 % 2} {7.0 / 2.0} {2.pow(10)}")
 3 1 3.5 1024
 ```
 
+`Int` ile `Float` birlikte kullanılırsa tamsayı kendiliğinden `Float` olur. Tersi olmaz: `Int` bir değişkene kesirli sonuç yazılmaz, `as Int` gerekir.
+
+```net
+toplam = 7.5
+adet = 2
+print(toplam / adet)
+```
+```çıktı
+3.75
+```
+
 **Taşma:** Normal derlemede taşan işlem programı iletiyle durdurur. `--release` derlemesinde sonuç sarar. Taşmayı kendiniz ele almak için:
 
 ```net

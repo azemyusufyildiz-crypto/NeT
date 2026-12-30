@@ -16,16 +16,18 @@
 
 ## Dönüşümler
 
-Tipler sessizce dönüşmez, `as` yazmanız gerekir:
+Tipler sessizce dönüşmez, `as` yazmanız gerekir. Tek istisna: hesapta ve karşılaştırmada `Float` ile yan yana gelen `Int`, `Float` olur.
 
 ```net
 adet = 7
-print(adet as Float / 2.0)
+print(adet as Float)
+print(adet / 2.0)
 print(3.99 as Int)
 print('A' as Int)
 print(Char.from(231))
 ```
 ```çıktı
+7.0
 3.5
 3
 65

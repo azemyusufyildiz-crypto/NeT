@@ -44,14 +44,15 @@ T         = ( yol ["[" targ {"," targ} "]"] | "Self" ["." AD] | ("&" | "~") "[" 
             | "[" T ";" TAMSAYI "]" | "Fn" "(" ... ")" ["->" T] | "dyn" yol | "_" ) { "?" | "!" } ;
 targ      = T | AD "=" T ;
 
-deyim     = desen ":=" ifade [DEĞİLSE] | "var" desen [":" T] "=" ifade [DEĞİLSE] | desen ":" T "=" ifade [DEĞİLSE] | ifade ;
+deyim     = ad ":" ("for" | "while" | "loop") ...   (* adlı döngü: `break ad`, `continue ad` *)
+          | desen ":=" ifade [DEĞİLSE] | "var" desen [":" T] "=" ifade [DEĞİLSE] | desen ":" T "=" ifade [DEĞİLSE] | ifade ;
             (* `x = ifade`: x tanımsızsa değiştirilebilir yeni bir yerel, değilse atama. `(a, b) = ...` için de geçerlidir.
                `x = ifade DEĞİLSE`: ifade `T?`/`T!` ise x içindeki değerdir, yoksa DEĞİLSE çalışır; her değere uyan desenlerde de böyledir. *)
 DEĞİLSE   = "else" GÖVDE("") ;
 ifade     = "if" başlık GÖVDE(":") ["else" (if | GÖVDE(""))] | "while" başlık GÖVDE(":")
           | "for" desen "in" ifade GÖVDE(":") | "loop" GÖVDE(":") | "do" GÖVDE(":") | "unsafe" GÖVDE(":")
           | "when" ifade (ALT{ dal } | ":" dal {"," dal}) | kapanış
-          | "return" [ifade] | "break" [ifade] | "continue" | operatörlü ifade
+          | "return" [ifade] | "break" [ifade | ad] | "continue" [ad] | operatörlü ifade
           | ifade "is" desen                       (* Bool; değişken bağlamak için `if desen := değer` *)
           | "[" ifade ":" ifade {"," ifade ":" ifade} "]" | "[:]"   (* Map *)
           | AD "(" ifade {"," ifade} ")"   (* alanlar sırayla *)
@@ -79,6 +80,9 @@ Fonksiyon imzaları açık yazılır, gövde içi birleştirme (unification) ile
 5. `List[T]`, `[T; N]`, `~[T]` ve bunlara referanslar → `&[T]`; `~List[T]`, `~[T; N]` → `~[T]`
 6. `T` → `T?` (`Some`) ve `T` → `T!` (`Ok`), `T` kendisi `Result` ya da `Future` değilse; `()!` beklenirken değer atılır ve `Ok(())` olur
 7. `StringView` → `String` (kopyalanır)
+8. `Result[&T, E]` → `Result[T, E]`, `T` kopyalanabiliyorsa
+
+Aritmetikte ve karşılaştırmada bir yan `Float`, öteki `Int` ise `Int` olan `Float`a çevrilir (2^53 üstünde yuvarlanabilir). Dar tamsayılar açık `as` ister.
 
 `print` ve `eprint` birden çok değeri aralarına boşluk koyarak yazar. `m[k] = v`, `m` bir `Map` ise `m.insert(k, v)` demektir.
 

@@ -12,6 +12,7 @@ struct LoopCtx {
     /// `loop` için değer tipi; while/for için None.
     ty: Option<Ty>,
     has_break: bool,
+    label: Option<Name>,
 }
 
 /// Yolun gösterdiği şey (yerel değişkenler hariç).
@@ -40,6 +41,8 @@ pub struct Check<'a> {
     is_async: bool,
     unsafe_depth: u32,
     loops: Vec<LoopCtx>,
+    /// Az sonra girilecek döngünün adı.
+    label: Option<Name>,
     closures: Vec<(ClosureId, Vec<LocalId>, Expr)>,
     cstack: Vec<ClosureId>,
     macro_depth: usize,
@@ -155,7 +158,7 @@ impl<'a> Check<'a> {
         let (cfirst, dfirst) = (p.closures.len(), p.diags.len());
         Check {
             cfirst, dfirst, htypes: vec![], p, inf: Infer { env, ..Default::default() }, sc, locals: vec![], owner: vec![], used: HashSet::new(),
-            scopes: vec![HashMap::new()], ret, is_async: false, unsafe_depth: 0, loops: vec![], closures: vec![], cstack: vec![],
+            scopes: vec![HashMap::new()], ret, is_async: false, unsafe_depth: 0, loops: vec![], label: None, closures: vec![], cstack: vec![],
             macro_depth: 0, macro_n: 0, const_depth: 0,
         }
     }
@@ -572,12 +575,15 @@ impl<'a> Check<'a> {
                 }
             }
             // `~` yazılmasa da değiştirilebilir ödünç alınır.
-            (Ty::Ref(true, wt), g) if !matches!(g, Ty::Ref(..)) && is_place(&e) => {
+            (Ty::Ref(true, wt), g) if !matches!(g, Ty::Ref(..)) => {
+                let place = is_place(&e);
                 let mut cur = e;
                 loop {
                     if self.inf.try_unify(&cur.ty, wt) {
                         self.make_mut(&mut cur);
-                        self.note_auto_mut(s);
+                        if place {
+                            self.note_auto_mut(s);
+                        }
                         return self.rf(true, cur);
                     }
                     match self.auto_step(cur) {
@@ -638,6 +644,17 @@ impl<'a> Check<'a> {
                         if self.inf.can_unify(&a[0], &x) && self.p.cloneable(&t, &self.inf.env, &[]) {
                             self.inf.unify(&a[0], &x);
                             return ex(EK::Call(self.lang_fn(f), vec![*x], vec![e]), w, s);
+                        }
+                    }
+                }
+                // `Result[&T, E]` -> `Result[T, E]`
+                if let (Some(a), Some(b)) = (self.is_lang_adt(&w, "Result"), self.is_lang_adt(&g, "Result")) {
+                    if let (Ty::Ref(false, x), false) = (self.inf.sh(&b[0]), matches!(self.inf.sh(&a[0]), Ty::Ref(..))) {
+                        let t = self.inf.full(&x);
+                        if self.inf.can_unify(&a[0], &x) && self.inf.can_unify(&a[1], &b[1]) && self.p.cloneable(&t, &self.inf.env, &[]) {
+                            self.inf.unify(&a[0], &x);
+                            self.inf.unify(&a[1], &b[1]);
+                            return ex(EK::Call(self.lang_fn("result_copied"), vec![*x, b[1].clone()], vec![e]), w, s);
                         }
                     }
                 }
@@ -889,6 +906,8 @@ impl<'a> Check<'a> {
             Box::new(match want {
                 Some(w) if self.inf.sh(w).is_unit() => self.discard_to(h, w),
                 // Yer ifadesi burada ödünç alınmalı; bloktan taşınarak çıkmamalı.
+                // Sözlük değerinin (`["a": 1]`) kendisi verilir, bloktaki yeri değil.
+                Some(_) if matches!(&t.kind, ExprK::Name(n) if &**n == "#m") => h,
                 Some(w) if is_place(&h) && (matches!(self.inf.sh(w), Ty::Ref(..)) || self.p.slice_of(&self.inf.sh(w)).is_some()) => self.coerce(h, w),
                 _ => h,
             })
@@ -1111,12 +1130,14 @@ impl<'a> Check<'a> {
                 self.match_(sc, s, want, &mut None, &v, None)
             }
             ExprK::While(c, b) => {
+                let label = self.label.take();
                 let c = self.expect(c, &Ty::Bool);
+                self.label = label;
                 let b = self.loop_body(b, None).0;
                 ex(EK::While(Box::new(c), Box::new(b)), Ty::unit(), s)
             }
             ExprK::WhileLet(p, c, b) => {
-                self.loops.push(LoopCtx { ty: None, has_break: false });
+                self.loops.push(LoopCtx { ty: None, has_break: false, label: self.label.take() });
                 let sc = self.expr(c, None);
                 let brk = ast::Expr { kind: ExprK::Break(None), span: s };
                 let m = self.match_(sc, s, Some(&Ty::unit()), &mut Some(Ty::unit()), &[(p, None, b)], Some(Some(&brk)));
@@ -1157,8 +1178,17 @@ impl<'a> Check<'a> {
                 };
                 ex(EK::Return(v), Ty::Never, s)
             }
+            ExprK::Label(n, e) => {
+                self.label = Some(n.clone());
+                self.expr(e, want)
+            }
             ExprK::Break(v) => {
-                let Some(l) = self.loops.last_mut() else {
+                // `break ad`: adı verilen dıştaki döngüden çıkar.
+                let named = v.as_ref().and_then(|v| if let ExprK::Name(n) = &v.kind { self.loop_named(n) } else { None });
+                let v = if named.is_some() { &None } else { v };
+                let k = named.unwrap_or(0);
+                let at = self.loops.len().wrapping_sub(k + 1);
+                let Some(l) = self.loops.get_mut(at) else {
                     self.err("E0210", s, "'break' yalnızca döngü içinde kullanılabilir");
                     return self.bad(s);
                 };
@@ -1178,13 +1208,23 @@ impl<'a> Check<'a> {
                         None
                     }
                 };
-                ex(EK::Break(v), Ty::Never, s)
+                ex(EK::Break(v, k), Ty::Never, s)
             }
-            ExprK::Continue => {
+            ExprK::Continue(n) => {
                 if self.loops.is_empty() {
                     self.err("E0210", s, "'continue' yalnızca döngü içinde kullanılabilir");
                 }
-                ex(EK::Continue, Ty::Never, s)
+                let k = match n {
+                    None => 0,
+                    Some(n) => match self.loop_named(&n.name) {
+                        Some(k) => k,
+                        None => {
+                            self.err("E0210", n.span, format!("'{}' adlı bir döngü yok", n.name));
+                            return self.bad(s);
+                        }
+                    },
+                };
+                ex(EK::Continue(k), Ty::Never, s)
             }
         }
     }
@@ -1196,11 +1236,16 @@ impl<'a> Check<'a> {
     }
 
     fn loop_body(&mut self, b: &ast::Expr, ty: Option<Ty>) -> (Expr, bool) {
-        self.loops.push(LoopCtx { ty, has_break: false });
+        self.loops.push(LoopCtx { ty, has_break: false, label: self.label.take() });
         let u = Ty::unit();
         let h = self.expr(b, Some(&u));
         let h = self.discard_to(h, &u);
         (h, self.loops.pop().unwrap().has_break)
+    }
+
+    /// Adı verilen döngü kaç döngü dışarıda?
+    fn loop_named(&self, n: &Name) -> Option<usize> {
+        self.loops.iter().rev().position(|l| l.label.as_ref() == Some(n))
     }
 
     fn find_local(&self, n: &Name) -> Option<LocalId> {
@@ -2078,6 +2123,17 @@ impl<'a> Check<'a> {
             return self.bad(s);
         }
         let shift = matches!(op, BinOp::Shl | BinOp::Shr);
+        // `Float / Int`: tamsayı kendiliğinden Float olur.
+        if op.is_cmp() || matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem) {
+            let (lo, ro) = (rt.clone(), lt.clone());
+            for (e, t, o) in [(&mut l, &mut lt, lo), (&mut r, &mut rt, ro)] {
+                if *t == INT && matches!(o, Ty::Float(_)) {
+                    let sp = e.span;
+                    *e = ex(EK::Cast(Box::new(e.clone())), o.clone(), sp);
+                    *t = o;
+                }
+            }
+        }
         let num = |c: &Self, t: &Ty| matches!(t, Ty::Int(_) | Ty::Float(_)) || c.inf.is_int_lit(t);
         if shift && num(self, &lt) && num(self, &rt) {
             self.inf.try_unify(&lt, &INT);
@@ -2161,7 +2217,33 @@ impl<'a> Check<'a> {
                     t = self.inf.sh(x);
                 }
                 // `m[k] = v`: anahtar yoksa eklenir.
-                if self.is_lang_adt(&t, "Map").is_some() {
+                if let Some(kv) = self.is_lang_adt(&t, "Map") {
+                    // Tipi henüz bilinmeyen haritaya ödünç değer yazılırsa harita sahipli tip tutar.
+                    if kv.iter().any(|x| matches!(self.inf.sh(x), Ty::Infer(_))) {
+                        let mut m = h;
+                        while matches!(self.inf.sh(&m.ty), Ty::Ref(..)) {
+                            m = self.deref(m);
+                        }
+                        let mut args = vec![];
+                        for (x, a) in kv.iter().zip([&**k, b]) {
+                            let v = self.expr(a, Some(x));
+                            let mut vt = self.settle(&v.ty);
+                            while let Ty::Ref(false, y) = &vt {
+                                vt = self.inf.sh(y);
+                            }
+                            let vt = self.inf.full(&vt);
+                            if self.p.cloneable(&vt, &self.inf.env, &[]) {
+                                self.inf.try_unify(x, &vt);
+                            }
+                            args.push(Arg::Hir(v));
+                        }
+                        let (id, pre) = self.find_method(&t, &"insert".into()).unwrap();
+                        let sub = self.instantiate(id, pre, a.span);
+                        self.make_mut(&mut m);
+                        args.insert(0, Arg::Hir(self.rf(true, m)));
+                        let h = self.call_fn(id, sub, args, None, s);
+                        return ex(EK::Block(vec![Stmt::Expr(h)], None), u, s);
+                    }
                     let n = ast::Ident { name: "insert".into(), span: a.span };
                     let h = self.method(h, &n, &[(**k).clone(), b.clone()], None, s);
                     return ex(EK::Block(vec![Stmt::Expr(h)], None), u, s);
@@ -2204,9 +2286,16 @@ impl<'a> Check<'a> {
             return ex(EK::Call(self.lang_fn("str_push"), vec![], vec![l, r]), u, s);
         }
         let v = self.bin_h(op, l.clone(), r.clone(), s);
-        match v.k {
+        match v.k.clone() {
             EK::Error => v,
-            EK::Binary(..) => ex(EK::AssignOp(op, Box::new(l), Box::new(r)), u, s),
+            EK::Binary(_, _, r) => {
+                let vt = self.inf.sh(&v.ty);
+                if lt == INT && vt != INT && !self.inf.is_int_lit(&vt) {
+                    self.mismatch(s, &lt, &vt);
+                    return self.bad(s);
+                }
+                ex(EK::AssignOp(op, Box::new(l), r), u, s)
+            }
             _ => ex(EK::Assign(Box::new(l), Box::new(v)), u, s),
         }
     }
@@ -2507,7 +2596,9 @@ impl<'a> Check<'a> {
     }
 
     fn for_(&mut self, p: &ast::Pat, it: &ast::Expr, b: &ast::Expr, s: Span) -> Expr {
+        let label = self.label.take();
         let mut h = self.expr(it, None);
+        self.label = label;
         let tr = self.p.lang.traits["Iterator"];
         self.solve();
         let t = self.inf.sh(&h.ty);
@@ -2553,7 +2644,7 @@ impl<'a> Check<'a> {
         let none = Pat { k: PK::Variant(0, vec![]), ty: opt, span: s };
         let arms = vec![
             hir::Arm { pat: some, guard: None, body, span: p.span },
-            hir::Arm { pat: none, guard: None, body: ex(EK::Break(None), Ty::Never, s), span: s },
+            hir::Arm { pat: none, guard: None, body: ex(EK::Break(None, 0), Ty::Never, s), span: s },
         ];
         let lp = ex(EK::Loop(Box::new(ex(EK::Match(Box::new(call), arms), Ty::unit(), s))), Ty::unit(), s);
         // Geçici değerler döngü boyunca yaşasın diye match ile bağlanır.

@@ -63,8 +63,9 @@ pub enum EK {
     Block(Vec<Stmt>, Option<Box<Expr>>),
     Closure(ClosureId),
     Return(Option<Box<Expr>>),
-    Break(Option<Box<Expr>>),
-    Continue,
+    /// Sayı: kaç iç döngü atlanır (0: en içteki).
+    Break(Option<Box<Expr>>, usize),
+    Continue(usize),
     ToDyn(Box<Expr>),
     ToDynFn(Box<Expr>),
     Await(Box<Expr>),

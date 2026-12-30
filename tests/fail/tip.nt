@@ -2,11 +2,31 @@
 main()
     x: Int = "a"
     print(x)
-//# float ve int karışımı E0201
+//# Float, Int'e kendiliğinden dönüşmez E0201
 main()
     a := 1
     b := 2.5
-    print(a as Int + b)
+    c: Int = a + b
+    print(c)
+//# Int değişkene Float eklenmez E0201
+x: Int = 5
+x += 1.5
+print(x)
+//# dar tamsayı Float ile karışmaz E0201
+a: I32 = 1
+print(a + 2.5)
+//# olmayan döngü adı E0210
+for i in 0..3: continue dis
+//# etiket kapanışın dışında kalır E0210
+dis: for i in 0..3
+    f = () =>
+        continue dis
+    f()
+//# dıştaki döngü değer vermez E0201
+x: Int = 0
+dis: for i in 0..3
+    x = loop: break dis
+    x += "a".len() + 0.5
 //# tanımsız isim E0101
 main() = print(yok)
 //# tanımsız modül E0101

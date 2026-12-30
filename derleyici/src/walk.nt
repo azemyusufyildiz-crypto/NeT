@@ -36,7 +36,7 @@ pub children[F: Fn(&Expr) -> ()](e: &Expr, f: ~F) = when &e.k
                     if Some(x) := els: f(x)
                 Stmt.Expr(e) -> f(e)
         if Some(t) := t: f(t)
-    EK.Return(Some(a)) | EK.Break(Some(a)) -> f(a)
+    EK.Return(Some(a)) | EK.Break(Some(a), _) -> f(a)
     _ -> ()
 
 pub each[F: Fn(&Expr) -> ()](e: &Expr, f: ~F)
@@ -89,7 +89,7 @@ pub types_mut[F: Fn(~Ty, Span) -> ()](e: ~Expr, f: ~F)
                         if Some(x) := els: types_mut(x, f)
                     Stmt.Expr(e) -> types_mut(e, f)
             if Some(t) := t: types_mut(t, f)
-        EK.Return(Some(a)) | EK.Break(Some(a)) -> types_mut(a, f)
+        EK.Return(Some(a)) | EK.Break(Some(a), _) -> types_mut(a, f)
         _ -> ()
 
 pub type Use: Copy, Clone, Eq, Ord

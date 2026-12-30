@@ -367,3 +367,4 @@ kendini çağıran '{}' her çağrıda '{}' kopyalıyor ⇒ recursive '{}' copie
 varsayılan değer vermek için `.unwrap_or(değer)` kullanın ⇒ to give a default value, use `.unwrap_or(value)`
 'else' bir `T?` ya da `T!` değerinden sonra gelmeli, '{}' bulundu ⇒ 'else' must follow a `T?` or `T!` value, found '{}'
 ucu açık aralık yalnızca dilim alırken yazılabilir: `l[1..]` ⇒ an open-ended range is only allowed when slicing: `l[1..]`
+'{}' adlı bir döngü yok ⇒ there is no loop named '{}'

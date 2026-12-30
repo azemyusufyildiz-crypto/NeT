@@ -24,7 +24,7 @@ Bu bir ilk sürümdür: uçtan uca çalışır ve sınanmıştır, ama üretim i
 ## Eksik ya da kısıtlı
 
 **Dil**
-- Const generic, `where`, etiketli `break`, tip takma adı yok.
+- Const generic, `where`, tip takma adı yok.
 - Bir trait bir tipe yalnızca bir kez uygulanır (`Add` farklı sağ tarafla kullanılamaz).
 - `StringView` değerleri `when` içinde doğrudan metinle eşleşmez, `when *v` yazılır.
 - `scope` içinde açılan iş parçacığı aynı kapsamda yenisini açamaz (kendi `scope`unu açabilir). Kullanıcı generic fonksiyonunda `s.spawn(f)` için `F: Send` gerekir.

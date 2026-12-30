@@ -376,11 +376,11 @@ note(p: &Program, b: ~Body, bi: Int, s: Span, t: &Ty)
 
 /// `&` elemanlardan sahipli değer üreten dönüşümler (`List[&T]` -> `List[T]`) de kopyadır.
 note_copied(p: &Program, b: ~Body)
-    (x, y, z) := (p.lang.fns["list_copied"], p.lang.fns["option_copied"], p.lang.fns["view_copied"])
+    fs := ["list_copied", "option_copied", "view_copied", "result_copied"].iter().map(n => p.lang.fns[*n]).collect()
     for (bi, si) in points(b)
         s := &b.blocks[bi].stmts[si]
         yer := when &s.k
-            StmtK.Call(f, _, _, dest) if *f == x or *f == y or *f == z -> Some((s.span, place_ty(p, &b.locals, dest)))
+            StmtK.Call(f, _, _, dest) if fs.contains(f) -> Some((s.span, place_ty(p, &b.locals, dest)))
             _ -> None
         if Some((sp, t)) := yer: note(p, b, bi, sp, &t)
 

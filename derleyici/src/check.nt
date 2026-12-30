@@ -21,6 +21,7 @@ type LoopCtx
     /// `loop` için değer tipi; while/for için None.
     ty: Ty?
     has_break: Bool
+    label: String?
 
 /// Yolun gösterdiği şey (yerel değişkenler hariç).
 type Path
@@ -46,6 +47,8 @@ pub type Check
     is_async: Bool
     unsafe_depth: Int
     loops: List[LoopCtx]
+    /// Az sonra girilecek döngünün adı.
+    label: String?
     closures: List[(Int, List[Int], Expr)]
     cstack: List[Int]
     macro_depth,
@@ -140,7 +143,7 @@ Check
         (cfirst, dfirst) := (p.closures.len(), p.diags.len())
         Check(
             cfirst:, dfirst:, htypes: [], p:, inf: Infer(env:, ..Default.default()), sc:, locals: [], owner: [], used: Set.new(),
-            scopes: [Map.new()], ret:, is_async: false, unsafe_depth: 0, loops: [], closures: [], cstack: [],
+            scopes: [Map.new()], ret:, is_async: false, unsafe_depth: 0, loops: [], label: None, closures: [], cstack: [],
             macro_depth: 0, macro_n: 0, const_depth: 0
         )
 
@@ -437,7 +440,7 @@ Check
                             Some(n) -> cur = n
                             None -> break
             // `~` yazılmasa da değiştirilebilir ödünç alınır.
-            (Ty.Ref(true, wt), g) if not g is Ty.Ref(..) and is_place(&e) ->
+            (Ty.Ref(true, wt), g) if not g is Ty.Ref(..) ->
                 var cur = e
                 loop
                     if .inf.try_unify(&cur.ty, wt)
@@ -485,6 +488,14 @@ Check
                             if .inf.can_unify(&a[0], &x) and .p.cloneable(&t, &.inf.env, &[])
                                 .inf.unify(&a[0], &x)
                                 return ex(EK.Call(.lang_fn(f), [*x], [e]), w, s)
+                // `Result[&T, E]` -> `Result[T, E]`
+                if (Some(a), Some(b)) := (.is_lang_adt(&w, "Result"), .is_lang_adt(&g, "Result"))
+                    if (Ty.Ref(false, x), false) := (.inf.sh(&b[0]), .inf.sh(&a[0]) is Ty.Ref(..))
+                        t := .inf.full(&x)
+                        if .inf.can_unify(&a[0], &x) and .inf.can_unify(&a[1], &b[1]) and .p.cloneable(&t, &.inf.env, &[])
+                            .inf.unify(&a[0], &x)
+                            .inf.unify(&a[1], &b[1])
+                            return ex(EK.Call(.lang_fn("result_copied"), [*x, b[1].clone()], [e]), w, s)
                 if (Ty.Adt(..), Ty.Adt(..), true) := (&w, &g, is_place(&e))
                     var cur = e
                     while Some(n) := .auto_step(cur)
@@ -687,6 +698,8 @@ Check
             Box.new(when want
                 Some(w) if .inf.sh(w).is_unit() -> .discard_to(h, w)
                 // Yer ifadesi burada ödünç alınmalı; bloktan taşınarak çıkmamalı.
+                // Sözlük değerinin (`["a": 1]`) kendisi verilir, bloktaki yeri değil.
+                Some(_) if (when &t.kind: ExprK.String(n) -> n == "#m", _ -> false) -> h
                 Some(w) if is_place(&h) and (.inf.sh(w) is Ty.Ref(..) or .p.slice_of(&.inf.sh(w)).is_some()) -> .coerce(h, w)
                 _ -> h))
         .scopes.pop()
@@ -862,11 +875,14 @@ Check
                 v: List[_] = arms.iter().map(a => (&a.pat, a.guard.as_ref(), &a.body)).collect()
                 .match_(sc, s, want, ~None, &v, None)
             ExprK.While(c, b) ->
+                label := .label.take()
                 c := .expect(c, &Ty.Bool)
+                .label = label
                 b := .loop_body(b, None).0
                 ex(EK.While(Box.new(c), Box.new(b)), Ty.unit(), s)
             ExprK.WhileLet(p, c, b) ->
-                .loops.push(LoopCtx(ty: None, has_break: false))
+                label := .label.take()
+                .loops.push(LoopCtx(ty: None, has_break: false, label:))
                 sc := .expr(c, None)
                 brk := ast.Expr(kind: ExprK.Break(None), span: s)
                 m := .match_(sc, s, Some(&Ty.unit()), ~Some(Ty.unit()), &[(p, None, &**b)], Some(Some(&brk)))
@@ -898,11 +914,23 @@ Check
                             .err("E0201", s, "'return' bir '{t}' değeri döndürmeli")
                         None
                 ex(EK.Return(v), Ty.Never, s)
+            ExprK.Label(n, e) ->
+                .label = Some(n.clone())
+                .expr(e, want)
             ExprK.Break(v) ->
+                // `break ad`: adı verilen dıştaki döngüden çıkar.
+                named := when v
+                    Some(x) -> when &x.kind
+                        ExprK.String(n) -> .loop_named(n)
+                        _ -> None
+                    None -> None
+                v := if named.is_some(): None else v.as_ref()
+                k := named.unwrap_or(0)
                 if .loops.is_empty()
                     .err("E0210", s, "'break' yalnızca döngü içinde kullanılabilir")
                     return .bad(s)
-                l := .loops.last_mut()
+                at := .loops.len() - 1 - k
+                l := ~.loops[at]
                 l.has_break = true
                 lt := l.ty.clone()
                 v := when (v, lt)
@@ -915,22 +943,33 @@ Check
                     (Some(_), None) ->
                         .err("E0210", s, "yalnızca 'loop' değer döndürebilir")
                         None
-                ex(EK.Break(v), Ty.Never, s)
-            ExprK.Continue ->
+                ex(EK.Break(v, k), Ty.Never, s)
+            ExprK.Continue(n) ->
                 if .loops.is_empty()
                     .err("E0210", s, "'continue' yalnızca döngü içinde kullanılabilir")
-                ex(EK.Continue, Ty.Never, s)
+                k := when n
+                    None -> 0
+                    Some(n) -> when .loop_named(&n.name)
+                        Some(k) -> k
+                        None ->
+                            .err("E0210", n.span, "'{n.name}' adlı bir döngü yok")
+                            return .bad(s)
+                ex(EK.Continue(k), Ty.Never, s)
 
     need_unsafe(~self, s: Span, what: &String)
         if .unsafe_depth == 0
             .p.err(Diag.error("E0211", s, "{what} güvensizdir").help("güvenliğinden eminseniz `unsafe` bloğuna alın"))
 
     loop_body(~self, b: &ast.Expr, ty: Ty?) -> (Expr, Bool)
-        .loops.push(LoopCtx(ty:, has_break: false))
+        label := .label.take()
+        .loops.push(LoopCtx(ty:, has_break: false, label:))
         u := Ty.unit()
         h := .expr(b, Some(&u))
         h := .discard_to(h, &u)
         (h, .loops.pop().unwrap().has_break)
+
+    /// Adı verilen döngü kaç döngü dışarıda?
+    loop_named(self, n: &String) -> Int? = .loops.iter().rev().position(l => (when &l.label: Some(x) -> x == n, None -> false))
 
     find_local(self, n: &String) -> Int? = .scopes.iter().rev().find_map(s => s.get(n).cloned())
 
@@ -1576,6 +1615,16 @@ Check
         if [&lt, &rt].iter().any(t => t is Ty.Error | Ty.Never)
             return .bad(s)
         shift := op is BinOp.Shl | BinOp.Shr
+        // `Float / Int`: tamsayı kendiliğinden Float olur.
+        if op.is_cmp() or op is BinOp.Add | BinOp.Sub | BinOp.Mul | BinOp.Div | BinOp.Rem
+            if lt == INT and rt is Ty.Float(_)
+                sp := l.span
+                l = ex(EK.Cast(Box.new(l)), rt.clone(), sp)
+                lt = rt.clone()
+            else if rt == INT and lt is Ty.Float(_)
+                sp := r.span
+                r = ex(EK.Cast(Box.new(r)), lt.clone(), sp)
+                rt = lt.clone()
         num := (c: &Self, t: &Ty) => t is Ty.Int(_) | Ty.Float(_) or c.inf.is_int_lit(t)
         if shift and num(self, &lt) and num(self, &rt)
             .inf.try_unify(&lt, &INT)
@@ -1647,7 +1696,25 @@ Check
                 var t = .inf.sh(&h.ty)
                 while Ty.Ref(_, x) := &t: t = .inf.sh(x)
                 // `m[k] = v`: anahtar yoksa eklenir.
-                if .is_lang_adt(&t, "Map").is_some()
+                if Some(kv) := .is_lang_adt(&t, "Map")
+                    // Tipi henüz bilinmeyen haritaya ödünç değer yazılırsa harita sahipli tip tutar.
+                    if .inf.sh(&kv[0]) is Ty.Infer(_) or .inf.sh(&kv[1]) is Ty.Infer(_)
+                        var m = h
+                        while .inf.sh(&m.ty) is Ty.Ref(..): m = .deref(m)
+                        var args: List[Arg] = []
+                        for (x, a) in [(&kv[0], &**k), (&kv[1], b)]
+                            v := .expr(a, Some(x))
+                            var vt = .settle(&v.ty)
+                            while Ty.Ref(false, y) := &vt: vt = .inf.sh(y)
+                            vt := .inf.full(&vt)
+                            if .p.cloneable(&vt, &.inf.env, &[]): .inf.try_unify(x, &vt)
+                            args.push(Arg.Hir(v))
+                        (id, pre) := .find_method(&t, &"insert").unwrap()
+                        sub := .instantiate(id, pre, a.span)
+                        .make_mut(~m)
+                        args.insert(0, Arg.Hir(.rf(true, m)))
+                        h := .call_fn(id, sub, args, None, s)
+                        return ex(EK.Block([Stmt.Expr(h)], None), u, s)
                     n := ast.Ident(name: "insert", span: a.span)
                     h := .method(h, &n, &[(**k).clone(), b.clone()], None, s)
                     return ex(EK.Block([Stmt.Expr(h)], None), u, s)
@@ -1680,10 +1747,15 @@ Check
             l := .rf(true, l)
             return ex(EK.Call(.lang_fn("str_push"), [], [l, r]), u, s)
         v := .bin_h(op, l.clone(), r.clone(), s)
-        when v.k
-            EK.Error -> v
-            EK.Binary(..) -> ex(EK.AssignOp(op, Box.new(l), Box.new(r)), u, s)
-            _ -> ex(EK.Assign(Box.new(l), Box.new(v)), u, s)
+        when &v.k
+            EK.Error -> v.clone()
+            EK.Binary(_, _, r) ->
+                vt := .inf.sh(&v.ty)
+                if lt == INT and vt != INT and not .inf.is_int_lit(&vt)
+                    .mismatch(s, &lt, &vt)
+                    return .bad(s)
+                ex(EK.AssignOp(op, Box.new(l), r.clone()), u, s)
+            _ -> ex(EK.Assign(Box.new(l), Box.new(v.clone())), u, s)
 
     cast(~self, x: &ast.Expr, t: &TypeExpr, s: Span) -> Expr
         t := .ty(t)
@@ -1919,7 +1991,9 @@ Check
         _ -> false
 
     for_(~self, p: &ast.Pat, it, b: &ast.Expr, s: Span) -> Expr
+        label := .label.take()
         var h = .expr(it, None)
+        .label = label
         tr := .p.lang.traits["Iterator"]
         .solve()
         t := .inf.sh(&h.ty)
@@ -1964,7 +2038,7 @@ Check
         none := Pat(k: PK.Variant(0, []), ty: opt, span: s)
         arms := [
             hir.Arm(pat: some, guard: None, body:, span: p.span),
-            hir.Arm(pat: none, guard: None, body: ex(EK.Break(None), Ty.Never, s), span: s),
+            hir.Arm(pat: none, guard: None, body: ex(EK.Break(None, 0), Ty.Never, s), span: s),
         ]
         lp := ex(EK.Loop(Box.new(ex(EK.Match(Box.new(call), arms), Ty.unit(), s))), Ty.unit(), s)
         // Geçici değerler döngü boyunca yaşasın diye match ile bağlanır.

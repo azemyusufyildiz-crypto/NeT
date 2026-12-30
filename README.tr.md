@@ -404,7 +404,7 @@ Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Ön
 
 ## Güvenlik
 
-- Hatalı **199 program** denetleyicinin katı kipinde (`NET_KATI=1`) tek tek denenir, hepsi reddedilmelidir. Bunların 119 tanesi sahiplik kurallarını atlatmaya çalışır. Normal kipte bunlardan 38 tanesini derleyici kopyayla çözüp kabul eder; onlar da AddressSanitizer altında çalıştırılır.
+- Hatalı **204 program** denetleyicinin katı kipinde (`NET_KATI=1`) tek tek denenir, hepsi reddedilmelidir. Bunların 119 tanesi sahiplik kurallarını atlatmaya çalışır. Normal kipte bunlardan 38 tanesini derleyici kopyayla çözüp kabul eder; onlar da AddressSanitizer altında çalıştırılır.
 - Geçerli programlar ayrıca **AddressSanitizer** altında çalıştırılır.
 - Derleyicinin ön yüzü bozulmuş programlarla sınanır.
 - Güvence biçimsel olarak **kanıtlanmamıştır** ve ThreadSanitizer ile henüz sınanmamıştır.

@@ -137,7 +137,9 @@ pub enum ExprK {
     Closure { mv: bool, params: Vec<(Pat, Option<TypeExpr>)>, ret: Option<TypeExpr>, body: Box<Expr> },
     Return(Option<Box<Expr>>),
     Break(Option<Box<Expr>>),
-    Continue,
+    Continue(Option<Ident>),
+    /// `dis: for ...`: `break dis` ve `continue dis` ile adı verilen döngü.
+    Label(Name, Box<Expr>),
     Error,
 }
 

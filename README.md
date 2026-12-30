@@ -337,7 +337,7 @@ Measured on a phone (aarch64, Termux), with Rust compiled at `-C opt-level=2`. O
 
 ## Safety
 
-- **199 invalid programs** are tested one by one in the checker's strict mode (`NET_KATI=1`) and must all be rejected; 119 of them try to get around the ownership rules. In normal mode the compiler accepts 38 of those by making a copy, and those are run under AddressSanitizer.
+- **204 invalid programs** are tested one by one in the checker's strict mode (`NET_KATI=1`) and must all be rejected; 119 of them try to get around the ownership rules. In normal mode the compiler accepts 38 of those by making a copy, and those are run under AddressSanitizer.
 - Valid programs are also run under **AddressSanitizer**.
 - The guarantee has **not been formally proven**, and NeT has not been tested with ThreadSanitizer yet.
 

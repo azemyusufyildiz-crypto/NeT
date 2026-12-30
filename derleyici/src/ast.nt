@@ -139,7 +139,9 @@ pub type ExprK: Clone
     Closure(mv: Bool, params: List[(Pat, TypeExpr?)], ret: TypeExpr?, body: Box[Expr])
     Return(Option[Box[Expr]])
     Break(Option[Box[Expr]])
-    Continue
+    Continue(Ident?)
+    /// `dis: for ...`: `break dis` ve `continue dis` ile adı verilen döngü.
+    Label(String, Box[Expr])
     Error
 
 pub type Arm: Clone
