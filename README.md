@@ -330,18 +330,28 @@ error[E0207]: 'counter' cannot be modified
 
 ## Performance
 
-NeT and Rust programs doing the same work, median of 21 runs with the fastest and slowest run in parentheses, in milliseconds (lower is better):
+NeT and Rust programs doing the same work, median of 11 runs with the fastest and slowest run in parentheses, in milliseconds (lower is better):
 
 | Workload | NeT | Rust | NeT / Rust |
 |---|---:|---:|---:|
-| nbody (floating point) | 197 (158–260) | 240 (168–265) | 0.82 |
-| map (hash table) | 176 (114–205) | 211 (180–308) | 0.83 |
-| string (table with string keys) | 53 (53–71) | 64 (63–84) | 0.83 |
-| matmul (matrix multiplication) | 20 (19–26) | 15 (15–23) | 1.33 |
-| sieve (prime sieve) | 93 (81–138) | 88 (82–141) | 1.06 |
-| sort (1 million numbers) | 35 (33–45) | 35 (29–40) | 1.00 |
+| map (hash table) | 263 (236–303) | 391 (329–471) | 0.67 |
+| nbody (floating point) | 239 (207–283) | 340 (234–367) | 0.70 |
+| text (building and splitting text) | 39 (33–49) | 48 (33–53) | 0.81 |
+| string (table with string keys) | 72 (70–82) | 88 (84–95) | 0.82 |
+| queens (backtracking with bits) | 9 (6–10) | 9 (9–10) | 1.00 |
+| bfs (grid search) | 66 (49–100) | 65 (64–75) | 1.02 |
+| collatz (integer loop) | 191 (120–208) | 186 (180–203) | 1.03 |
+| mandel (fractal, floating point) | 72 (45–79) | 69 (68–77) | 1.04 |
+| hash (bit operations) | 147 (98–160) | 140 (139–158) | 1.05 |
+| sieve (prime sieve) | 207 (168–262) | 191 (166–252) | 1.08 |
+| sort (1 million numbers) | 52 (49–58) | 48 (46–57) | 1.08 |
+| fib (recursion) | 180 (108–262) | 164 (134–229) | 1.10 |
+| tree (many small allocations) | 464 (346–493) | 384 (375–434) | 1.21 |
+| matmul (matrix multiplication) | 30 (26–40) | 23 (21–34) | 1.30 |
+| edit (text difference) | 27 (19–31) | 16 (16–18) | 1.69 |
+| dyn (calls through a trait object) | 225 (170–260) | 126 (99–148) | 1.79 |
 
-Measured on a phone (aarch64, Termux), with Rust compiled at `-C opt-level=2`. One uncounted warm-up round comes first, and the language that runs first alternates every round. The phone was not idle, so small differences mean little: another 21-round measurement the same hour, with the phone busier, gave 0.77 for `map`, 0.96 for `sieve` and 1.17 for `sort`. The difference in the table workloads may come from the choice of hash function; Rust's default is more resistant to attacks. To repeat this measurement: `./bench/calistir.sh 21` (7 rounds if no number is given)
+Measured on a phone (aarch64, Termux), with Rust compiled at `-C opt-level=2`. One uncounted warm-up round comes first, and the language that runs first alternates every round. The phone was not idle, so small differences mean little; look at the ratio rather than the milliseconds. The difference in the table workloads may come from the choice of hash function; Rust's default is more resistant to attacks. To repeat this measurement: `./bench/calistir.sh 11` (7 rounds if no number is given)
 
 ## Safety
 

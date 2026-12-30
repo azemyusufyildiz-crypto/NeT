@@ -397,18 +397,28 @@ Python ya da Go kadar kolay değildir, çünkü kaynaklarda ve referanslarda sah
 
 ## Başarım
 
-Aynı işi yapan NeT ve Rust programları, 21 koşunun ortancası (parantezde en hızlı ve en yavaş koşu), milisaniye (küçük olan iyi):
+Aynı işi yapan NeT ve Rust programları, 11 koşunun ortancası (parantezde en hızlı ve en yavaş koşu), milisaniye (küçük olan iyi):
 
 | Yük | NeT | Rust | NeT / Rust |
 |---|---:|---:|---:|
-| nbody (kayan nokta) | 197 (158–260) | 240 (168–265) | 0,82 |
-| map (karma tablo) | 176 (114–205) | 211 (180–308) | 0,83 |
-| string (metin anahtarlı tablo) | 53 (53–71) | 64 (63–84) | 0,83 |
-| matmul (matris çarpımı) | 20 (19–26) | 15 (15–23) | 1,33 |
-| sieve (asal eleği) | 93 (81–138) | 88 (82–141) | 1,06 |
-| sort (1 milyon sayı) | 35 (33–45) | 35 (29–40) | 1,00 |
+| map (karma tablo) | 263 (236–303) | 391 (329–471) | 0,67 |
+| nbody (kayan nokta) | 239 (207–283) | 340 (234–367) | 0,70 |
+| text (metin kurma ve bölme) | 39 (33–49) | 48 (33–53) | 0,81 |
+| string (metin anahtarlı tablo) | 72 (70–82) | 88 (84–95) | 0,82 |
+| queens (bitlerle geri izleme) | 9 (6–10) | 9 (9–10) | 1,00 |
+| bfs (ızgarada arama) | 66 (49–100) | 65 (64–75) | 1,02 |
+| collatz (tamsayı döngüsü) | 191 (120–208) | 186 (180–203) | 1,03 |
+| mandel (fraktal, kayan nokta) | 72 (45–79) | 69 (68–77) | 1,04 |
+| hash (bit işlemleri) | 147 (98–160) | 140 (139–158) | 1,05 |
+| sieve (asal eleği) | 207 (168–262) | 191 (166–252) | 1,08 |
+| sort (1 milyon sayı) | 52 (49–58) | 48 (46–57) | 1,08 |
+| fib (özyineleme) | 180 (108–262) | 164 (134–229) | 1,10 |
+| tree (çok sayıda küçük bellek ayırma) | 464 (346–493) | 384 (375–434) | 1,21 |
+| matmul (matris çarpımı) | 30 (26–40) | 23 (21–34) | 1,30 |
+| edit (metin farkı) | 27 (19–31) | 16 (16–18) | 1,69 |
+| dyn (trait nesnesi üzerinden çağrı) | 225 (170–260) | 126 (99–148) | 1,79 |
 
-Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Önce sonucu sayılmayan bir ısınma turu yapılır, her turda önce çalışan dil değişir. Telefon ölçüm sırasında boşta değildi, bu yüzden küçük farklar anlamlı sayılmaz: aynı saatte, telefon daha meşgulken yapılan 21 turluk başka bir ölçümde oran `map` için 0,77, `sieve` için 0,96, `sort` için 1,17 çıktı. Tablo işlerindeki fark karma fonksiyonu seçiminden de gelebilir; Rust'ın varsayılanı saldırılara karşı daha dayanıklıdır. Aynı ölçümü yapmak için: `./bench/calistir.sh 21` (sayı verilmezse 7 tur)
+Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Önce sonucu sayılmayan bir ısınma turu yapılır, her turda önce çalışan dil değişir. Telefon ölçüm sırasında boşta değildi, bu yüzden küçük farklar anlamlı sayılmaz; milisaniyeye değil orana bakın. Tablo işlerindeki fark karma fonksiyonu seçiminden de gelebilir; Rust'ın varsayılanı saldırılara karşı daha dayanıklıdır. Aynı ölçümü yapmak için: `./bench/calistir.sh 11` (sayı verilmezse 7 tur)
 
 ## Güvenlik
 

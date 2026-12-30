@@ -153,6 +153,32 @@ pub fn pure_place(e: &Expr) -> bool {
     }
 }
 
+/// Yan etkisiz bir yerin dayandığı yerel.
+fn place_root(e: &Expr) -> Option<LocalId> {
+    match &e.k {
+        EK::Local(l) => Some(*l),
+        EK::Field(b, _) | EK::Deref(b) => place_root(b),
+        _ => None,
+    }
+}
+/// Yerelin kendi içindeki yer: referans üzerinden gidilmez.
+fn owned_root(e: &Expr) -> Option<LocalId> {
+    match &e.k {
+        EK::Local(l) => Some(*l),
+        EK::Field(b, _) => owned_root(b),
+        _ => None,
+    }
+}
+/// Başka değerleri değiştiremeyen ifade.
+fn no_effect(e: &Expr) -> bool {
+    match &e.k {
+        EK::Int(_) | EK::Float(_) | EK::Bool(_) | EK::Char(_) | EK::Local(_) => true,
+        EK::Field(a, _) | EK::Deref(a) | EK::Unary(_, a) | EK::Cast(a) => no_effect(a),
+        EK::Binary(_, a, b) => no_effect(a) && no_effect(b),
+        _ => false,
+    }
+}
+
 impl<'a> Check<'a> {
     fn new(p: &'a mut Program, sc: Scope, env: Vec<(Ty, Bound)>, ret: Ty) -> Check<'a> {
         let (cfirst, dfirst) = (p.closures.len(), p.diags.len());
@@ -1857,7 +1883,8 @@ impl<'a> Check<'a> {
                 };
                 let mut v = vec![Arg::Hir(r)];
                 v.extend(args.iter().map(Arg::Ast));
-                return self.call_fn(id, sub, v, want, s);
+                let e = self.call_fn(id, sub, v, want, s);
+                return if &*name.name == "push" && args.len() == 1 { self.push_direct(e) } else { e };
             }
             let next = self.slice_step(&cur, &name.name);
             if let Some(n) = next {
@@ -2283,7 +2310,8 @@ impl<'a> Check<'a> {
         if op == BinOp::Add && self.is_lang_adt(&lt, "String").is_some() {
             let r = self.coerce(r, &Ty::rf(false, lt));
             let l = self.rf(true, l);
-            return ex(EK::Call(self.lang_fn("str_push"), vec![], vec![l, r]), u, s);
+            let e = ex(EK::Call(self.lang_fn("str_push"), vec![], vec![l, r]), u, s);
+            return self.push_direct(e);
         }
         let v = self.bin_h(op, l.clone(), r.clone(), s);
         match v.k.clone() {
@@ -2376,6 +2404,96 @@ impl<'a> Check<'a> {
         self.solve();
         let tail = self.lref(l, s);
         ex(EK::Block(out, Some(Box::new(tail))), st, s)
+    }
+
+    /// Kopyalanması serbest olduğu kesin bilinen tip.
+    fn surely_copy(&self, t: &Ty) -> bool {
+        let t = self.inf.full(t);
+        match &t {
+            Ty::Tuple(v) => v.iter().all(|t| self.surely_copy(t)),
+            _ => self.inf.is_int_lit(&t) || self.p.is_copy(&t, &self.inf.env),
+        }
+    }
+
+    /// `s.push("{n},")`: geçici metin kurmadan doğrudan `s`ye yazar. Yalnızca gömülen değerler
+    /// `s` ile bellek paylaşamıyorsa: sayı, Bool, Char ya da başka bir yereldeki metin.
+    fn push_direct(&mut self, e: Expr) -> Expr {
+        let st = self.p.string();
+        let EK::Call(f, _, args) = &e.k else { return e };
+        let [Expr { k: EK::Ref(true, to), .. }, Expr { k: EK::Ref(false, b), .. }] = &args[..] else { return e };
+        let EK::Block(v, Some(_)) = &b.k else { return e };
+        let (Some(root), Some(Stmt::Let(_, Expr { k: EK::Call(new, ..), .. }, None))) = (place_root(to), v.first()) else { return e };
+        if *new != self.lang_fn("str_new") || self.inf.sh(&to.ty) != st || !self.p.modules[self.p.fns[*f].module].is_std {
+            return e;
+        }
+        let (mut texts, mut simple) = (false, true);
+        for x in &v[1..] {
+            let Stmt::Expr(Expr { k: EK::Call(_, _, a), .. }) = x else { return e };
+            let Some(Expr { k: EK::Ref(false, h), .. }) = a.first() else { continue };
+            match self.inf.full(&h.ty) {
+                Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char => simple &= no_effect(h),
+                t if self.inf.is_int_lit(&t) => simple &= no_effect(h),
+                t if t == st && owned_root(h).is_some_and(|r| r != root) => texts = true,
+                _ => return e,
+            }
+        }
+        if texts && !simple {
+            return e;
+        }
+        let (to, v) = (to.clone(), v.clone());
+        let (mut lets, mut out) = (vec![], vec![]);
+        for x in v.into_iter().skip(1) {
+            let Stmt::Expr(Expr { k: EK::Call(f, sub, mut a), ty, span }) = x else { unreachable!() };
+            let target = self.rf(true, (*to).clone());
+            if let EK::Ref(false, h) = &a[0].k {
+                let h = (**h).clone();
+                if self.inf.sh(&h.ty) != st {
+                    // Değer yazmadan önce hesaplanır; `s`yi okuyabilir.
+                    let l = self.temp(h.ty.clone(), h.span);
+                    a[0] = self.rf(false, self.lref(l, h.span));
+                    lets.push(Stmt::Let(Pat { k: PK::Bind(l, BindMode::Value), ty: h.ty.clone(), span: h.span }, h, None));
+                }
+                a[1] = target;
+            } else {
+                a[0] = target;
+            }
+            out.push(Stmt::Expr(ex(EK::Call(f, sub, a), ty, span)));
+        }
+        lets.extend(out);
+        ex(EK::Block(lets, None), Ty::unit(), e.span)
+    }
+
+    /// `for x in [a, b]`: kopyalanabilen az sayıda eleman için bellek ayrılmaz, dizi yığında durur.
+    fn list_to_array(&mut self, e: Expr) -> Expr {
+        let EK::Block(v, Some(_)) = &e.k else { return e };
+        let Some(Stmt::Let(_, Expr { k: EK::Call(new, sub, _), .. }, None)) = v.first() else { return e };
+        if *new != self.lang_fn("list_with_capacity") || !(2..=65).contains(&v.len()) || !self.surely_copy(&sub[0]) {
+            return e;
+        }
+        let (elem, n, s) = (sub[0].clone(), v.len() as u64 - 1, e.span);
+        let items: Vec<Expr> = v[1..]
+            .iter()
+            .filter_map(|x| match x {
+                Stmt::Expr(Expr { k: EK::Call(_, _, a), .. }) => a.get(1).cloned(),
+                _ => None,
+            })
+            .collect();
+        let at = Ty::Array(Box::new(elem.clone()), n);
+        let l = self.temp(at.clone(), s);
+        let mut out = vec![];
+        for (i, x) in items.into_iter().enumerate() {
+            let sp = x.span;
+            if i == 0 {
+                let r = ex(EK::Repeat(Box::new(x), n), at.clone(), sp);
+                out.push(Stmt::Let(Pat { k: PK::Bind(l, BindMode::Value), ty: at.clone(), span: s }, r, None));
+                continue;
+            }
+            let i = ex(EK::Int(i as i128), INT, sp);
+            let to = ex(EK::ArrIndex(Box::new(self.lref(l, s)), Box::new(i)), elem.clone(), sp);
+            out.push(Stmt::Expr(ex(EK::Assign(Box::new(to), Box::new(x)), Ty::unit(), sp)));
+        }
+        let tail = self.lref(l, s);
+        ex(EK::Block(out, Some(Box::new(tail))), at, s)
     }
 
     /// `[a, b, c]` -> List kurulumu (ya da beklenen tip sabit diziyse dizi değil, hata).
@@ -2601,6 +2719,7 @@ impl<'a> Check<'a> {
         self.label = label;
         let tr = self.p.lang.traits["Iterator"];
         self.solve();
+        h = self.list_to_array(h);
         let t = self.inf.sh(&h.ty);
         if t == Ty::Error {
             self.scopes.push(HashMap::new());

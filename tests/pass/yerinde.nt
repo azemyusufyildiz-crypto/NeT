@@ -1,0 +1,45 @@
+// Geçici bellek ayırmayan iki yol: s.push("...{x}...") ve for x in [a, b]. Sonuç değişmemeli.
+type Kutu(ad: String, n: Int)
+yan(s: ~String) -> Int
+    s.push("!")
+    s.len()
+ekle(out: ~String, ad: &String, n: Int) = out.push("{ad}={n};")
+
+s = "ab"
+s.push("{s}{s.len()}")
+print(s)
+s.push("{s.len()}-{s.len()}")
+print(s)
+t = "t"
+s.push("{t}{yan(~t)}")
+print(s, t)
+s += "{1 + 2}:{2.5:.2}:{true}:{'x'}:{7:0>3}"
+print(s)
+k = Kutu("k", 3)
+k.ad.push("{k.n}{k.ad}{t}")
+print(k.ad)
+ekle(~s, t, 4)
+r = &s
+s.push("{r}{r.len()}{t}{k.n}")
+print(s)
+f := () => s.push("{k.n * 2}{t}")
+f()
+f()
+print(s)
+for x in [3, 1, 2]
+    if x == 2: break
+    print(x)
+for (a, b) in [("bir", 1), ("iki", 2)]: print(a, b)
+for x in ["a", "b"]: print(x.to_upper())
+for x in [1 as Byte, 2]: print(x)
+for f in [1.5, 2.5]: print(f)
+en = &0
+for x in [4, 9, 5]: if *x > *en: en = x
+print(en)
+topla = []
+for x in [1, 2]: for y in [x * 10, x + 1]: topla.push(*y)
+print(topla)
+for x in [Some(1), None]: print(x)
+for x in [t, s]: print(x.len())
+bos: List[Int] = []
+for x in bos: print(x)

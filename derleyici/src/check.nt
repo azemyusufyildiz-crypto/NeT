@@ -137,6 +137,22 @@ pub pure_place(e: &Expr) -> Bool = when &e.k
     EK.Local(_) -> true
     EK.Field(b, _) | EK.Deref(b) -> pure_place(b)
     _ -> false
+/// Yan etkisiz bir yerin dayandığı yerel.
+place_root(e: &Expr) -> Int? = when &e.k
+    EK.Local(l) -> Some(*l)
+    EK.Field(b, _) | EK.Deref(b) -> place_root(b)
+    _ -> None
+/// Yerelin kendi içindeki yer: referans üzerinden gidilmez.
+owned_root(e: &Expr) -> Int? = when &e.k
+    EK.Local(l) -> Some(*l)
+    EK.Field(b, _) -> owned_root(b)
+    _ -> None
+/// Başka değerleri değiştiremeyen ifade.
+no_effect(e: &Expr) -> Bool = when &e.k
+    EK.Int(_) | EK.Float(_) | EK.Bool(_) | EK.Char(_) | EK.Local(_) -> true
+    EK.Field(a, _) | EK.Deref(a) | EK.Unary(_, a) | EK.Cast(a) -> no_effect(a)
+    EK.Binary(_, a, b) -> no_effect(a) and no_effect(b)
+    _ -> false
 
 Check
     new(p: ~Program, sc: Scope, env: List[(Ty, Bound)], ret: Ty) -> Check
@@ -1416,7 +1432,8 @@ Check
                         .rf(true, cur)
                 var v = [Arg.Hir(r)]
                 v.extend(args.iter().map(a => Arg.Ast(a)))
-                return .call_fn(id, sub, v, want, s)
+                e := .call_fn(id, sub, v, want, s)
+                return if name.name == "push" and args.len() == 1: .push_direct(e) else e
             next := .slice_step(&cur, &name.name)
             if Some(n) := next
                 cur = n
@@ -1745,7 +1762,7 @@ Check
         if op == BinOp.Add and .is_lang_adt(&lt, "String").is_some()
             r := .coerce(r, &Ty.rf(false, lt))
             l := .rf(true, l)
-            return ex(EK.Call(.lang_fn("str_push"), [], [l, r]), u, s)
+            return .push_direct(ex(EK.Call(.lang_fn("str_push"), [], [l, r]), u, s))
         v := .bin_h(op, l.clone(), r.clone(), s)
         when &v.k
             EK.Error -> v.clone()
@@ -1819,6 +1836,115 @@ Check
         .solve()
         tail := .lref(l, s)
         ex(EK.Block(out, Some(Box.new(tail))), st, s)
+
+    /// Kopyalanması serbest olduğu kesin bilinen tip.
+    surely_copy(self, t: &Ty) -> Bool
+        t := .inf.full(t)
+        when &t
+            Ty.Tuple(v) -> v.iter().all(t => .surely_copy(t))
+            _ -> .inf.is_int_lit(&t) or .p.is_copy(&t, &.inf.env)
+
+    /// `s.push("{n},")`: geçici metin kurmadan doğrudan `s`ye yazar. Yalnızca gömülen değerler
+    /// `s` ile bellek paylaşamıyorsa: sayı, Bool, Char ya da başka bir yereldeki metin.
+    push_direct(~self, e: Expr) -> Expr
+        st := .p.string()
+        (f, to, v) := when .push_parts(&e)
+            Some(x) -> x
+            None -> return e
+        root := place_root(&to) else return e
+        if .inf.sh(&to.ty) != st or not .p.modules[.p.fns[f].module].is_std: return e
+        var texts = false
+        var simple = true
+        for x in &v
+            a := when x
+                Stmt.Expr(Expr(k: EK.Call(_, _, a), ..)) -> a
+                _ -> return e
+            h := when a.first()
+                Some(Expr(k: EK.Ref(false, h), ..)) -> &**h
+                _ -> continue
+            t := .inf.full(&h.ty)
+            if t is Ty.Int(_) | Ty.Float(_) | Ty.Bool | Ty.Char or .inf.is_int_lit(&t)
+                if not no_effect(h): simple = false
+            else if t == st and owned_root(h).is_some_and(r => r != root)
+                texts = true
+            else
+                return e
+        if texts and not simple: return e
+        var lets = []
+        var out = []
+        for x in v.into_iter()
+            when x
+                Stmt.Expr(Expr(k: EK.Call(f, sub, var a), ty:, span:)) ->
+                    target := .rf(true, to.clone())
+                    hole := when &a[0].k
+                        EK.Ref(false, h) -> Some((**h).clone())
+                        _ -> None
+                    if Some(h) := hole
+                        if .inf.sh(&h.ty) != st
+                            // Değer yazmadan önce hesaplanır; `s`yi okuyabilir.
+                            (ht, hs) := (h.ty.clone(), h.span)
+                            l := .temp(ht.clone(), hs)
+                            a[0] = .rf(false, .lref(l, hs))
+                            lets.push(Stmt.Let(Pat(k: PK.Bind(l, BindMode.Value), ty: ht, span: hs), h, None))
+                        a[1] = target
+                    else
+                        a[0] = target
+                    out.push(Stmt.Expr(ex(EK.Call(f, sub, a), ty, span)))
+                _ -> ()
+        lets.append(out)
+        ex(EK.Block(lets, None), Ty.unit(), e.span)
+    /// `push(~yer, &"...{x}...")` çağrısının fonksiyonu, yeri ve metni kuran adımları.
+    push_parts(self, e: &Expr) -> (Int, Expr, List[Stmt])?
+        (f, args) := when &e.k
+            EK.Call(f, _, args) if args.len() == 2 -> (*f, args)
+            _ -> return None
+        to := when &args[0].k
+            EK.Ref(true, x) -> &**x
+            _ -> return None
+        v := when &args[1].k
+            EK.Ref(false, b) -> &**b
+            _ -> return None
+        v := when &v.k
+            EK.Block(v, Some(_)) -> v
+            _ -> return None
+        when v.first()
+            Some(Stmt.Let(_, Expr(k: EK.Call(new, _, _), ..), None)) if *new == .lang_fn("str_new") ->
+                Some((f, to.clone(), v.iter().skip(1).map(x => x.clone()).collect()))
+            _ -> None
+
+    /// `for x in [a, b]`: kopyalanabilen az sayıda eleman için bellek ayrılmaz, dizi yığında durur.
+    list_to_array(~self, e: Expr) -> Expr
+        (elem, items) := when .list_parts(&e)
+            Some(x) -> x
+            None -> return e
+        s := e.span
+        n := items.len()
+        at := Ty.Array(Box.new(elem.clone()), n)
+        l := .temp(at.clone(), s)
+        var out = []
+        for (i, x) in items.into_iter().enumerate()
+            sp := x.span
+            if i == 0
+                r := ex(EK.Repeat(Box.new(x), n), at.clone(), sp)
+                out.push(Stmt.Let(Pat(k: PK.Bind(l, BindMode.Value), ty: at.clone(), span: s), r, None))
+                continue
+            i := ex(EK.Int(Buyuk.of(i)), INT, sp)
+            to := ex(EK.ArrIndex(Box.new(.lref(l, s)), Box.new(i)), elem.clone(), sp)
+            out.push(Stmt.Expr(ex(EK.Assign(Box.new(to), Box.new(x)), Ty.unit(), sp)))
+        tail := .lref(l, s)
+        ex(EK.Block(out, Some(Box.new(tail))), at, s)
+    list_parts(self, e: &Expr) -> (Ty, List[Expr])?
+        v := when &e.k
+            EK.Block(v, Some(_)) -> v
+            _ -> return None
+        elem := when v.first()
+            Some(Stmt.Let(_, Expr(k: EK.Call(new, sub, _), ..), None)) if *new == .lang_fn("list_with_capacity") -> &sub[0]
+            _ -> return None
+        if v.len() < 2 or v.len() > 65 or not .surely_copy(elem): return None
+        var items = []
+        for x in v.iter().skip(1)
+            if Stmt.Expr(Expr(k: EK.Call(_, _, a), ..)) := x: items.push(a[1].clone())
+        Some((elem.clone(), items))
 
     /// `[a, b, c]` -> List kurulumu (ya da beklenen tip sabit diziyse dizi değil, hata).
     list(~self, v: &[ast.Expr], w: Option[&Ty], s: Span) -> Expr
@@ -1996,6 +2122,7 @@ Check
         .label = label
         tr := .p.lang.traits["Iterator"]
         .solve()
+        h = .list_to_array(h)
         t := .inf.sh(&h.ty)
         if t == Ty.Error
             .scopes.push(Map.new())

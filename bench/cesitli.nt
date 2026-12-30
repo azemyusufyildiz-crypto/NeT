@@ -1,0 +1,147 @@
+// Birbirinden farklı on yük: özyineleme, ağaç, bit işleri, tablo, metin, dyn çağrı.
+use std.time.Timer
+
+fib(n: Int) -> Int = if n < 2: n else fib(n - 1) + fib(n - 2)
+
+collatz(limit: Int) -> Int
+    var best = 0
+    var at = 0
+    for i in 1..limit
+        var x = i
+        var n = 0
+        while x != 1
+            x = if x % 2 == 0: x / 2 else 3 * x + 1
+            n += 1
+        if n > best
+            best = n
+            at = i
+    at
+
+place(n, cols, d1, d2: Int) -> Int
+    all := (1 << n) - 1
+    if cols == all: return 1
+    var free = all & ^(cols | d1 | d2)
+    var count = 0
+    while free != 0
+        bit := free & -free
+        free ^= bit
+        count += place(n, cols | bit, (d1 | bit) << 1, (d2 | bit) >> 1)
+    count
+
+mandel(n: Int) -> Int
+    var total = 0
+    for y in 0..n
+        for x in 0..n
+            cr := 3.0 * (x as Float) / (n as Float) - 2.0
+            ci := 2.0 * (y as Float) / (n as Float) - 1.0
+            var a = 0.0
+            var b = 0.0
+            var k = 0
+            while k < 100 and a * a + b * b < 4.0
+                t := a * a - b * b + cr
+                b = 2.0 * a * b + ci
+                a = t
+                k += 1
+            total += k
+    total
+
+type Tree(left, right: Option[Box[Tree]])
+make(d: Int) -> Tree
+    if d == 0: return Tree(None, None)
+    Tree(Some(Box.new(make(d - 1))), Some(Box.new(make(d - 1))))
+size(t: &Tree) -> Int
+    l := when &t.left: Some(x) -> size(x), None -> 0
+    r := when &t.right: Some(x) -> size(x), None -> 0
+    1 + l + r
+
+distance(a, b: &List[Byte]) -> Int
+    var row = (0..=b.len()).collect()
+    for i in 0..a.len()
+        var diag = row[0]
+        row[0] = i + 1
+        for j in 0..b.len()
+            up := row[j + 1]
+            cost := if a[i] == b[j]: diag else 1 + diag.min(up).min(row[j])
+            diag = up
+            row[j + 1] = cost
+    row[b.len()]
+
+bfs(n: Int) -> Int
+    var dist = List.filled(-1, n * n)
+    var queue = [0]
+    dist[0] = 0
+    var head = 0
+    while head < queue.len()
+        p := queue[head]
+        head += 1
+        x := p % n
+        y := p / n
+        d := dist[p] + 1
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            a := x + dx
+            b := y + dy
+            if a < 0 or b < 0 or a >= n or b >= n or (a * 7 + b * 13) % 5 == 0 and a % 3 != 0: continue
+            q := b * n + a
+            if dist[q] < 0
+                dist[q] = d
+                queue.push(q)
+    queue.len()
+
+hash(n: Int) -> U64
+    var h = 14695981039346656037 as U64
+    for i in 0..n
+        h = (h ^ (i & 255) as U64).wrapping_mul(1099511628211)
+        h ^= h >> 29
+    h
+
+trait Shape
+    area(self) -> Int
+type Square(a: Int)
+type Rect(a, b: Int)
+type Tri(a, b: Int)
+Square: Shape
+    area(self) -> Int = .a * .a
+Rect: Shape
+    area(self) -> Int = .a * .b
+Tri: Shape
+    area(self) -> Int = .a * .b / 2
+shapes(n: Int) -> Int
+    var l: List[Box[dyn Shape]] = []
+    for i in 0..n
+        when i * 7 % 3
+            0 -> l.push(Box.new(Square(i % 10)))
+            1 -> l.push(Box.new(Rect(i % 10, 3)))
+            _ -> l.push(Box.new(Tri(i % 10, 4)))
+    var sum = 0
+    for _ in 0..20: for s in &l: sum += s.area()
+    sum
+
+numbers(n: Int) -> Int
+    var s = String.new()
+    for i in 0..n
+        s.push("{i * 37 % 100003}")
+        s.push(",")
+    var sum = 0
+    for p in s.split_views(","): sum += p.to_int().unwrap_or(0)
+    sum
+
+run[T: Show, F: Fn() -> T](name: String, f: F)
+    t := Timer.start()
+    r := f()
+    ms := t.elapsed_ms()
+    print("{name} {r}")
+    eprint("{name} {ms:.0} ms")
+
+main()
+    run("fib", () => fib(38))
+    run("collatz", () => collatz(1000000))
+    run("queens", () => place(12, 0, 0, 0))
+    run("mandel", () => mandel(700))
+    run("tree", () => (0..20).map(_ => size(&make(16))).sum())
+    a := (0..3000).map(i => (i * i % 26) as Byte).collect()
+    b := (0..3000).map(i => (i * 7 % 26) as Byte).collect()
+    run("edit", () => distance(&a, &b))
+    run("bfs", () => bfs(1500))
+    run("hash", () => hash(60000000))
+    run("dyn", () => shapes(500000))
+    run("text", () => numbers(1000000))

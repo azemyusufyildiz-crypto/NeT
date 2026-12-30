@@ -8,12 +8,12 @@ N=${1:-7}
 case $N in ''|*[!0-9]*|0) echo "tekrar sayısı pozitif bir tamsayı olmalı" >&2; exit 2;; esac
 Y=${NET:-target/release/net}; [ -x "$Y" ] || Y=target/debug/net
 D=build/bench; mkdir -p $D
-for b in sayisal koleksiyon; do
+for b in sayisal koleksiyon cesitli; do
   rm -f $D/$b.y $D/$b.r
   "$Y" build --release bench/$b.nt -o $D/$b.y >/dev/null &
   rustc -C opt-level=2 bench/rust/$b.rs -o $D/$b.r &
 done; wait
-for b in sayisal koleksiyon; do
+for b in sayisal koleksiyon cesitli; do
   [ -x $D/$b.y ] && [ -x $D/$b.r ] || { echo "$b derlenemedi" >&2; exit 1; }
 done
 
@@ -25,7 +25,7 @@ olc() {
 : >$D/hepsi
 i=0
 while [ $i -le "$N" ]; do
-  for b in sayisal koleksiyon; do
+  for b in sayisal koleksiyon cesitli; do
     if [ $((i % 2)) = 0 ]; then olc $b y NeT; olc $b r Rust; else olc $b r Rust; olc $b y NeT; fi >$D/tur || exit 1
     [ $i = 0 ] || cat $D/tur >>$D/hepsi
     cmp $D/$b.yo $D/$b.ro || { echo "$b: çıktılar farklı" >&2; exit 1; }
