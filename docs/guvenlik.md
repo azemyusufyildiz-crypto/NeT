@@ -20,6 +20,8 @@ Bu güvence **biçimsel olarak kanıtlanmamıştır**. Dayandığı güvenilir p
 
 **`& ~T` üzerinden yazma.** Tip denetleyicisi, `&self` arkasındaki `~` alanı değiştirilebilir sayıyordu. `unsafe` içermeyen bir program aynı listeye iki `~` alıp serbest bırakılmış bellek okuyabiliyordu. Tip denetimi düzeltildi. Ayrıca aynı kuralı MIR üzerinde bağımsız denetleyen ikinci bir geçiş (`verify_mut`) eklendi ve kaçış yolları `tests/fail/odunc.nt`'a yazıldı.
 
+**Kapanıştan kaçan referans (0.2.0 ve öncesi).** Derleyici, çakışan bir ödüncü çözmek için sakladığı basit (`Copy`) değerin kopyasını fonksiyon sonunda ölmüş saymıyordu; kapanış ya da fonksiyon bu kopyaya referans döndürüp geçersiz bellek okutabiliyordu. 0.2.1'de düzeltildi (`saved_copies_do_not_escape_closures`).
+
 **Erken dönüş.** `f(g()?)` gibi ifadelerde erken dönüş, henüz başlatılmamış geçiciyi yok ediyordu (geçersiz `free`). Düzeltildi, `tests/pass/erken.nt` eklendi ve aynı türden hataları derleme anında yakalayan MIR doğrulayıcısı yazıldı.
 
 ## Standart kütüphane ve araçlar

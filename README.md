@@ -408,6 +408,19 @@ When reporting a bug, include the smallest example, the output of `net version` 
 
 More documentation (in Turkish): [book](docs/kitapcik/README.md) · [API reference](docs/kitapcik/22-api-referansi.md) · [language specification](docs/dil-belirtimi.md) · [architecture](docs/mimari.md) · [safety notes](docs/guvenlik.md) · [status](docs/durum.md)
 
+## Built with AI, checked by tests
+
+NeT is developed with [Claude Code](https://claude.com/claude-code), Anthropic's coding assistant. The project owner decides the direction, the syntax and the priorities; most of the code, tests and documentation is written by Claude.
+
+Please judge it by what you can check, not by who typed it:
+
+- The compiler compiles itself. The Rust version and the NeT version must produce byte-for-byte identical LLVM IR.
+- 204 invalid programs must be rejected, and valid ones also run under AddressSanitizer.
+- Benchmarks are in the repository and can be repeated. Results where NeT is slower than Rust are published too, for example in the [sorting report](docs/siralama.md) (Turkish).
+- Bugs we find, including memory-safety ones, are written down in the [release notes](https://github.com/azemyusufyildiz-crypto/NeT/releases) and the [safety notes](docs/guvenlik.md) (Turkish).
+
+It is still a young project: no independent expert has reviewed it, so do not use it for critical systems.
+
 ## License
 
 [MIT](LICENSE)

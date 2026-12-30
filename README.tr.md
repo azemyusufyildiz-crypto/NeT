@@ -498,6 +498,19 @@ Hata bildirirken en küçük örneği, `net version` çıktısını ve işletim 
 | [Güvenlik notları](docs/guvenlik.md) | güvence, sınırlar, bulunan hatalar |
 | [Durum](docs/durum.md) | hazır olanlar ve eksikler |
 
+## Yapay zekâ desteğiyle, testlerle denetlenerek
+
+NeT, Anthropic'in kodlama yardımcısı [Claude Code](https://claude.com/claude-code) ile geliştiriliyor. Yöne, sözdizimine ve önceliklere proje sahibi karar verir; kodun, testlerin ve belgelerin çoğunu Claude yazar.
+
+Projeyi kimin yazdığına göre değil, kendiniz denetleyebildiklerinize göre değerlendirin:
+
+- Derleyici kendini derler. Rust sürümü ile NeT sürümü bayt bayt aynı LLVM IR'yi üretmek zorundadır.
+- 204 hatalı program reddedilmek zorundadır; geçerli programlar AddressSanitizer altında da çalıştırılır.
+- Benchmark'lar depodadır ve tekrarlanabilir. NeT'in Rust'tan yavaş kaldığı sonuçlar da yayımlanır, örneğin [sıralama raporunda](docs/siralama.md).
+- Bulunan hatalar, bellek güvenliği açıkları dahil, [sürüm notlarına](https://github.com/azemyusufyildiz-crypto/NeT/releases) ve [güvenlik notlarına](docs/guvenlik.md) yazılır.
+
+Proje henüz genç: bağımsız bir uzman tarafından incelenmedi, kritik sistemlerde kullanmayın.
+
 ## Lisans
 
 [MIT](LICENSE)
