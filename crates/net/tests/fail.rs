@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 fn run(file: &str) {
+    // Kopyayla çözme kapalı: burada denetleyicinin kendisi sınanır.
+    std::env::set_var("NET_KATI", "1");
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fail").join(file);
     let text = std::fs::read_to_string(&path).unwrap();
     let cases: Vec<&str> = text.split("//# ").skip(1).collect();

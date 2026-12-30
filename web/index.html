@@ -67,10 +67,10 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 <script>
 {
 const $ = i => document.getElementById(i), kod = $("kod"), girdi = $("girdi"), cikti = $("cikti"), durum = $("durum"), dugme = $("calistir"), sec = $("ornek");
-const sakla = (k, v) => { try { localStorage.setItem("net." + k, v); } catch {} };
-const bul = k => { try { return localStorage.getItem("net." + k); } catch { return null; } };
+const sakla = (k, v) => { try { localStorage.setItem("net2." + k, v); } catch {} };
+const bul = k => { try { return localStorage.getItem("net2." + k); } catch { return null; } };
 const kac = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
-const SOZ = /(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"|`[^`]*`)|\b(fn|let|var|const|if|else|match|for|in|while|loop|break|continue|return|struct|enum|trait|impl|use|pub|async|await|move|unsafe|extern|from|with|type|and|or|not|as|true|false|test|macro|mut|dyn|self|Self)\b/g;
+const SOZ = /(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"|`[^`]*`)|\b(var|const|if|else|when|do|for|in|while|loop|break|continue|return|trait|type|is|use|pub|async|await|move|unsafe|extern|from|and|or|not|as|true|false|test|macro|dyn|self|Self)\b/g;
 let hataSatiri = 0;
 const boya = () => {
   let o = "", i = 0; const s = kod.value;
@@ -151,6 +151,9 @@ kod.oninput = () => { sec.value = ""; degisti(); };
 girdi.oninput = () => sakla("girdi", girdi.value);
 dugme.onclick = kos;
 $("bicim").onclick = () => { if (dugme.disabled) return; mod(true); isci.postMessage({ bicim: kod.value }); };
+// Satır, altında girintili bir blok bekliyor mu?
+const blokAcar = l => /([(\[]|=>|->|[^=!<>]=|\belse)\s*$/.test(l) || /\bwhen\b[^:]*$/.test(l)
+  || /^\s*(else )?(if|for|while|loop|do|unsafe|type|trait)\b(?!.*(: |=.*[|]))/.test(l) || /^(pub |async )*[a-zçğıöşü_][\wçğıöşü]*(\[.*?\])?\([^=]*\)( -> [^=]+)?\s*$/.test(l);
 let kacis = false;                 // Esc'ten sonra Tab düzenleyiciden çıkar
 kod.onkeydown = e => {
   if (e.key === "Escape") kacis = true;
@@ -158,7 +161,7 @@ kod.onkeydown = e => {
   else if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     const on = kod.value.slice(0, kod.selectionStart), l = on.slice(on.lastIndexOf("\n") + 1);
-    document.execCommand("insertText", false, "\n" + /^ */.exec(l)[0] + (/[{([]\s*$/.test(l) ? "    " : ""));
+    document.execCommand("insertText", false, "\n" + /^ */.exec(l)[0] + (blokAcar(l) ? "    " : ""));
   } else if (e.key !== "Shift") kacis = false;
 };
 addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !dugme.disabled) { e.preventDefault(); kos(); } });

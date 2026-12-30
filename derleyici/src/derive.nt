@@ -1,0 +1,107 @@
+use ast.*
+use diag.(Diag, Span)
+use ek.*
+use lexer.(lex, Token)
+use parser
+use types.Program
+
+// `type X: Show, Eq, ...` türetmeleri: kaynak metin üretip aynı
+// lexer/parser'dan geçirir, böylece ayrı bir kod yolu gerekmez.
+
+pub derive(p: ~Program, t: &TypeDecl, d: &Ident) -> ImplDecl?
+    tr: &String = &d.name
+    if not ["Show", "Eq", "Ord", "Clone", "Hash", "Default"].contains(&tr)
+        p.err(
+            Diag.error("E0114", d.span, "'{tr}' otomatik türetilemez")
+                .help("türetilebilenler: Copy, Clone, Show, Eq, Ord, Hash, Default"),
+        )
+        return None
+    name := &t.name.name
+    v := (pre: &String, n: Int) => (0..n).map(i => "{pre}{i}").collect()
+    pat := (vn: &Ident, fs: &[FieldDecl], pre: &String) -> String =>
+        if not t.is_enum and fs.is_empty()
+            "_"
+        else if not t.is_enum
+            l: List[String] = fs.iter().enumerate().map(((i, f)) => "{f.name.name}: {pre}{i}").collect()
+            "{name}({l.join(", ")})"
+        else if fs.is_empty()
+            "{name}.{vn}"
+        else
+            "{name}.{vn}({v(pre, fs.len()).join(", ")})"
+    // Metot 4, `when` dalları 8, dal gövdeleri 12 boşluk içeride.
+    var s = ""
+    when tr
+        "Show" ->
+            s += "    show(self, out: ~String) = when self\n"
+            for (vn, fs) in &t.variants
+                s.push("        {pat(vn, fs, "a")} ->\n")
+                s.push("            out.push(\"{vn}{(if fs.is_empty(): "" else "(")}\")\n")
+                for (i, f) in fs.iter().enumerate()
+                    sep := if i > 0: ", " else ""
+                    ad := if t.is_enum: "" else "{f.name.name}: "
+                    s.push("            out.push(\"{sep}{ad}\")\n            a{i}.debug(out)\n")
+                if not fs.is_empty(): s.push("            out.push(\")\")\n")
+        "Eq" ->
+            s += "    eq(self, other: &Self) -> Bool = when (self, other)\n"
+            for (vn, fs) in &t.variants
+                c: List[String] = (0..fs.len()).map(i => "a{i}.eq(b{i})").collect()
+                c := if c.is_empty(): "true" else c.join(" and ")
+                s.push("        ({pat(vn, fs, "a")}, {pat(vn, fs, "b")}) -> {c}\n")
+            if t.variants.len() > 1: s += "        _ -> false\n"
+        "Ord" ->
+            s += "    cmp(self, other: &Self) -> Int = when (self, other)\n"
+            for (vn, fs) in &t.variants
+                s.push("        ({pat(vn, fs, "a")}, {pat(vn, fs, "b")}) ->\n")
+                for i in 0..fs.len()
+                    s.push("            c{i} := a{i}.cmp(b{i})\n            if c{i} != 0: return c{i}\n")
+                s += "            0\n"
+            if t.variants.len() > 1
+                s += "        (x, y) ->\n"
+                for (i, x) in [("i", "x"), ("j", "y")]
+                    s.push("            {i} := when {x}\n")
+                    for (k, (vn, fs)) in t.variants.iter().enumerate()
+                        args := if fs.is_empty(): "" else "({List.filled("_", fs.len()).join(", ")})"
+                        s.push("                {name}.{vn}{args} -> {k}\n")
+                s += "            i - j\n"
+        "Clone" ->
+            s += "    clone(self) -> Self = when self\n"
+            for (vn, fs) in &t.variants
+                l: List[String] = fs
+                    .iter()
+                    .enumerate()
+                    .map(((i, f)) => if t.is_enum: "a{i}.clone()" else "{f.name.name}: a{i}.clone()")
+                    .collect()
+                to := if t.is_enum: "{name}.{vn}" else name.clone()
+                args := if t.is_enum and fs.is_empty(): "" else "({l.join(", ")})"
+                s.push("        {pat(vn, fs, "a")} -> {to}{args}\n")
+        "Hash" ->
+            s += "    hash(self) -> U64 = when self\n"
+            for (k, (vn, fs)) in t.variants.iter().enumerate()
+                s.push("        {pat(vn, fs, "a")} ->\n            var h: U64 = {k + 1}\n")
+                for i in 0..fs.len(): s.push("            h = hash_mix(h, a{i}.hash())\n")
+                s += "            h\n"
+        _ ->
+            (vn, fs) := when t.variants.first()
+                Some(v) if not t.is_enum or v.1.is_empty() -> v
+                _ ->
+                    p.err(Diag.error("E0114", d.span, "Default için ilk varyant alansız olmalı"))
+                    return None
+            l: List[String] = fs.iter().map(f => "{f.name.name}: Default.default()").collect()
+            v := if t.is_enum: "{name}.{vn}" else "{name}({l.join(", ")})"
+            s.push("    default() -> Self = {v}\n")
+    gs: List[String] = t.generics.iter().map(g => "{g.name.name}: {tr}").collect()
+    ga: List[String] = t.generics.iter().map(g => g.name.name.clone()).collect()
+    (gs, ga) := if ga.is_empty(): ("", "") else ("[{gs.join(", ")}] ", "[{ga.join(", ")}]")
+    src := "{gs}{name}{ga}: {tr}\n{s}"
+    var lexed = lex(d.span.file, &src)
+    // Üretilen kodun hataları türetme adının konumunda gösterilir.
+    for t in ~lexed.tokens: t.span = d.span
+    (items, errs) := parser.parse_file(&lexed)
+    p.diags.append(errs)
+    when items.into_iter().next()
+        Some(Item.Impl(i)) ->
+            var im = (*i).clone()
+            for (g, orig) in im.generics.iter_mut().zip(t.generics.iter())
+                g.bounds.append(orig.bounds.clone())
+            Some(im)
+        _ -> None

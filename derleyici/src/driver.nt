@@ -1,0 +1,127 @@
+// Derleme hattı: kaynak dosyadan yerel çalıştırılabilir dosyaya.
+use borrowck
+use borrowck.ClosureReqs
+use check
+use codegen
+use codegen.Mode
+use diag.(Diag, Level, Span)
+use lower
+use mir.(Body, Mirs)
+use own
+use resolve.(Loader, Package)
+use ek.*
+use std.(fs, mem, os)
+use types.*
+
+/// Ön yüz: ayrıştırma, tip denetimi, ödünç denetimi. Hata varsa ikinci değer None'dır.
+pub analyze(root: &String, packages: List[Package]) -> (Program, Mirs?)
+    var l = Loader.new(packages, Map.new())
+    l.p.strict = os.env("NET_KATI").is_some()
+    var p = l.load(root)
+    if p.has_errors()
+        finish_diags(~p)
+        return (p, None)
+    check.check_program(~p)
+    if p.has_errors()
+        finish_diags(~p)
+        return (p, None)
+    var mirs = Mirs(fns: Map.new(), closures: Map.new())
+    var reqs = ClosureReqs.default()
+    var ids = p.bodies.keys().map(k => *k).collect()
+    ids.sort()
+    var ds: List[Diag] = []
+    var fns: List[(Int, Body)] = []
+    var inner: List[List[(Int, Body)]] = []
+    for id in ids.into_iter()
+        (b, cl, d) := lower.lower_fn(&p, id, &p.bodies[&id])
+        ds.append(d)
+        fns.push((id, b))
+        inner.push(cl)
+    // Sahiplik geçişi: standart kütüphane kopyalarını açıkça yazar.
+    ro := own.read_only(&p, &fns)
+    var lends = own.Lends.new(&p)
+    for i in 0..fns.len()
+        f := &p.fns[fns[i].0]
+        if p.modules[f.module].is_std: continue
+        for c in inner[i].iter_mut(): own.cozumle(&p, &f.generics.bounds, ~c.1, &ro, ~lends)
+        own.cozumle(&p, &f.generics.bounds, ~fns[i].1, &ro, ~lends)
+    lends.declare(~p)
+    var heavy: List[(Span, String)] = []
+    for ((id, var b), cl) in fns.into_iter().zip(inner.into_iter())
+        env := &p.fns[id].generics.bounds
+        // Kapanışlar içten dışa denetlenir; gerekleri kurucuya aktarılır.
+        for (cid, var cb) in cl.into_iter()
+            ds.append(borrowck.check_or_snapshot(&p, id, env, ~cb, ~reqs))
+            heavy.append(cb.heavy.clone())
+            mirs.closures.insert(cid, Shared.new(cb))
+        ds.append(borrowck.check_or_snapshot(&p, id, env, ~b, ~reqs))
+        heavy.append(b.heavy.clone())
+        mirs.fns.insert(id, Shared.new(b))
+    for (s, t) in heavy
+        d := Diag.warning("U0005", s, "döngünün her turunda '{t}' kopyalanıyor")
+        ds.push(d.help("`&` ile ödünç alın ya da kopyayı döngüden önce yapın; bilerek ise `.clone()` yazın"))
+    p.diags.append(ds)
+    finish_diags(~p)
+    ok := not p.has_errors()
+    if ok: lends.build(~p, ~mirs.fns)
+    (p, if ok: Some(mirs) else None)
+
+finish_diags(p: ~Program)
+    var v = mem.take(~p.diags)
+    // Standart kütüphanedeki uyarılar kullanıcıyı ilgilendirmez.
+    v.retain(d => d.level == Level.Error or not (d.span.file < p.sm.files.len() and p.sm.files[d.span.file].path.starts_with("<std>")))
+    v.sort_by_key(d => ((d.level == Level.Warning) as Int, d.span.file, d.span.lo))
+    var out: List[Diag] = []
+    for d in v.into_iter()
+        if not out.last().is_some_and(e => e.span == d.span and e.msg == d.msg): out.push(d)
+    p.diags = out
+
+pub type Options
+    pub release: Bool
+    pub out: String
+
+/// Çalıştırılabilir dosyayı üretir: LLVM IR'yi yazar, clang ile derleyip bağlar.
+pub build(p: &Program, m: &Mirs, o: &Options) -> ()!
+    ir := ir(p, m, o.release)?
+    klasorleri_ac(&o.out)?
+    ll := "{o.out}.ll"
+    fs.write(&ll, &ir)?
+    cc := os.env("NET_CC").unwrap_or("clang")
+    var a: List[String] = [if o.release: "-O2" else "-O0", "-Wno-override-module", ll.clone(), runtime_lib()?, "-o", o.out.clone(), "-lm", "-ldl", "-Wl,--gc-sections"]
+    if o.release: a.push("-Wl,-s")
+    if os.name() != "android": a.push("-lpthread")
+    r := os.run(&cc, &a)?
+    if r.code != 0: return fail("bağlama/kod üretimi başarısız:\n{r.stderr}")
+    fs.remove(&ll)
+
+/// Programın LLVM IR metni.
+pub ir(p: &Program, m: &Mirs, release: Bool) -> String!
+    main := main_fn(p)?
+    Ok(codegen.generate(p, m, Some(main), Mode.Program, release, not release))
+
+main_fn(p: &Program) -> Int!
+    Some(root) := p.modules.iter().position(m => not m.is_std) else return fail("kök modül yok")
+    Some((Def.Fn(f), _)) := p.modules[root].scope.get("main") else
+        return fail("'main' fonksiyonu bulunamadı: `main() = ...` ekleyin")
+    i := &p.fns[*f]
+    ok_ret := i.body_ret.is_unit() or i.body_ret == p.adt("Result", [Ty.unit(), p.adt("Error", [])])
+    if not i.params.is_empty() or not i.generics.names.is_empty() or not ok_ret
+        return fail("'main' parametresiz olmalı ve hiçbir şey ya da `()!` döndürmeli")
+    Ok(*f)
+
+/// Çıktı dosyasının üst klasörlerini oluşturur.
+klasorleri_ac(yol: &String) -> ()!
+    var d = ""
+    parca := yol.split("/")
+    for i in 0..parca.len() - 1
+        d += parca[i]
+        if not d.is_empty() and not fs.exists(&d): fs.create_dir(&d)?
+        d += "/"
+    Ok(())
+
+/// Çalışma zamanı kütüphanesi: NET_HOME/lib, yoksa çalışılan klasörün `target/release`i.
+runtime_lib() -> String!
+    h := os.env("NET_HOME").unwrap_or(".")
+    for y in ["{h}/lib/libnet_rt.a", "{h}/target/release/libnet_rt.a", "../target/release/libnet_rt.a"]
+        if fs.exists(&y): return Ok(y.clone())
+    fail("çalışma zamanı kütüphanesi (libnet_rt.a) bulunamadı; NET_HOME ayarlayın")

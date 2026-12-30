@@ -204,6 +204,22 @@ impl Server {
         let (pr, _) = crate::driver::analyze(file, pk, self.docs.clone(), true);
         let text = &self.docs[file];
         let name = file.display().to_string();
+        // Derleyicinin eklediği kopyalar soluk ipucu olarak gösterilir.
+        let copies: Vec<J> = pr
+            .copies
+            .iter()
+            .map(|c| (c.0, format!("burada kopya var: {}", c.1)))
+            .chain(pr.auto_mut.iter().map(|s| (*s, "bu çağrı değeri değiştiriyor (`~`)".to_string())))
+            .filter(|c| pr.sm.files[c.0.file as usize].path == name)
+            .map(|c| {
+                obj(vec![
+                    ("range", range(text, c.0)),
+                    ("severity", n(4)),
+                    ("source", s("net")),
+                    ("message", s(c.1)),
+                ])
+            })
+            .collect();
         let ds = pr
             .diags
             .iter()
@@ -231,6 +247,7 @@ impl Server {
                     ("relatedInformation", J::Arr(rel)),
                 ])
             })
+            .chain(copies)
             .collect();
         let params = obj(vec![("uri", s(to_uri(&name))), ("diagnostics", J::Arr(ds))]);
         send(obj(vec![("jsonrpc", s("2.0")), ("method", s("textDocument/publishDiagnostics")), ("params", params)]));

@@ -1,267 +1,244 @@
 /// JSON okuma ve yazma.
-pub enum Json with Clone, Eq {
+pub type Json: Clone, Eq
     Null
     Bool(Bool)
     Number(Float)
     Text(String)
     Array(List[Json])
     Object(Map[String, Json])
-}
 
 /// JSON'a çevrilebilen tipler.
-pub trait ToJson { fn to_json(&self) -> Json }
-impl ToJson for Int { fn to_json(&self) -> Json { Json.Number(*self as Float) } }
-impl ToJson for Float { fn to_json(&self) -> Json { Json.Number(*self) } }
-impl ToJson for Bool { fn to_json(&self) -> Json { Json.Bool(*self) } }
-impl ToJson for String { fn to_json(&self) -> Json { Json.Text(self.clone()) } }
-impl ToJson for Json { fn to_json(&self) -> Json { self.clone() } }
-impl[T: ToJson] ToJson for List[T] { fn to_json(&self) -> Json { Json.Array(self.iter().map(|x| x.to_json()).collect()) } }
-impl[T: ToJson] ToJson for Option[T] { fn to_json(&self) -> Json { match self { Some(x) => x.to_json(), None => Json.Null } } }
-impl[T: ToJson] ToJson for Map[String, T] {
-    fn to_json(&self) -> Json { Json.Object(self.iter().map(|(k, v)| (k.clone(), v.to_json())).to_map()) }
-}
+pub trait ToJson
+    to_json(self) -> Json
+Int: ToJson
+    to_json(self) -> Json = Json.Number(*self as Float)
+Float: ToJson
+    to_json(self) -> Json = Json.Number(*self)
+Bool: ToJson
+    to_json(self) -> Json = Json.Bool(*self)
+String: ToJson
+    to_json(self) -> Json = Json.Text(.clone())
+Json: ToJson
+    to_json(self) -> Json = .clone()
+[T: ToJson] List[T]: ToJson
+    to_json(self) -> Json = Json.Array(.iter().map(x => x.to_json()).collect())
+[T: ToJson] Option[T]: ToJson
+    to_json(self) -> Json = when self: Some(x) -> x.to_json(), None -> Json.Null
+[T: ToJson] Map[String, T]: ToJson
+    to_json(self) -> Json = Json.Object(.iter().map(((k, v)) => (k.clone(), v.to_json())).to_map())
 
 /// Nesne kurmayı kolaylaştırır: `object([("ad", "x".to_json())])`
-pub fn object(fields: List[(String, Json)]) -> Json { Json.Object(fields.into_iter().to_map()) }
+pub object(fields: List[(String, Json)]) -> Json = Json.Object(fields.into_iter().to_map())
 
-impl Json {
+Json
     /// Nesne alanı; yoksa ya da nesne değilse None.
-    pub fn get(&self, key: &String) -> Option[&Json] from self { match self { Object(m) => m.get(key), _ => None } }
-    pub fn at(&self, i: Int) -> Option[&Json] { match self { Array(l) => l.get(i), _ => None } }
-    pub fn as_text(&self) -> Option[&String] { match self { Text(s) => Some(s), _ => None } }
-    pub fn as_number(&self) -> Float? { match self { Number(n) => Some(*n), _ => None } }
+    pub get(self, key: &String) -> Option[&Json] from self = when self: Object(m) -> m.get(key), _ -> None
+    pub at(self, i: Int) -> Option[&Json] = when self: Array(l) -> l.get(i), _ -> None
+    pub as_text(self) -> Option[&String] = when self: Text(s) -> Some(s), _ -> None
+    pub as_number(self) -> Float? = when self: Number(n) -> Some(*n), _ -> None
     /// Yalnızca kesirsiz sayılar.
-    pub fn as_int(&self) -> Int? { match self { Number(n) if n.floor() == *n and n.abs() < 9007199254740992.0 => Some(*n as Int), _ => None } }
-    pub fn as_bool(&self) -> Bool? { match self { Bool(b) => Some(*b), _ => None } }
-    pub fn as_array(&self) -> Option[&List[Json]] { match self { Array(l) => Some(l), _ => None } }
-    pub fn as_object(&self) -> Option[&Map[String, Json]] { match self { Object(m) => Some(m), _ => None } }
+    pub as_int(self) -> Int? = when self: Number(n) if n.floor() == *n and n.abs() < 9007199254740992.0 -> Some(*n as Int), _ -> None
+    pub as_bool(self) -> Bool? = when self: Bool(b) -> Some(*b), _ -> None
+    pub as_array(self) -> Option[&List[Json]] = when self: Array(l) -> Some(l), _ -> None
+    pub as_object(self) -> Option[&Map[String, Json]] = when self: Object(m) -> Some(m), _ -> None
     /// Girintili, okunaklı metin.
-    pub fn pretty(&self) -> String {
+    pub pretty(self) -> String
         var s = ""
-        write_json(self, Some(0), &mut s)
+        write_json(self, Some(0), ~s)
         s
-    }
-}
-impl Show for Json { fn show(&self, out: &mut String) { write_json(self, None, out) } }
+Json: Show
+    show(self, out: ~String) = write_json(self, None, out)
 
-fn newline(indent: Int?, extra: Int, out: &mut String) {
-    if let Some(n) = indent {
+newline(indent: Int?, extra: Int, out: ~String)
+    if Some(n) := indent
         out.push("\n")
-        for _ in 0..n + extra { out.push("  ") }
-    }
-}
-fn write_json(j: &Json, indent: Int?, out: &mut String) {
-    let inner = indent.map(|n| n + 1)
-    match j {
-        Null => out.push("null")
-        Bool(b) => b.show(out)
-        Number(n) => {
-            if not n.is_finite() { out.push("null") } else if n.floor() == *n and n.abs() < 1e15 { (*n as Int).show(out) } else { n.show(out) }
-        }
-        Text(s) => write_text(s, out)
-        Array(l) => {
+        for _ in 0..n + extra: out.push("  ")
+write_json(j: &Json, indent: Int?, out: ~String)
+    inner := indent.map(n => n + 1)
+    when j
+        Null -> out.push("null")
+        Bool(b) -> b.show(out)
+        Number(n) ->
+            if not n.is_finite()
+                out.push("null")
+            else if n.floor() == *n and n.abs() < 1e15
+                (*n as Int).show(out)
+            else
+                n.show(out)
+        Text(s) -> write_text(s, out)
+        Array(l) ->
             out.push("[")
-            for (i, x) in l.iter().enumerate() {
-                if i > 0 { out.push(",") }
+            for (i, x) in l.iter().enumerate()
+                if i > 0: out.push(",")
                 newline(indent, 1, out)
                 write_json(x, inner, out)
-            }
-            if not l.is_empty() { newline(indent, 0, out) }
+            if not l.is_empty(): newline(indent, 0, out)
             out.push("]")
-        }
-        Object(m) => {
+        Object(m) ->
             out.push("\{")
-            for (i, (k, v)) in m.iter().enumerate() {
-                if i > 0 { out.push(",") }
+            for (i, (k, v)) in m.iter().enumerate()
+                if i > 0: out.push(",")
                 newline(indent, 1, out)
                 write_text(k, out)
-                out.push(if indent.is_some() { ": " } else { ":" })
+                out.push(if indent.is_some(): ": " else ":")
                 write_json(v, inner, out)
-            }
-            if not m.is_empty() { newline(indent, 0, out) }
+            if not m.is_empty(): newline(indent, 0, out)
             out.push("\}")
-        }
-    }
-}
-fn write_text(s: &String, out: &mut String) {
+write_text(s: &String, out: ~String)
     out.push("\"")
-    for c in s {
-        match c {
-            '"' => out.push("\\\"")
-            '\\' => out.push("\\\\")
-            '\n' => out.push("\\n")
-            '\r' => out.push("\\r")
-            '\t' => out.push("\\t")
-            c if (c as Int) < 32 => {
-                let hex = "0123456789abcdef"
-                let n = c as Int
+    for c in s
+        when c
+            '"' -> out.push("\\\"")
+            '\\' -> out.push("\\\\")
+            '\n' -> out.push("\\n")
+            '\r' -> out.push("\\r")
+            '\t' -> out.push("\\t")
+            c if (c as Int) < 32 ->
+                hex := "0123456789abcdef"
+                n := c as Int
                 out.push("\\u00")
                 out.push(hex.slice(n / 16, n / 16 + 1))
                 out.push(hex.slice(n % 16, n % 16 + 1))
-            }
-            c => out.push_char(c)
-        }
-    }
+            c -> out.push_char(c)
     out.push("\"")
-}
 
-struct Parser { text: &String, pos: Int, depth: Int }
+type Parser(text: &String, pos, depth: Int)
 
 /// JSON metnini ayrıştırır. Hata iletisi satır ve sütun içerir.
-pub fn parse(text: &String) -> Json! {
-    var p = Parser { text, pos: 0, depth: 0 }
-    let v = p.value()?
+pub parse(text: &String) -> Json!
+    var p = Parser(text:, pos: 0, depth: 0)
+    v := p.value()?
     p.space()
-    if p.pos < text.len() { return p.error("fazladan karakter") }
+    if p.pos < text.len(): return p.error("fazladan karakter")
     Ok(v)
-}
 
-impl Parser {
-    fn error[T](&self, what: &String) -> T! {
+Parser
+    error[T](self, what: &String) -> T!
         var line = 1
         var col = 1
-        for i in 0..self.pos {
-            if self.text.byte_at(i) == Some(10) {
+        for i in 0..self.pos
+            if .text.byte_at(i) == Some(10)
                 line += 1
                 col = 1
-            } else {
+            else
                 col += 1
-            }
-        }
         fail("JSON hatası ({line}:{col}): {what}")
-    }
-    fn peek(&self) -> Int { match self.text.byte_at(self.pos) { Some(b) => b as Int, None => -1 } }
-    fn space(&mut self) { while self.peek() == 32 or (self.peek() >= 9 and self.peek() <= 13) { self.pos += 1 } }
-    fn eat(&mut self, c: Char) -> Bool {
-        self.space()
-        let hit = self.peek() == c as Int
-        if hit { self.pos += 1 }
+    peek(self) -> Int = when .text.byte_at(.pos): Some(b) -> b as Int, None -> -1
+    space(~self)
+        while .peek() == 32 or (.peek() >= 9 and .peek() <= 13): .pos += 1
+    eat(~self, c: Char) -> Bool
+        .space()
+        hit := .peek() == c as Int
+        if hit: .pos += 1
         hit
-    }
-    fn word(&mut self, w: &String, v: Json) -> Json! {
-        for i in 0..w.len() { if self.text.byte_at(self.pos + i) != w.byte_at(i) { return self.error("beklenmeyen sözcük") } }
-        self.pos += w.len()
+    word(~self, w: &String, v: Json) -> Json!
+        for i in 0..w.len()
+            if .text.byte_at(.pos + i) != w.byte_at(i): return .error("beklenmeyen sözcük")
+        .pos += w.len()
         Ok(v)
-    }
-    fn value(&mut self) -> Json! {
-        self.space()
-        if self.depth > 256 { return self.error("çok derin iç içe geçme") }
-        match self.peek() {
-            -1 => self.error("beklenmeyen son")
-            0x22 => Ok(Json.Text(self.string()?))
-            0x7B => {
-                self.pos += 1
-                self.depth += 1
+    value(~self) -> Json!
+        .space()
+        if .depth > 256: return .error("çok derin iç içe geçme")
+        when .peek()
+            -1 -> .error("beklenmeyen son")
+            0x22 -> Ok(Json.Text(.string()?))
+            0x7B ->
+                .pos += 1
+                .depth += 1
                 var m = Map.new()
-                if not self.eat('}') {
-                    loop {
-                        self.space()
-                        if self.peek() != 0x22 { return self.error("alan adı bekleniyordu") }
-                        let k = self.string()?
-                        if not self.eat(':') { return self.error("':' bekleniyordu") }
-                        let v = self.value()?
+                if not .eat('}')
+                    loop
+                        .space()
+                        if .peek() != 0x22: return .error("alan adı bekleniyordu")
+                        k := .string()?
+                        if not .eat(':'): return .error("':' bekleniyordu")
+                        v := .value()?
                         m.insert(k, v)
-                        if self.eat('}') { break }
-                        if not self.eat(',') { return self.error("',' veya '\}' bekleniyordu") }
-                    }
-                }
-                self.depth -= 1
+                        if .eat('}'): break
+                        if not .eat(','): return .error("',' veya '\}' bekleniyordu")
+                .depth -= 1
                 Ok(Json.Object(m))
-            }
-            0x5B => {
-                self.pos += 1
-                self.depth += 1
+            0x5B ->
+                .pos += 1
+                .depth += 1
                 var l = List.new()
-                if not self.eat(']') {
-                    loop {
-                        l.push(self.value()?)
-                        if self.eat(']') { break }
-                        if not self.eat(',') { return self.error("',' veya ']' bekleniyordu") }
-                    }
-                }
-                self.depth -= 1
+                if not .eat(']')
+                    loop
+                        l.push(.value()?)
+                        if .eat(']'): break
+                        if not .eat(','): return .error("',' veya ']' bekleniyordu")
+                .depth -= 1
                 Ok(Json.Array(l))
-            }
-            0x74 => self.word("true", Json.Bool(true))
-            0x66 => self.word("false", Json.Bool(false))
-            0x6E => self.word("null", Json.Null)
-            c if c == 45 or (c >= 48 and c <= 57) => self.number()
-            _ => self.error("beklenmeyen karakter")
-        }
-    }
-    fn digits(&mut self) -> Int {
-        let start = self.pos
-        while self.peek() >= 48 and self.peek() <= 57 { self.pos += 1 }
-        self.pos - start
-    }
-    fn number(&mut self) -> Json! {
-        let start = self.pos
-        if self.peek() == 45 { self.pos += 1 }
-        let zero = self.peek() == 48
-        let n = self.digits()
-        if n == 0 or (zero and n > 1) { return self.error("geçersiz sayı") }
-        if self.peek() == 46 {
-            self.pos += 1
-            if self.digits() == 0 { return self.error("ondalık basamak eksik") }
-        }
-        if self.peek() == 101 or self.peek() == 69 {
-            self.pos += 1
-            if self.peek() == 43 or self.peek() == 45 { self.pos += 1 }
-            if self.digits() == 0 { return self.error("üs eksik") }
-        }
-        match self.text.slice(start, self.pos).to_float() { Some(f) => Ok(Json.Number(f)), None => self.error("geçersiz sayı") }
-    }
-    fn hex4(&mut self) -> Int! {
+            0x74 -> .word("true", Json.Bool(true))
+            0x66 -> .word("false", Json.Bool(false))
+            0x6E -> .word("null", Json.Null)
+            c if c == 45 or (c >= 48 and c <= 57) -> .number()
+            _ -> .error("beklenmeyen karakter")
+    digits(~self) -> Int
+        start := .pos
+        while .peek() >= 48 and .peek() <= 57: .pos += 1
+        .pos - start
+    number(~self) -> Json!
+        start := .pos
+        if .peek() == 45: .pos += 1
+        zero := .peek() == 48
+        n := .digits()
+        if n == 0 or (zero and n > 1): return .error("geçersiz sayı")
+        if .peek() == 46
+            .pos += 1
+            if .digits() == 0: return .error("ondalık basamak eksik")
+        if .peek() == 101 or .peek() == 69
+            .pos += 1
+            if .peek() == 43 or .peek() == 45: .pos += 1
+            if .digits() == 0: return .error("üs eksik")
+        when .text.slice(start, .pos).to_float(): Some(f) -> Ok(Json.Number(f)), None -> .error("geçersiz sayı")
+    hex4(~self) -> Int!
         var n = 0
-        for _ in 0..4 {
-            let c = self.peek()
-            let d = if c >= 48 and c <= 57 { c - 48 } else if c >= 97 and c <= 102 { c - 87 } else if c >= 65 and c <= 70 { c - 55 } else {
-                return self.error("geçersiz \\u kaçışı")
-            }
+        for _ in 0..4
+            c := .peek()
+            d := if c >= 48 and c <= 57
+                c - 48
+            else if c >= 97 and c <= 102
+                c - 87
+            else if c >= 65 and c <= 70
+                c - 55
+            else
+                return .error("geçersiz \\u kaçışı")
             n = n * 16 + d
-            self.pos += 1
-        }
+            .pos += 1
         Ok(n)
-    }
-    fn string(&mut self) -> String! {
-        self.pos += 1
+    string(~self) -> String!
+        .pos += 1
         var s = ""
-        var start = self.pos
-        loop {
-            let c = self.peek()
-            if c == -1 { return self.error("metin kapatılmamış") }
-            if c < 32 { return self.error("metinde kaçışsız denetim karakteri") }
-            if c != 0x22 and c != 0x5C {
-                self.pos += 1
+        var start = .pos
+        loop
+            c := .peek()
+            if c == -1: return .error("metin kapatılmamış")
+            if c < 32: return .error("metinde kaçışsız denetim karakteri")
+            if c != 0x22 and c != 0x5C
+                .pos += 1
                 continue
-            }
-            s.push(self.text.slice(start, self.pos))
-            self.pos += 1
-            if c == 0x22 { return Ok(s) }
-            let e = self.peek()
-            self.pos += 1
-            match e {
-                0x22 => s.push("\"")
-                0x5C => s.push("\\")
-                0x2F => s.push("/")
-                0x62 => s.push("\u{8}")
-                0x66 => s.push("\u{c}")
-                0x6E => s.push("\n")
-                0x72 => s.push("\r")
-                0x74 => s.push("\t")
-                0x75 => {
-                    var n = self.hex4()?
-                    if n >= 0xD800 and n < 0xDC00 and self.peek() == 0x5C {
+            s.push(.text.slice(start, .pos))
+            .pos += 1
+            if c == 0x22: return Ok(s)
+            e := .peek()
+            .pos += 1
+            when e
+                0x22 -> s.push("\"")
+                0x5C -> s.push("\\")
+                0x2F -> s.push("/")
+                0x62 -> s.push("\u{8}")
+                0x66 -> s.push("\u{c}")
+                0x6E -> s.push("\n")
+                0x72 -> s.push("\r")
+                0x74 -> s.push("\t")
+                0x75 ->
+                    var n = .hex4()?
+                    if n >= 0xD800 and n < 0xDC00 and .peek() == 0x5C
                         // UTF-16 vekil çifti
-                        self.pos += 2
-                        let lo = self.hex4()?
+                        .pos += 2
+                        lo := .hex4()?
                         n = 0x10000 + ((n - 0xD800) << 10) + (lo - 0xDC00)
-                    }
                     s.push_char(Char.from(n).unwrap_or('\u{fffd}'))
-                }
-                _ => return self.error("bilinmeyen kaçış")
-            }
-            start = self.pos
-        }
-    }
-}
+                _ -> return .error("bilinmeyen kaçış")
+            start = .pos

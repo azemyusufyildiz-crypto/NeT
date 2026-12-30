@@ -1,0 +1,13 @@
+// `Ad(a, ..)`: varyantın kalan alanlarını yok sayan desen
+type Olay = Tik(x: Int, y: Int, tus: String) | Tus(String) | Bos
+
+anlat(o: &Olay) -> String = when o
+    Tik(x, ..) if *x > 100 -> "sağda {x}"
+    Tik(.., tus) -> "tuş {tus}"
+    Tus(..) -> "klavye"
+    Bos -> "boş"
+
+main()
+    for o in [Olay.Tik(200, 1, "sol"), Olay.Tik(1, 2, "sağ"), Olay.Tus("a"), Olay.Bos]
+        print(anlat(o))
+    if Olay.Tik(a, .., c) := Olay.Tik(1, 2, "c"): print("{a} {c}")

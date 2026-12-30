@@ -2,23 +2,41 @@
 
 ```text
 .nt -> lexer -> token -> parser -> AST -> resolve -> check -> HIR
-     -> exhaust -> lower -> MIR -> borrowck -> codegen (monomorfizasyon) -> LLVM IR
+     -> exhaust -> lower -> MIR -> own -> borrowck -> codegen (monomorfizasyon) -> LLVM IR
      -> clang (en iyileştirme, makine kodu) + libnet_rt.a -> çalıştırılabilir dosya
 ```
 
 | Aşama | Dosya | Not |
 |---|---|---|
-| Lexer | `lexer.rs` | satır sonu, token üzerinde bayraktır |
-| Parser | `parser.rs` | özyinelemeli iniş; hatadan sonra deyim/öğe düzeyinde toparlanır |
+| Lexer | `lexer.rs` | satır sonu ve satır girintisi token üzerindedir |
+| Parser | `parser.rs` | özyinelemeli iniş; blokları girintiden bulur, hatadan sonra deyim/öğe düzeyinde toparlanır |
 | Semantic analyzer | `resolve.rs` | modül yükleme, imzalar, tutarlılık (coherence), sonsuz boyut |
 | Type checker | `infer.rs`, `check.rs` | birleştirme, geciktirilmiş trait yükümlülükleri |
 | Desen denetimi | `exhaust.rs` | Maranget'in "useful" algoritması |
 | IR | `mir.rs`, `lower.rs` | CFG; `Drop` deyimleri açık |
+| Sahiplik geçişi | `own.rs` | çakışan taşımaları ödünce ya da kopyaya çevirir |
 | Borrow checker | `borrowck.rs` | aşağıya bakın |
 | Code generator | `codegen.rs` | kendi bellek yerleşimimiz, metin LLVM IR |
 | Hata ayıklama bilgisi | `dwarf.rs` | LLVM metadata; değişken kapsamları `StorageDead`den okunur |
 | WebAssembly arka ucu | `wasm.rs` | Üretilen LLVM IR alt kümesini doğrudan wasm'a çevirir |
 | Runtime | `net_rt` | işletim sistemi çağrıları, iş parçacığı, ağ |
+
+## Kendi kendine derleme
+
+`derleyici/`, yukarıdaki hattın NeT ile yazılmış karşılığıdır (`lexer`dan `codegen` ve `dwarf`a kadar) ve dosya adları Rust sürümüyle aynıdır. Kendini derler:
+
+```text
+net (Rust) -> aşama 1 -> aşama 2
+```
+
+```sh
+net build --release derleyici/src/main.nt -o build/net1
+build/net1 build --release derleyici/src/main.nt -o build/net2
+```
+
+`cargo test --release --test onyukleme` şunları denetler: Rust derleyicisi, aşama 1 ve aşama 2 derleyicinin kendi kaynağından **bayt bayt aynı** LLVM IR'yi üretir; `tests/pass` ve `examples` programlarının IR'si ile `tests/fail` hata iletileri iki derleyicide aynıdır. Bu yüzden Rust sürümünde yapılan bir değişiklik `derleyici/`ye de yansıtılmalıdır.
+
+NeT sürümünün komutları `check`, `ir` ve `build`dir. Paket bağımlılıkları, `run`, `test`, formatter, dil sunucusu, belge üretici ve WebAssembly arka ucu yalnızca Rust sürümündedir. Çalışma zamanı (`net_rt`) ikisinde de Rust'tır, makine kodunu ikisinde de clang üretir. Standart kütüphane kaynağı ve `libnet_rt.a`, `NET_HOME` altından ya da çalışılan klasörden okunur.
 
 ## Ödünç denetleyicisi
 
@@ -31,6 +49,8 @@
 
 ## Kararlar
 
+**Girintiyle blok.** Blok ayraçları ve girinti aynı bilgiyi iki kez taşır; yalnızca girinti kaldı. Lexer ayrı "girinti" tokenı üretmez: her token bulunduğu satırın girintisini taşır (`col`), parser içinde bulunduğu bloğunkini bilir (`indent`). Daha içerideki satır ya bloktur ya da ifadenin devamıdır; hangisi olduğuna gramer karar verir. Bu yüzden kapanışlar çağrı parantezinin içinde de çok satırlı olabilir. Bedeli: formatter girintiyi tahmin edemez, yalnızca düzeyleri eşitler ve sonucu yeniden ayrıştırıp doğrular.
+
 **LLVM IR metni + clang.** Kendi kod üreticimiz en iyileştirmede yıllarca geride kalırdı. IR'yi metin olarak üretmek, derleyiciyi LLVM kütüphanesine bağlamaz. Bedeli: clang gerekir. Rust kaynağına çeviri hiçbir aşamada yoktur; NeT programı derlemek için rustc gerekmez.
 
 **Standart kütüphane NeT ile.** Koleksiyonlar, metin, JSON ve yineleyiciler dilin kendisiyle yazıldı. Böylece hem generic kod programla birlikte en iyileştirilir hem de derleyici her derlemede ~3000 satır gerçek kodla sınanır. Çalışma zamanı Rust'tır ve yalnızca işletim sistemi işlerini yapar.
@@ -39,9 +59,17 @@
 
 **Tek metin tipi.** `String`/`&str` ayrımı yeni başlayanların en sık takıldığı yerdir. Sabitler `cap = 0` ile statik belleği gösterir ve ayırma yapmaz. Bedeli: `slice` kopyalar.
 
-**Dilim bir kütüphane tipidir.** `&[T]` ve `&mut [T]`, prelude'daki `Slice[T]` ve `SliceMut[T]` struct'larının yazımıdır (ilk elemana referans + uzunluk). İçlerinde gerçek bir referans olduğu için ödünç denetleyicisinde özel durum gerekmez. Derleyici yalnızca dönüşümleri, `l[a..b]` yazımını ve `&mut [T]`in yeniden ödünç alınmasını bilir.
+**Ödünç veren çağrı fonksiyonun bir eşine gider.** `f(x)` çağrısında `x` sonra da kullanılıyorsa ve `f` onu yalnızca okuyorsa çağrı, o parametreyi yok etmeyen bir eşe (`Lends`) yönlenir. Hangi parametrenin yalnızca okunduğu bütün fonksiyonlar üzerinde sabit noktayla bulunur. `own` denetleyiciden önce çalışır ve ondan bağımsızdır: ürettiği ödünç ve kopyalar yine `borrowck`tan geçer, bu yüzden buradaki bir yanlışlık çoğunlukla derleme hatasıdır.
 
-**İlişkili tip gizli bir trait parametresidir.** Bir tip bir trait'i zaten en çok bir kez uygulayabildiği için trait parametreleri tipten belirlenir. `fn f[K: Kap](..) -> K.Oge`, içeride `fn f[K: Kap[$], $](..) -> $` olur; çıkarım, ödünç denetimi ve kod üretimi değişmedi. Bedeli: struct tanımında `K.Oge` kullanılamaz.
+**Çakışan ödünç anlık kopyaya çevrilir.** `check_or_snapshot` gövdeyi denetler; paylaşımlı bir ödünç çakışıyorsa `own::snapshot`, ödünç alınan yerin kopyasını fonksiyon boyunca yaşayan bir `Option` yereline koyar ve gövde **baştan denetlenir**. `tests/fail/odunc.nt` denetleyiciyi `NET_KATI=1` ile sınar; `tests/anlik.rs` aynı programları normal kipte derleyip AddressSanitizer ile çalıştırır.
+
+**Kütüphane gövdeleri tembeldir.** Standart kütüphane fonksiyonları, kod üretici ilk istediğinde indirgenir ve denetlenir. `NET_STD=1` hepsini denetler.
+
+**Eş fonksiyonlar birleşir.** Release derlemesinde gövdeleri eşdeğer olan fonksiyonlardan biri kalır (`merge_same`).
+
+**Dilim bir kütüphane tipidir.** `&[T]` ve `~[T]`, prelude'daki `Slice[T]` ve `SliceMut[T]` tiplerinin yazımıdır (ilk elemana referans + uzunluk). İçlerinde gerçek bir referans olduğu için ödünç denetleyicisinde özel durum gerekmez. Derleyici yalnızca dönüşümleri, `l[a..b]` yazımını ve `~[T]`in yeniden ödünç alınmasını bilir.
+
+**İlişkili tip gizli bir trait parametresidir.** Bir tip bir trait'i zaten en çok bir kez uygulayabildiği için trait parametreleri tipten belirlenir. `f[K: Kap](..) -> K.Oge`, içeride `f[K: Kap[$], $](..) -> $` olur; çıkarım, ödünç denetimi ve kod üretimi değişmedi. Bedeli: tip tanımında `K.Oge` kullanılamaz.
 
 **Kapsamlı iş parçacığı bir bölge kısıtıdır.** `Scope` gizli bir bölge taşır; `s.spawn(f)` çağrısında `f`in bütün bölgeleri onu kapsamak zorundadır (`borrowck.rs`, `scoped_spawn`). Kapsam gövdesi bu bölgeyi evrensel görür, bu yüzden gövdedeki yereller ödünç verilemez. Yalnızca `thread.scope` çağrısında bölge serbest bırakılır; başka her `Fn(&Scope)` sınırında yer tutucudur. Panik süreci bitirdiği için yığın çözülürken kapsamdan kaçma sorunu yoktur.
 
@@ -49,17 +77,17 @@
 
 **Tarayıcı arka ucu LLVM kullanmaz.** `wasm.rs`, `codegen.rs`in yazdığı IR metnini okur ve yapısal wasm üretir. İşaretçiler 64 bit kaldığından yerleşim hesabı ortaktır. `codegen.rs`e yeni bir komut eklenirse `wasm.rs`e de eklenmelidir; `cargo test --test pass wasm` bunu yakalar.
 
-**Görünür değiştirme, görünmez okuma.** `&` ödüncü kendiliğinden alınır, `&mut` yazılır. Okurken önemli olan soru "bu çağrı değerimi değiştirir mi?" sorusudur.
+**Görünür değiştirme, görünmez okuma.** `&` ödüncü kendiliğinden alınır, `~` yazılır. Okurken önemli olan soru "bu çağrı değerimi değiştirir mi?" sorusudur.
 
 **`'a` yerine `from`.** İmzaların çoğu işaretsiz çalışır. Bedeli: iki parametrenin ömürlerini birbirine bağlamak (`v.push(r)` türü yardımcı fonksiyonlar) generic olmadan ifade edilemez.
 
-**Tek `Fn`, tekil erişimle.** `Fn`/`FnMut` ayrımı kaldırıldı; kapanış çağırmak `&mut` erişim ister. `FnOnce` ayrı kaldı.
+**Tek `Fn`, tekil erişimle.** `Fn`/`FnMut` ayrımı kaldırıldı; kapanış çağırmak `~` erişim ister. `FnOnce` ayrı kaldı.
 
 **Tek referans sayacı.** `Rc`/`Arc` yerine atomik `Shared`. `Send` kuralı sadeleşir, küçük bir atomik işlem bedeli ödenir.
 
 **Panik = süreç sonu.** Yığın geri sarma yok; kod küçülür, "yarım kalmış durum" sorunu doğmaz. Bedeli: panik yakalanamaz. Testler bu yüzden ayrı süreçlerde çalışır.
 
-**async = durum makinesi.** Her `async fn`in yerelleri heap'te bir çerçevede durur, `await` durumu kaydedip döner. Referans parametre yasağı, çerçevenin ömrünü basit tutar.
+**async = durum makinesi.** Her `async` fonksiyonun yerelleri heap'te bir çerçevede durur, `await` durumu kaydedip döner. Referans parametre yasağı, çerçevenin ömrünü basit tutar.
 
 **Taşma:** hata ayıklamada panik, release'te sarma (Rust ile aynı denge).
 

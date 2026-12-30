@@ -25,7 +25,7 @@ pub fn module(p: &Program, m: ModId, title: &str) -> String {
                 let Some((Def::Adt(id), _)) = md.scope.get(&t.name.name).copied() else { continue };
                 let a = &p.adts[id];
                 let g = if a.generics.names.is_empty() { String::new() } else { format!("[{}]", a.generics.names.join(", ")) };
-                let _ = writeln!(o, "\n### {} `{}{g}`", if a.is_enum { "enum" } else { "struct" }, a.name);
+                let _ = writeln!(o, "\n### type `{}{g}`", a.name);
                 para(&mut o, &t.doc);
                 if a.is_enum {
                     let v: Vec<String> = a

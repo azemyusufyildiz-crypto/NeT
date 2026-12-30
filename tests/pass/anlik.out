@@ -1,0 +1,20 @@
+bir Some("bir") ["değişti", "iki", "üç"]
+[1, 2, 3, 10, 30]
+geçici 2
+Ada Ada!
+1
+0
+1
+2 3
+1:ilk ilk son
+[Kisi(ad: "Ada", yas: 36)]
+["Ada", "Can"]
+Some(Kisi(ad: "Can", yas: 20))
+Some(Kisi(ad: "Ada", yas: 36))
+daha uzun
+a
+3
+Some(1) Some(2)
+[[7, 7, 7]]
+[4, 4]
+--- çıkış 0

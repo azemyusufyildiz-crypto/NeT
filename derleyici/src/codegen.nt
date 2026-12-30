@@ -1,0 +1,1491 @@
+use ast.(BinOp, UnOp)
+use diag.Span
+use dwarf
+use dwarf.Dwarf
+use ek.*
+use mir.*
+use std.mem
+use std.os
+use types.*
+
+// Kod üretimi: MIR -> LLVM IR. Generic'ler burada somut tiplere açılır (monomorfizasyon).
+//
+// Çağrı kuralı: sayısal değerler yazmaçta, bileşik değerler işaretçiyle geçer; bileşik
+// dönüşler çağıranın verdiği ilk işaretçiye yazılır. Sıfır boyutlular hiç geçmez.
+
+type Inst: Clone, Eq, Hash
+    Fn(Int, List[Ty])
+    Closure(Int, List[Ty])
+    Drop(Ty)
+    /// Kutulanmış değeri yok edip belleği bırakan fonksiyon (vtable girişi).
+    DropBox(Ty)
+    /// FnDef ya da izlenen metot için `(ortam, args...)` köprüsü.
+    Shim(Int, List[Ty], Bool)
+
+pub type Mode: Copy, Clone, Eq
+    Program
+    Tests
+
+type Gen
+    p: &Program
+    m: &Mirs
+    release: Bool
+    out: String
+    names: Map[Inst, String]
+    queue: List[Inst]
+    decls: Set[String]
+    strs: Map[String, Int]
+    layouts: Map[Ty, (Int, Int)]
+    vtables: Map[String, Int]
+    globals: String
+    /// Yalnızca hata ayıklama derlemesinde.
+    dbg: Dwarf?
+
+/// Enum'un bellek gösterimi.
+type Repr
+    /// Option[&T] gibi: boş varyant = null.
+    Niche(null: Int)
+    /// (etiket bit sayısı, yük ofseti)
+    Tagged(Int, Int)
+
+pub generate(p: &Program, m: &Mirs, main: Int?, mode: Mode, release, debug_info: Bool) -> String
+    var g = Gen(
+        p:, m:, release:, out: "", names: Map.new(), queue: [], decls: Set.new(), strs: Map.new(),
+        layouts: Map.new(), vtables: Map.new(), globals: "",
+        dbg: None
+    )
+    if debug_info
+        root := p.modules.iter().find(m => not m.is_std).map_or(0, m => m.file)
+        g.dbg = Some(Dwarf.new(&p.sm, root))
+        g.decls.insert("declare void @llvm.dbg.declare(metadata, metadata, metadata)")
+    g.entry(main, mode)
+    while Some(i) := g.queue.pop(): g = instance(g, i)
+    if release: merge_same(~g.out, ~g.globals)
+    var o = "; NeT derleyicisi tarafından üretildi\n"
+    var d: List[_] = g.decls.iter().cloned()
+    d.sort()
+    for x in d
+        o += &x
+        o.push("\n")
+    o += &g.globals
+    o += &g.out
+    // Geliştirme aracı: NET_SANITIZE=1 ile bellek hataları AddressSanitizer'a denetletilir.
+    san := if os.env("NET_SANITIZE").is_some(): " sanitize_address" else ""
+    o.push("\nattributes #0 = \{ nounwind{san} \}\n")
+    o += "attributes #1 = \{ cold noreturn nounwind \}\nattributes #2 = \{ cold noinline nounwind \}\n"
+    if Some(d) := g.dbg: o += &d.finish()
+    o
+
+ad_harfi(b: U8) -> Bool = b >= '0' as U8 and b <= '9' as U8 or b >= 'a' as U8 and b <= 'z' as U8 or b >= 'A' as U8 and b <= 'Z' as U8 or b == '_' as U8 or b == '.' as U8
+
+/// Metni, bilinen fonksiyon adlarından böler: (aradaki metinler, adların sıraları).
+split_names(t: &String, ids: &Map[String, Int]) -> (List[String], List[Int])
+    var texts = []
+    var names = []
+    var from = 0
+    var at = 0
+    n := t.len()
+    while at + 1 < n
+        if t.bayt(at) != '@' as U8 or t.bayt(at + 1) != 'y' as U8
+            at += 1
+            continue
+        var e = at + 1
+        while e < n and ad_harfi(t.bayt(e)): e += 1
+        if Some(i) := ids.get(&t[at..e].to_string())
+            texts.push(t[from..at].to_string())
+            names.push(*i)
+            from = e
+        at = e
+    texts.push(t[from..n].to_string())
+    (texts, names)
+
+/// Gövdesi birebir aynı olan fonksiyonlardan (ör. `List[&A].len` ile `List[&B].len`) yalnızca
+/// ilkini bırakır. Fonksiyonlar önce metinlerine göre öbeklenir; öbekler, çağırdıkları
+/// fonksiyonların öbekleri ayrıştıkça bölünür. Bölünme bitince aynı öbektekiler eşdeğerdir.
+merge_same(out, globals: ~String)
+    // Parçalar "\n}\n" ile biter.
+    var chunks: List[String] = []
+    var bas = 0
+    for i in 0..out.len()
+        if i >= bas + 2 and out.bayt(i) == '\n' as U8 and out.bayt(i - 1) == '\}' as U8 and out.bayt(i - 2) == '\n' as U8
+            chunks.push(out[bas..i + 1].to_string())
+            bas = i + 1
+    if bas < out.len(): chunks.push(out[bas..out.len()].to_string())
+    var ids: Map[String, Int] = Map.new()
+    var names: List[String] = []
+    for (i, c) in chunks.iter().enumerate()
+        var ad = ""
+        if c.starts_with("\ndefine internal ")
+            if Some(s) := c.find("@y")
+                var e = s
+                while c.bayt(e) != '(' as U8: e += 1
+                ad = c[s..e].to_string()
+                ids.insert(ad.clone(), i)
+        names.push(ad)
+    parts: List[(List[String], List[Int])] = chunks.iter().map(c => split_names(c, &ids)).collect()
+    var seen: Map[List[String], Int] = Map.new()
+    var class: List[Int] = []
+    for p in &parts
+        n := seen.len()
+        class.push(*seen.get_or_insert(p.0.clone(), () => n))
+    var count = seen.len()
+    loop
+        var seen: Map[(Int, List[Int]), Int] = Map.new()
+        var next = []
+        for (i, p) in parts.iter().enumerate()
+            n := seen.len()
+            uses: List[Int] = p.1.iter().map(x => class[*x]).collect()
+            next.push(*seen.get_or_insert((class[i], uses), () => n))
+        class = next
+        bitti := seen.len() == count
+        count = seen.len()
+        if bitti: break
+    var first = List.filled(-1, count)
+    for (i, c) in class.iter().enumerate(): if first[*c] < 0: first[*c] = i
+    write := (p: &(List[String], List[Int]), to: ~String) =>
+        for (i, t) in p.0.iter().enumerate()
+            to.push(t)
+            if i < p.1.len(): to.push(&names[first[class[p.1[i]]]])
+    var o = String.with_capacity(out.len())
+    for (i, p) in parts.iter().enumerate(): if first[class[i]] == i: write(p, ~o)
+    var gl = ""
+    write(&split_names(globals, &ids), ~gl)
+    *out = o
+    *globals = gl
+
+sanitize(s: &String) -> String
+    s.chars().map(c => if (c as Int) < 128 and ((c.is_letter() or c.is_number()) or c == '_')
+        c
+    else
+        '_').collect_string()
+
+Gen
+    // ------------------------------------------------------------ yerleşim
+
+    layout(~self, t: &Ty) -> (Int, Int)
+        if Some(l) := .layouts.get(t): return *l
+        l := when t
+            Ty.Int(k) -> (k.bits() / 8, k.bits() / 8)
+            Ty.Float(b) -> (*b / 8, *b / 8)
+            Ty.Bool -> (1, 1)
+            Ty.Char -> (4, 4)
+            Ty.Ref(..) | Ty.Ptr(_) -> (8, 8)
+            Ty.DynFn(..) | Ty.Dyn(..) -> (16, 8)
+            Ty.Never | Ty.FnDef(..) | Ty.Error | Ty.Infer(_) | Ty.Param(..) -> (0, 1)
+            Ty.Array(t, n) ->
+                (s, a) := .layout(t)
+                (s * n, a)
+            Ty.Tuple(v) -> .seq(v).1
+            Ty.Closure(..) ->
+                f := .fields(t)
+                .seq(&f).1
+            Ty.Adt(i, s) ->
+                a := &.p.adts[*i]
+                if not a.is_enum
+                    f := .fields(t)
+                    .seq(&f).1
+                else
+                    when .repr(*i, s)
+                        Repr.Niche(_) -> (8, 8)
+                        Repr.Tagged(bits, off) ->
+                            (var size, var al) := (bits / 8, bits / 8)
+                            for v in 0..a.variants.len()
+                                f := .variant_fields(*i, s, v)
+                                (_, (s, a)) := .seq(&f)
+                                if s > 0: size = size.max(off + s)
+                                al = al.max(a)
+                            (size.katina(al), al)
+        .layouts.insert(t.clone(), l)
+        l
+    /// Alan ofsetleri ve toplam (boyut, hizalama).
+    seq(~self, v: &[Ty]) -> (List[Int], (Int, Int))
+        (var off, var al, var out) := (0, 1, [])
+        for t in v
+            (s, a) := .layout(t)
+            off = off.katina(a)
+            out.push(off)
+            off += s
+            al = al.max(a)
+        (out, (off.katina(al), al))
+    fields(self, t: &Ty) -> List[Ty] = when t
+        Ty.Tuple(v) -> v.clone()
+        Ty.Closure(c, s) -> .p.closures[*c].captures.iter().map(c => c.ty.subst(s)).collect()
+        Ty.Adt(i, s) -> .p.adts[*i].variants.first().map_or([], v => v.fields.iter().map(f => f.ty.subst(s)).collect())
+        _ -> []
+    variant_fields(self, i: Int, s: &[Ty], v: Int) -> List[Ty]
+        .p.adts[i].variants[v].fields.iter().map(f => f.ty.subst(s)).collect()
+    repr(~self, i: Int, s: &[Ty]) -> Repr
+        n := .p.adts[i].variants.len()
+        if n == 2
+            for (e, f) in [(0, 1), (1, 0)]
+                vf := .variant_fields(i, s, f)
+                if .p.adts[i].variants[e].fields.is_empty() and vf.len() == 1 and vf[0] is Ty.Ref(..)
+                    return Repr.Niche(e)
+        bits := if n <= 256: 8 else 32
+        var al = 1
+        for v in 0..n
+            f := .variant_fields(i, s, v)
+            al = al.max((.seq(&f).1).1)
+        Repr.Tagged(bits, (bits / 8).katina(al))
+    size(~self, t: &Ty) -> Int = .layout(t).0
+    /// Yazmaçta taşınabilen tiplerin LLVM karşılığı.
+    scalar(~self, t: &Ty) -> String?
+        Some(when t
+            Ty.Int(k) -> when k.bits()
+                8 -> "i8"
+                16 -> "i16"
+                32 -> "i32"
+                _ -> "i64"
+            Ty.Float(64) -> "double"
+            Ty.Float(_) -> "float"
+            Ty.Bool -> "i8"
+            Ty.Char -> "i32"
+            Ty.Ref(..) | Ty.Ptr(_) -> "ptr"
+            Ty.Adt(i, s) if .p.adts[*i].is_enum -> when .repr(*i, s)
+                Repr.Niche(_) -> "ptr"
+                Repr.Tagged(b, _) if .p.adts[*i].variants.iter().all(v => v.fields.is_empty()) ->
+                    if .p.adts[*i].variants.is_empty(): return None
+                    if b == 8: "i8" else "i32"
+                _ -> return None
+            Ty.Adt(..) | Ty.Tuple(_) | Ty.Closure(..) ->
+                f := .fields(t)
+                v: List[Ty] = f.into_iter().filter(t => .size(t) > 0).collect()
+                return if v.len() == 1: .scalar(&v[0]) else None
+            _ -> return None)
+
+    // ------------------------------------------------------------ hata ayıklama tipleri
+
+    di(~self) -> ~Dwarf = .dbg.as_mut().unwrap()
+    di_member(~self, name: &String, t: &Ty, off: Int) -> Int?
+        b := .di_type(t)?
+        s := .size(t) * 8
+        Some(.di().node("!DIDerivedType(tag: DW_TAG_member, name: {dwarf.quote(name)}, baseType: !{b}, size: {s}, offset: {off * 8})"))
+    di_fields(~self, names: &[String], ts: &[Ty], base: Int) -> String
+        (off, _) := .seq(ts)
+        v: List[Int] = names.iter().zip(ts.iter()).zip(off.iter()).filter_map((((n, t), o)) => .di_member(n, t, base + o))
+        Dwarf.list(&v)
+    /// Tipin DWARF karşılığı; sıfır boyutluysa None.
+    di_type(~self, t: &Ty) -> Int?
+        if Some(i) := .di().types.get(t): return *i
+        bits := .size(t) * 8
+        if bits == 0
+            .di().types.insert(t.clone(), None)
+            return None
+        i := .di().reserve()
+        .di().types.insert(t.clone(), Some(i))
+        name := dwarf.quote(&.p.show(t))
+        basic := (e: &String) => "!DIBasicType(name: {name}, size: {bits}, encoding: {e})"
+        strct := (e: String) => "distinct !DICompositeType(tag: DW_TAG_structure_type, name: {name}, size: {bits}, elements: {e})"
+        nth := (n: Int) => (0..n).map(i => i.to_string()).collect()
+        s := when t
+            Ty.Int(IntK.U8) -> basic("DW_ATE_unsigned_char")
+            Ty.Int(k) -> basic(if k.signed(): "DW_ATE_signed" else "DW_ATE_unsigned")
+            Ty.Float(_) -> basic("DW_ATE_float")
+            Ty.Bool -> basic("DW_ATE_boolean")
+            Ty.Char -> basic("DW_ATE_UTF")
+            Ty.Ref(_, x) | Ty.Ptr(x) -> .di_pointer(x)
+            Ty.Array(x, n) ->
+                b := .di_type(x)?
+                r := .di().node("!DISubrange(count: {n})")
+                "!DICompositeType(tag: DW_TAG_array_type, baseType: !{b}, size: {bits}, elements: !\{!{r}\})"
+            Ty.Dyn(..) | Ty.DynFn(..) ->
+                p := Ty.Ptr(Box.new(Ty.Int(IntK.U8)))
+                strct(.di_fields(&["veri", "tablo"], &[p.clone(), p], 0))
+            Ty.Tuple(v) ->
+                // C tabanlı ayıklayıcılar `.0` yazamaz; alanlar `_0`, `_1` adını alır.
+                n: List[String] = nth(v.len()).iter().map(n => "_{n}").collect()
+                strct(.di_fields(&n, v, 0))
+            Ty.Closure(c, _) ->
+                n: List[String] = .p.closures[*c].captures.iter().map(c => c.name.clone()).collect()
+                f := .fields(t)
+                strct(.di_fields(&n, &f, 0))
+            Ty.Adt(a, _) if not .p.adts[*a].is_enum ->
+                n: List[String] = .p.adts[*a].variants[0].fields.iter().map(f => f.name.clone()).collect()
+                f := .fields(t)
+                strct(.di_fields(&n, &f, 0))
+            Ty.Adt(a, sub) -> when .repr(*a, sub)
+                Repr.Niche(null) ->
+                    f := .variant_fields(*a, sub, 1 - null)
+                    when &f[0]
+                        Ty.Ref(_, x) -> .di_pointer(x)
+                        _ -> panic("ulaşılamaz")
+                Repr.Tagged(b, off) ->
+                    vs: List[(String, List[String])] = .p.adts[*a]
+                        .variants
+                        .iter()
+                        .map(v => (v.name.clone(), v.fields.iter().map(f => f.name.clone()).collect()))
+                        .collect()
+                    e: List[Int] = vs
+                        .iter()
+                        .enumerate()
+                        .map(((i, v)) => .di().node("!DIEnumerator(name: {dwarf.quote(&v.0)}, value: {i}, isUnsigned: true)"))
+                        .collect()
+                    base := .di_type(&Ty.Int(if b == 8: IntK.U8 else IntK.U32))?
+                    tag := (n: &String) =>
+                        "distinct !DICompositeType(tag: DW_TAG_enumeration_type, name: {n}, baseType: !{base}, size: {b}, elements: {Dwarf.list(&e)})"
+                    if vs.iter().all(v => v.1.is_empty())
+                        tag(&name)
+                    else
+                        // { varyant, veri: union { Ad { alanlar } ... } }
+                        show := .p.show(t)
+                        tn := .di().node(tag(&dwarf.quote(&"{show}.varyant")))
+                        var us = []
+                        for (k, (vn, fnames)) in vs.iter().enumerate()
+                            f := .variant_fields(*a, sub, k)
+                            vbits := (.seq(&f).1).0 * 8
+                            if vbits == 0: continue
+                            ns: List[String] = fnames.iter().map(n => if n.first_char().is_some_and(c => c >= '0' and c <= '9')
+                                "_{n}"
+                            else
+                                n.clone()).collect()
+                            el := .di_fields(&ns, &f, 0)
+                            st := .di().node("distinct !DICompositeType(tag: DW_TAG_structure_type, name: {dwarf.quote(&"{show}.{vn}")}, size: {vbits}, elements: {el})")
+                            us.push(.di().node("!DIDerivedType(tag: DW_TAG_member, name: {dwarf.quote(vn)}, baseType: !{st}, size: {vbits})"))
+                        ub := bits - off * 8
+                        var ms = [.di().node("!DIDerivedType(tag: DW_TAG_member, name: \"varyant\", baseType: !{tn}, size: {b})")]
+                        if not us.is_empty()
+                            u := .di().node("distinct !DICompositeType(tag: DW_TAG_union_type, size: {ub}, elements: {Dwarf.list(&us)})")
+                            ms.push(.di().node("!DIDerivedType(tag: DW_TAG_member, name: \"veri\", baseType: !{u}, size: {ub}, offset: {off * 8})"))
+                        strct(Dwarf.list(&ms))
+            Ty.Never | Ty.FnDef(..) | Ty.Error | Ty.Infer(_) | Ty.Param(..) -> return None
+        .di().fill(i, s)
+        Some(i)
+    di_pointer(~self, x: &Ty) -> String
+        b := .di_type(x).map_or("null", i => "!{i}")
+        "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: {b}, size: 64)"
+
+    // ------------------------------------------------------------ isimler ve sabitler
+
+    name(~self, i: Inst) -> String
+        if Some(n) := .names.get(&i): return n.clone()
+        base := when &i
+            Inst.Fn(f, _) ->
+                f := &.p.fns[*f]
+                when f.container
+                    Container.Impl(im) -> "{sanitize(&.p.show(&.p.impls[im].self_ty))}.{sanitize(&f.name)}"
+                    _ -> sanitize(&f.name)
+            Inst.Closure(..) -> "kapanis"
+            Inst.Drop(_) -> "drop"
+            Inst.DropBox(_) -> "dropbox"
+            Inst.Shim(..) -> "kopru"
+        n := "@y{.names.len()}.{base}"
+        .names.insert(i.clone(), n.clone())
+        .queue.push(i)
+        n
+
+    cstr(~self, t: &String) -> String
+        n := .strs.len()
+        i := *.strs.get_or_insert(t.clone(), () => n)
+        if i == n
+            var s = ""
+            for c in t.bytes().into_iter()
+                if c >= 32 and c < 127 and c != 34 and c != 92
+                    s.push_char(c as Char)
+                else
+                    s.push("\\{onaltilik(c as U64, 2)}")
+            .globals.push("@s{i} = private unnamed_addr constant [{t.len() + 1} x i8] c\"{s}\\00\"\n")
+        "@s{i}"
+    loc(~self, s: Span) -> String
+        l := .p.sm.loc(s)
+        .cstr(&l)
+
+    vtable(~self, entries: List[String]) -> String
+        body := "constant [{entries.len()} x ptr] [{entries.iter().map(e => "ptr {e}").join(", ")}]"
+        n := .vtables.len()
+        i := *.vtables.get_or_insert(body.clone(), () => n)
+        if i == n: .globals.push("@vt{i} = private unnamed_addr {body}\n")
+        "@vt{i}"
+
+    /// (dönüş llvm tipi, parametre listesi, sret var mı)
+    abi(~self, params: &[Ty], ret: &Ty) -> (String, List[(Int, String)], Bool)
+        var v = []
+        for (i, t) in params.iter().enumerate()
+            if .size(t) > 0: v.push((i, .scalar(t).unwrap_or("ptr")))
+        if .size(ret) == 0: return ("void", v, false)
+        when .scalar(ret)
+            Some(s) -> (s, v, false)
+            None -> ("void", v, true)
+
+    // ------------------------------------------------------------ giriş noktası
+
+    entry(~self, main: Int?, mode: Mode)
+        .decls.insert("declare void @y_init(i32, ptr)")
+        .decls.insert("declare i32 @y_exit_flush(i32)")
+        .decls.insert("declare void @y_panic(ptr, i64, ptr) #1")
+        .decls.insert("declare ptr @malloc(i64)")
+        .decls.insert("declare ptr @calloc(i64, i64)")
+        .decls.insert("declare void @free(ptr)")
+        .decls.insert("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)")
+        .decls.insert("declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)")
+        var b = "\ndefine i32 @main(i32 %argc, ptr %argv) #0 \{\n  call void @y_init(i32 %argc, ptr %argv)\n"
+        if mode == Mode.Tests
+            .decls.insert("declare i64 @y_test_index()")
+            b += "  %i = call i64 @y_test_index()\n  switch i64 %i, label %end [\n"
+            for i in 0..self.p.tests.len()
+                b.push("    i64 {i}, label %t{i}\n")
+            b += "  ]\n"
+            for (i, (_, f)) in .p.tests.iter().enumerate()
+                n := .name(Inst.Fn(*f, []))
+                b.push("t{i}:\n  call void {n}()\n  br label %end\n")
+            b += "end:\n  %r = call i32 @y_exit_flush(i32 0)\n  ret i32 %r\n\}\n"
+            .out += &b
+            return
+        f := main.unwrap()
+        info := &.p.fns[f]
+        var ret = info.ret.clone()
+        var call = .name(Inst.Fn(f, []))
+        if info.is_async
+            // async main: std.task.run ile sürülür.
+            b.push("  %fut = call ptr {call}()\n")
+            m := .p.modules.iter().position(m => m.path == "std.task").unwrap()
+            Some((Def.Fn(run), _)) := .p.modules[m].scope.get("run") else panic("ulaşılamaz")
+            call = .name(Inst.Fn(*run, [info.body_ret.clone()]))
+            ret = info.body_ret.clone()
+        fut := if info.is_async: "ptr %fut" else ""
+        if .size(&ret) == 0
+            b.push("  call void {call}({fut})\n")
+            b += "  %r = call i32 @y_exit_flush(i32 0)\n  ret i32 %r\n\}\n"
+        else
+            (s, _) := .layout(&ret)
+            h := .name(Inst.Fn(.p.lang.fns["main_result"], []))
+            sep := if fut.is_empty(): "" else ", "
+            b.push("  %res = alloca [{s} x i8], align 8\n  call void {call}(ptr %res{sep}{fut})\n  %c = call i64 {h}(ptr %res)\n  %c32 = trunc i64 %c to i32\n  %r = call i32 @y_exit_flush(i32 %c32)\n  ret i32 %r\n\}\n")
+        .out += &b
+
+    /// Derleyicinin ürettiği yardımcı fonksiyonlar.
+    glue(~self, i: Inst, name: &String) = when i
+        Inst.Drop(t) -> .drop_glue(name, &t)
+        Inst.DropBox(t) ->
+            var o = "\ndefine internal void {name}(ptr %p) #0 \{\n"
+            if .p.needs_drop(&t, &[])
+                d := .name(Inst.Drop(t.clone()))
+                o.push("  call void {d}(ptr %p)\n")
+            o += "  call void @free(ptr %p)\n  ret void\n\}\n"
+            .out += &o
+        Inst.Shim(f, s, skip_env) ->
+            // (sret?, ortam, args...) -> f(sret?, args..., konum?)
+            fi := &.p.fns[f]
+            ps: List[Ty] = fi.params.iter().map(p => p.1.subst(&s)).collect()
+            ret := fi.ret.subst(&s)
+            (rt, args, sret) := .abi(&ps, &ret)
+            var formal = []
+            var actual = []
+            if sret
+                formal.push("ptr %ret")
+                actual.push("ptr %ret")
+            if skip_env: formal.push("ptr %env")
+            for (i, t) in &args
+                formal.push("{t} %a{i}")
+                actual.push("{t} %a{i}")
+            if fi.track
+                l := .loc(fi.span)
+                actual.push("ptr {l}")
+            target := .name(Inst.Fn(f, s))
+            (r, e) := if rt == "void": ("", "ret void") else ("%r = ", "ret {rt} %r")
+            .out.push("\ndefine internal {rt} {name}({formal.join(", ")}) #0 \{\n  {r}call {rt} {target}({actual.join(", ")})\n  {e}\n\}\n")
+        _ -> ()
+
+    /// Yok edilmesi gereken alanlar için çağrılar.
+    drop_fields(~self, o: ~String, fs: &[Ty], base: Int, n: ~Int)
+        (off, _) := .seq(fs)
+        for (f, x) in fs.iter().zip(off.iter())
+            if .p.needs_drop(f, &[])
+                *n += 1
+                d := .name(Inst.Drop(f.clone()))
+                o.push("  %f{*n} = getelementptr inbounds i8, ptr %p, i64 {base + x}\n  call void {d}(ptr %f{*n})\n")
+
+    drop_glue(~self, name: &String, t: &Ty)
+        var o = "\ndefine internal void {name}(ptr %p) #0 \{\n"
+        var n = 0
+        when t
+            Ty.Tuple(_) | Ty.Closure(..) ->
+                fs := .fields(t)
+                .drop_fields(~o, &fs, 0, ~n)
+            Ty.Array(e, k) ->
+                s := .size(e)
+                d := .name(Inst.Drop((**e).clone()))
+                for i in 0..*k
+                    o.push("  %e{i} = getelementptr inbounds i8, ptr %p, i64 {i * s}\n  call void {d}(ptr %e{i})\n")
+            Ty.DynFn(..) | Ty.Dyn(..) ->
+                o += "  %d = load ptr, ptr %p\n  %vp = getelementptr inbounds i8, ptr %p, i64 8\n  %vt = load ptr, ptr %vp\n  %f = load ptr, ptr %vt\n  call void %f(ptr %d)\n"
+            Ty.Adt(i, s) ->
+                if Some(im) := .p.adts[*i].drop_impl
+                    if Some(f) := .p.impls[im].methods.get("drop")
+                        d := .name(Inst.Fn(*f, s.clone()))
+                        o.push("  call void {d}(ptr %p)\n")
+                if not .p.adts[*i].is_enum
+                    fs := .fields(t)
+                    .drop_fields(~o, &fs, 0, ~n)
+                else if Repr.Tagged(bits, off) := .repr(*i, s)
+                    k := .p.adts[*i].variants.len()
+                    var cases = ""
+                    var blocks = ""
+                    for v in 0..k
+                        fs := .variant_fields(*i, s, v)
+                        if fs.iter().any(f => .p.needs_drop(f, &[]))
+                            cases.push(" i{bits} {v}, label %v{v}")
+                            blocks.push("v{v}:\n")
+                            .drop_fields(~blocks, &fs, off, ~n)
+                            blocks += "  br label %end\n"
+                    o.push("  %t = load i{bits}, ptr %p\n  switch i{bits} %t, label %end [{cases} ]\n{blocks}end:\n")
+            _ -> ()
+        o += "  ret void\n\}\n"
+        .out += &o
+
+/// Sıradaki örneğin gövdesini üretir.
+instance(var g: Gen, i: Inst) -> Gen
+    name := g.names[&i].clone()
+    when i
+        Inst.Fn(f, s) ->
+            Some(b) := g.m.fns.get(&f).cloned() else return g
+            fi := &g.p.fns[f]
+            dname := when fi.container
+                Container.Impl(im) -> "{g.p.show(&g.p.impls[im].self_ty)}.{fi.name}"
+                _ -> fi.name.clone()
+            (track, cold) := (fi.track, fi.decl.attrs.iter().any(a => a == "cold"))
+            var fg = FnGen.new(g, b, s)
+            fg.track = track
+            fg.cold = cold
+            fg.dname = dname
+            return fg.run(&name)
+        Inst.Closure(c, s) ->
+            Some(b) := g.m.closures.get(&c).cloned() else return g
+            return FnGen.new(g, b, s).run(&name)
+        i -> g.glue(i, &name)
+    g
+
+// ================================================================ fonksiyon gövdesi
+
+type FnGen
+    /// Üreteç bu gövde bitene dek buradadır; `run` geri verir.
+    g: Gen
+    b: Shared[Body]
+    s: List[Ty]
+    tys: List[LocalDecl]
+    o,
+    allocas: String
+    n: Int
+    track,
+    cold: Bool
+    /// Taşınabilen yollar ve bayrak adresleri.
+    flags: List[((Int, List[Int]), String)]
+    /// async: durum numarası -> (devam, iptal)
+    states: List[(Int, Int)]
+    /// Hata ayıklayıcıda görünen ad.
+    dname: String
+    /// Fonksiyonun DWARF düğümü ve değişken kapsamları.
+    sp: Int?
+    vars: List[dwarf.Var]
+    /// Üretilen komutlara eklenen konum: `, !dbg !N`.
+    at: String
+
+    new(g: Gen, b: Shared[Body], s: List[Ty]) -> Self
+        tys := b.locals.iter().map(l => LocalDecl(ty: l.ty.subst(&s), ..l.clone())).collect()
+        FnGen(g:, b:, s:, tys:, o: "", allocas: "", n: 0, track: false, cold: false, flags: [], states: [],
+            dname: "kapanış", sp: None, vars: [], at: "")
+    t(~self) -> String
+        .n += 1
+        "%t{.n}"
+    l(~self, s: &String)
+        .o.push("  ")
+        .o.push(s)
+        .o.push(.at)
+        .o.push("\n")
+    def(~self, s: &String) -> String
+        t := .t()
+        .o.push("  {t} = {s}{.at}\n")
+        t
+    label(~self, n: &String) = .o.push("{n}:\n")
+    newl(~self) -> String
+        .n += 1
+        "x{.n}"
+    alloca(~self, t: &Ty) -> String
+        (s, a) := .g.layout(t)
+        .n += 1
+        n := "%a{.n}"
+        .allocas.push("  {n} = alloca [{s.max(1)} x i8], align {a.max(1)}\n")
+        n
+    gep(~self, p: &String, off: Int) -> String
+        if off == 0: p.to_string() else .def("getelementptr inbounds i8, ptr {p}, i64 {off}")
+    copy(~self, d, s: &String, t: &Ty)
+        (n, _) := .g.layout(t)
+        if n == 0 or d == s: return
+        when .g.scalar(t)
+            Some(st) ->
+                v := .def("load {st}, ptr {s}")
+                .l("store {st} {v}, ptr {d}")
+            None -> .l("call void @llvm.memcpy.p0.p0.i64(ptr {d}, ptr {s}, i64 {n}, i1 false)")
+
+    /// Sonraki komutların kaynak konumunu ayarlar.
+    set_loc(~self, s: Span)
+        Some(sp) := .sp else return
+        home := .b.span.file
+        scope := if s.file == home
+            .vars.rposition(v => v.lo < s.lo and s.lo < v.hi).map_or(sp, i => .vars[i].block)
+        else
+            sp
+        p := .g.p
+        l := .g.di().loc(&p.sm, scope, home, s)
+        .at = ", !dbg !{l}"
+
+    /// DISubprogram ve değişken bildirimleri. `addr`, yerelin adres değeri ile DIExpression işlemlerini verir.
+    debug_info[F: Fn(Int) -> (String, String)](~self, name: &String, ret: &Ty, params: &[Ty], addr: ~F) -> String
+        if .g.dbg.is_none(): return ""
+        p := .g.p
+        b := .b.clone()
+        // Std gövdelerinde yalnızca satır tablosu yeterli.
+        user := not p.sm.files[b.span.file].path.starts_with("<std>")
+        ts: List[Int?] =
+            if user
+                [ret] .into_iter().chain(params.iter()).map(t => .g.di_type(t)).collect()
+            else
+                [None]
+        dn := .dname.clone()
+        sp := .g.di().function(&p.sm, &dn, &name[1..name.len()], b.span, ts)
+        .sp = Some(sp)
+        var out = ""
+        if user
+            var vars = dwarf.variables(&b)
+            for i in 0..vars.len()
+                lo := vars[i].lo
+                parent := (0..i).rev().find(k => vars[*k].lo < lo and lo < vars[*k].hi).map_or(sp, k => vars[k].block)
+                vars[i].block = .g.di().block(&p.sm, parent, b.locals[vars[i].local].span)
+            var decl = (c: ~Self, l: Int, scope: Int, arg: Int) =>
+                d := &b.locals[l]
+                Some(n) := d.name.as_ref().filter(n => dwarf.shown(n)) else return
+                Some(t) := c.g.di_type(&c.tys[l].ty.clone()) else return
+                v := c.g.di().variable(&p.sm, scope, n, arg, d.span, t)
+                at := c.g.di().loc(&p.sm, scope, b.span.file, d.span)
+                (a, e) := addr(l)
+                out.push("  call void @llvm.dbg.declare(metadata ptr {a}, metadata !{v}, metadata !DIExpression({e})), !dbg !{at}\n")
+            for l in 1..=b.nargs: decl(self, l, sp, l)
+            for v in &vars: decl(self, v.local, v.block, 0)
+            .vars = vars
+        .set_loc(b.span)
+        out
+
+    run(var self, name: &String) -> Gen from self
+        b := .b.clone()
+        nl := b.locals.len()
+        // Taşıma bayrakları.
+        var paths: List[(Int, List[Int])] = []
+        for s in b.blocks.iter().flat_map(b => b.stmts.iter())
+            for pl in moved_places(&s.k)
+                if Some(x) := field_path(pl)
+                    if not paths.contains(&x): paths.push(x)
+        // Yalnızca Drop edilen yerellerin bayrağı gerekir.
+        dropped: Set[Int] =
+            b.blocks.iter().flat_map(b => b.stmts.iter()).filter_map(s => if StmtK.Drop(p) := &s.k
+                Some(p.local)
+            else
+                None).into_iter().to_set()
+        paths.retain(p => dropped.contains(&p.0))
+
+        ret := .tys[0].ty.clone()
+        params: List[Ty] = .tys[1..b.nargs + 1].iter().map(l => l.ty.clone()).collect()
+        (rt, args, sret) := .g.abi(&params, &ret)
+        var formal = []
+        if b.is_async: return .run_async(name, paths, &args)
+        if sret
+            formal.push("ptr noalias %l0")
+        else
+            (s, a) := .g.layout(&ret)
+            .allocas.push("  %l0 = alloca [{s.max(1)} x i8], align {a}\n")
+        var stores = ""
+        var by_ptr: List[Int] = []
+        for (i, t) in &args
+            l := i + 1
+            if .g.scalar(&params[*i]).is_some()
+                at := if params[*i] is Ty.Ref(true, _): " noalias" else ""
+                formal.push("{t}{at} %p{l}")
+                stores.push("  store {t} %p{l}, ptr %l{l}\n")
+            else
+                formal.push("ptr %l{l}")
+                by_ptr.push(l)
+        if .track: formal.push("ptr %loc")
+        for l in 1..nl
+            if not by_ptr.contains(&l)
+                (s, a) := .g.layout(&.tys[l].ty.clone())
+                .allocas.push("  %l{l} = alloca [{s.max(1)} x i8], align {a}\n")
+        for (i, p) in paths.into_iter().enumerate()
+            .allocas.push("  %flag{i} = alloca i8\n")
+            stores.push("  store i8 0, ptr %flag{i}\n")
+            .flags.push((p, "%flag{i}"))
+        if .g.dbg.is_some()
+            // Yazmaçta gelen adresler ayıklayıcı için yığında saklanır.
+            for l in &by_ptr
+                .allocas.push("  %dp{l} = alloca ptr\n")
+                stores.push("  store ptr %l{l}, ptr %dp{l}\n")
+        stores += &.debug_info(name, &ret, &params, ~(l =>
+            if by_ptr.contains(&l): ("%dp{l}", "DW_OP_deref") else ("%l{l}", "")))
+        .blocks()
+        out := "\ndefine internal {rt} {name}({formal.join(", ")}) #{(if .cold: 2 else 0)}{.sp.map_or("", s => " !dbg !{s}")} \{\nentry:\n{.allocas}{stores}  br label %b0\n{.o}\}\n"
+        .g.out += &out
+        .g
+
+    /// async fn: `name` çerçeveyi kurar; `name.r(çerçeve, iptal) -> bitti mi` bir adım ilerletir.
+    /// Çerçeve: [0] devam fn, [8] durum, [16] sonuç, ardından tüm yereller ve bayraklar.
+    run_async(var self, name: &String, paths: List[(Int, List[Int])], args: &[(Int, String)]) -> Gen from self
+        b := .b.clone()
+        var off = 16
+        var offs = []
+        for l in 0..b.locals.len()
+            (s, a) := .g.layout(&.tys[l].ty.clone())
+            off = off.katina(a)
+            offs.push(off)
+            off += s
+        rname := "{name}.r"
+        var geps = ""
+        for (l, o) in offs.iter().enumerate()
+            geps.push("  %l{l} = getelementptr inbounds i8, ptr %fr, i64 {o}\n")
+        for (i, p) in paths.into_iter().enumerate()
+            geps.push("  %flag{i} = getelementptr inbounds i8, ptr %fr, i64 {off}\n")
+            off += 1
+            .flags.push((p, "%flag{i}"))
+        size := off.katina(16)
+        // Kurucu
+        var formal = []
+        var body = "  %fr = call ptr @calloc(i64 1, i64 {size})\n  store ptr {rname}, ptr %fr\n"
+        for (i, t) in args
+            l := i + 1
+            formal.push("{t} %p{l}")
+            body.push("  %d{l} = getelementptr inbounds i8, ptr %fr, i64 {offs[l]}\n")
+            if .g.scalar(&.tys[l].ty.clone()).is_some()
+                body.push("  store {t} %p{l}, ptr %d{l}\n")
+            else
+                s := .g.size(&.tys[l].ty.clone())
+                body.push("  call void @llvm.memcpy.p0.p0.i64(ptr %d{l}, ptr %p{l}, i64 {s}, i1 false)\n")
+        ctor := "\ndefine internal ptr {name}({formal.join(", ")}) #0 \{\n{body}  ret ptr %fr\n\}\n"
+        (ret, params) := (.tys[0].ty.clone(), .tys[1..b.nargs + 1].iter().map(l => l.ty.clone()).collect())
+        if .g.dbg.is_some()
+            .allocas += "  %dfr = alloca ptr\n"
+            geps += "  store ptr %fr, ptr %dfr\n"
+        geps += &.debug_info(&rname, &ret, &params, ~(l => ("%dfr", "DW_OP_deref, DW_OP_plus_uconst, {offs[l]}")))
+        .blocks()
+        .set_loc(b.span)
+        // Başlamadan iptal: parametreleri bırak. Bitmiş ama alınmamış: sonucu bırak.
+        .label("cancel0")
+        for l in 1..=b.nargs
+            t := .tys[l].ty.clone()
+            if .g.p.needs_drop(&t, &[])
+                d := .g.name(Inst.Drop(t))
+                .l("call void {d}(ptr %l{l})")
+        .l("ret i8 1")
+        .label("canceldone")
+        t := .tys[0].ty.clone()
+        if .g.p.needs_drop(&t, &[])
+            d := .g.name(Inst.Drop(t))
+            .l("call void {d}(ptr %l0)")
+        .l("ret i8 1")
+        .label("ready")
+        .l("ret i8 1")
+        var sw = "  switch i64 %st, label %ready [ i64 0, label %b0"
+        var sc = "  switch i64 %st, label %ready [ i64 0, label %cancel0 i64 -1, label %canceldone"
+        for (i, (r, c)) in .states.iter().enumerate()
+            sw.push(" i64 {i + 1}, label %b{r}")
+            sc.push(" i64 {i + 1}, label %b{c}")
+        out := "{ctor}\ndefine internal i8 {rname}(ptr %fr, i8 %cancel) #0{.sp.map_or("", s => " !dbg !{s}")} \{\nentry:\n{.allocas}{geps}  %stp = getelementptr inbounds i8, ptr %fr, i64 8\n  %st = load i64, ptr %stp\n  %isc = icmp ne i8 %cancel, 0\n  br i1 %isc, label %docancel, label %doresume\ndoresume:\n{sw} ]\ndocancel:\n{sc} ]\n{.o}\}\n"
+        .g.out += &out
+        .g
+
+    blocks(~self)
+        b := .b.clone()
+        for (i, bb) in b.blocks.iter().enumerate()
+            .label(&"b{i}")
+            for s in &bb.stmts
+                .set_loc(s.span)
+                .stmt(s)
+            .set_loc(bb.span)
+            when &bb.term
+                Term.Goto(t) -> .l("br label %b{t}")
+                Term.If(c, a, z) ->
+                    v := .val(c)
+                    c := .def("icmp ne i8 {v}, 0")
+                    .l("br i1 {c}, label %b{a}, label %b{z}")
+                Term.Unreachable -> .l("unreachable")
+                Term.Return if b.is_async ->
+                    .l("store i64 -1, ptr %stp")
+                    .l("ret i8 1")
+                Term.Return ->
+                    t := .tys[0].ty.clone()
+                    when (.g.size(&t), .g.scalar(&t))
+                        (0, _) | (_, None) -> .l("ret void")
+                        (_, Some(s)) ->
+                            v := .def("load {s}, ptr %l0")
+                            .l("ret {s} {v}")
+                Term.Suspend(r, c) ->
+                    .states.push((*r, *c))
+                    n := .states.len()
+                    .l("store i64 {n}, ptr %stp")
+                    .l("ret i8 0")
+
+    // ------------------------------------------------------------ yerler ve operandlar
+
+    ty(self, p: &Place) -> Ty = place_ty(.g.p, &.tys, p)
+
+    addr(~self, p: &Place) -> String
+        var a = "%l{p.local}"
+        var t = .tys[p.local].ty.clone()
+        for x in &p.proj
+            a = when x
+                Proj.Deref -> .def("load ptr, ptr {a}")
+                Proj.Field(i) ->
+                    f := .g.fields(&t)
+                    o := .g.seq(&f).0[*i]
+                    .gep(&a, o)
+                Proj.Variant(v, i) ->
+                    Ty.Adt(id, s) := &t else panic("ulaşılamaz")
+                    base := when .g.repr(*id, s)
+                        Repr.Niche(_) -> 0
+                        Repr.Tagged(_, o) -> o
+                    f := .g.variant_fields(*id, s, *v)
+                    o := .g.seq(&f).0[*i]
+                    .gep(&a, base + o)
+                Proj.Index(l) ->
+                    Ty.Array(e, _) := &t else panic("ulaşılamaz")
+                    s := .g.size(e)
+                    i := .def("load i64, ptr %l{l}")
+                    m := .def("mul i64 {i}, {s}")
+                    .def("getelementptr inbounds i8, ptr {a}, i64 {m}")
+            t = proj_ty(.g.p, &t, x)
+        a
+
+    op_ty(self, o: &Operand) -> Ty = when o
+        Operand.Copy(p) | Operand.Move(p) -> .ty(p)
+        Operand.Int(_, t) | Operand.Float(_, t) | Operand.Zst(t) -> t.subst(&.s)
+        Operand.Bool(_) -> Ty.Bool
+        Operand.Char(_) -> Ty.Char
+        Operand.Str(_) -> .g.p.string()
+
+    /// Yazmaç değeri (yalnızca scalar tipler için).
+    val(~self, o: &Operand) -> String = when o
+        Operand.Copy(p) | Operand.Move(p) ->
+            t := .ty(p)
+            a := .addr(p)
+            s := .g.scalar(&t).unwrap_or("i8")
+            v := .def("load {s}, ptr {a}")
+            if Operand.Move(p) := o: .mark_moved(p)
+            v
+        Operand.Int(n, t) -> when t
+            Ty.Float(b) -> float_lit(n.to_float(), *b)
+            _ -> n.to_string()
+        Operand.Float(f, t) -> float_lit(*f, if Ty.Float(b) := t: *b else 64)
+        Operand.Bool(b) -> (*b as Int).to_string()
+        Operand.Char(c) -> (*c as Int).to_string()
+        _ -> "0"
+
+    /// Operandı `d` adresine yazar.
+    store(~self, d: &String, o: &Operand) = when o
+        Operand.Copy(p) | Operand.Move(p) ->
+            t := .ty(p)
+            if .g.size(&t) > 0
+                a := .addr(p)
+                .copy(d, &a, &t)
+            if Operand.Move(p) := o: .mark_moved(p)
+        Operand.Str(s) ->
+            g := .g.cstr(s)
+            .l("store ptr {g}, ptr {d}")
+            a := .gep(d, 8)
+            .l("store i64 {s.len()}, ptr {a}")
+            a := .gep(d, 16)
+            .l("store i64 0, ptr {a}")
+        Operand.Zst(_) -> ()
+        o ->
+            t := .op_ty(o)
+            st := .g.scalar(&t).unwrap()
+            v := .val(o)
+            .l("store {st} {v}, ptr {d}")
+
+    /// Çağrı argümanı: "tip değer" (sıfır boyutluysa None).
+    arg(~self, o: &Operand) -> String?
+        t := .op_ty(o)
+        if .g.size(&t) == 0
+            if Operand.Move(p) := o: .mark_moved(p)
+            return None
+        if Some(s) := .g.scalar(&t)
+            v := .val(o)
+            return Some("{s} {v}")
+        if Operand.Move(p) := o
+            // Sahiplik devredildiği için kaynağın adresi doğrudan verilebilir.
+            a := .addr(p)
+            .mark_moved(p)
+            return Some("ptr {a}")
+        a := .alloca(&t)
+        .store(&a, o)
+        Some("ptr {a}")
+
+    mark_moved(~self, p: &Place)
+        if Some(x) := field_path(p)
+            if Some(f) := .flags.iter().find(f => f.0 == x).map(f => f.1.clone())
+                .l("store i8 1, ptr {f}")
+    mark_init(~self, p: &Place)
+        if Some((l, v)) := field_path(p)
+            fs: List[String] =
+                .flags.iter().filter(f => (f.0).0 == l and prefix(&v, &(f.0).1)).map(f => f.1.clone()).collect()
+            for f in fs: .l("store i8 0, ptr {f}")
+
+    // ------------------------------------------------------------ denetimler
+
+    panic_if(~self, cond, msg: &String, s: Span)
+        (bad, ok) := (.newl(), .newl())
+        .l("br i1 {cond}, label %{bad}, label %{ok}, !prof !\{!\"branch_weights\", i32 1, i32 100000\}")
+        .label(&bad)
+        m := .g.cstr(msg)
+        l := .loc(s)
+        .l("call void @y_panic(ptr {m}, i64 {msg.len()}, ptr {l}) #1")
+        .l("unreachable")
+        .label(&ok)
+    loc(~self, s: Span) -> String = if .track: "%loc" else .g.loc(s)
+
+    // ------------------------------------------------------------ deyimler
+
+    stmt(~self, s: &Stmt)
+        sp := s.span
+        when &s.k
+            StmtK.Nop | StmtK.StorageDead(_) -> ()
+            StmtK.Assign(d, r) ->
+                .assign(d, r, sp)
+                .mark_init(d)
+            StmtK.Consumed(p) -> .mark_moved(p)
+            StmtK.Drop(p) ->
+                t := .ty(p)
+                if .g.p.needs_drop(&t, &[]): .drop_place(p, &t)
+            StmtK.Bounds(l, n) ->
+                i := .def("load i64, ptr %l{l}")
+                c := .def("icmp uge i64 {i}, {n}")
+                .panic_if(&c, &"dizi indeksi sınır dışında (uzunluk {n})", sp)
+            StmtK.Call(f, substs, args, dest) ->
+                sub: List[Ty] = substs.iter().map(t => t.subst(&.s)).collect()
+                .call(*f, sub, args, dest, sp)
+                .mark_init(dest)
+            StmtK.CallValue(f, ty, args, dest, once) ->
+                .call_value(f, &ty.subst(&.s), args, dest, *once, sp)
+                .mark_init(dest)
+            StmtK.Poll(fut, dest) ->
+                a := .addr(fut)
+                fr := .def("load ptr, ptr {a}")
+                f := .def("load ptr, ptr {fr}")
+                r := .def("call i8 {f}(ptr {fr}, i8 0)")
+                d := .addr(dest)
+                .l("store i8 {r}, ptr {d}")
+            StmtK.Take(fut, dest) ->
+                a := .addr(fut)
+                fr := .def("load ptr, ptr {a}")
+                .take_result(&fr, dest)
+                .mark_init(dest)
+
+    take_result(~self, fr: &String, dest: &Place)
+        t := .ty(dest)
+        (_, al) := .g.layout(&t)
+        r := .gep(fr, 16.katina(al))
+        d := .addr(dest)
+        .copy(&d, &r, &t)
+        st := .gep(fr, 8)
+        .l("store i64 -2, ptr {st}")
+
+    drop_place(~self, p: &Place, t: &Ty)
+        path := field_path(p)
+        var end = None
+        if Some((l, v)) := &path
+            guards: List[String] =
+                .flags.iter().filter(f => (f.0).0 == *l and prefix(&(f.0).1, v)).map(f => f.1.clone()).collect()
+            if not guards.is_empty()
+                e := .newl()
+                for g in guards
+                    v := .def("load i8, ptr {g}")
+                    c := .def("icmp ne i8 {v}, 0")
+                    go := .newl()
+                    .l("br i1 {c}, label %{e}, label %{go}")
+                    .label(&go)
+                end = Some(e)
+            partial := .flags.iter().any(f => (f.0).0 == *l and (f.0).1.len() > v.len() and prefix(v, &(f.0).1))
+            if partial
+                for (i, ft) in .g.fields(t).into_iter().enumerate()
+                    if .g.p.needs_drop(&ft, &[])
+                        .drop_place(&p.with(Proj.Field(i)), &ft)
+                if Some(e) := end
+                    .l("br label %{e}")
+                    .label(&e)
+                return
+        a := .addr(p)
+        d := .g.name(Inst.Drop(t.clone()))
+        .l("call void {d}(ptr {a})")
+        if Some(e) := end
+            .l("br label %{e}")
+            .label(&e)
+
+    put(~self, d: &Place, st, v: &String)
+        a := .addr(d)
+        .l("store {st} {v}, ptr {a}")
+
+    assign(~self, d: &Place, r: &Rvalue, sp: Span)
+        dt := .ty(d)
+        when r
+            Rvalue.Use(o) ->
+                if .g.size(&dt) == 0
+                    if Operand.Move(p) := o: .mark_moved(p)
+                    return
+                a := .addr(d)
+                .store(&a, o)
+            Rvalue.Ref(_, p) ->
+                x := .addr(p)
+                .put(d, "ptr", &x)
+            Rvalue.Binary(op, a, b, t) ->
+                t := t.subst(&.s)
+                (v, st) := .binary(*op, a, b, &t, sp)
+                .put(d, st, &v)
+            Rvalue.Unary(op, x, t) ->
+                t := t.subst(&.s)
+                v := .val(x)
+                st := .g.scalar(&t).unwrap_or("i8")
+                r := when (op, &t)
+                    (UnOp.Neg, Ty.Float(_)) -> .def("fneg {st} {v}")
+                    (UnOp.Neg, _) ->
+                        if not .g.release
+                            Ty.Int(k) := &t else panic("ulaşılamaz")
+                            c := .def("icmp eq {st} {v}, {k.range().0}")
+                            .panic_if(&c, "tamsayı taşması: işaret değiştirme", sp)
+                        .def("sub {st} 0, {v}")
+                    (UnOp.Not, _) -> .def("xor i8 {v}, 1")
+                    (UnOp.BitNot, _) -> .def("xor {st} {v}, -1")
+                .put(d, st, &r)
+            Rvalue.Cast(x, from) ->
+                from := from.subst(&.s)
+                v := .val(x)
+                r := .cast(&v, &from, &dt)
+                st := .g.scalar(&dt).unwrap()
+                .put(d, st, &r)
+            Rvalue.Agg(k, ops) ->
+                a := .addr(d)
+                (fs, base) := when (k, &dt)
+                    (Agg.Adt(v), Ty.Adt(i, s)) if .g.p.adts[*i].is_enum -> when .g.repr(*i, s)
+                        Repr.Niche(null) ->
+                            if *v == null: .l("store ptr null, ptr {a}")
+                            (.g.variant_fields(*i, s, *v), 0)
+                        Repr.Tagged(b, o) ->
+                            .l("store i{b} {v}, ptr {a}")
+                            (.g.variant_fields(*i, s, *v), o)
+                    _ -> (.g.fields(&dt), 0)
+                (off, _) := .g.seq(&fs)
+                for (o, x) in ops.iter().zip(off.iter())
+                    t := .op_ty(o)
+                    if .g.size(&t) == 0
+                        if Operand.Move(p) := o: .mark_moved(p)
+                        continue
+                    f := .gep(&a, base + x)
+                    .store(&f, o)
+            Rvalue.Repeat(o, n) ->
+                Ty.Array(e, _) := &dt else return
+                s := .g.size(e)
+                if s == 0 or *n == 0: return
+                tmp := .alloca(e)
+                .store(&tmp, o)
+                base := .addr(d)
+                i := .alloca(&INT)
+                .l("store i64 0, ptr {i}")
+                (h, e2, b) := (.newl(), .newl(), .newl())
+                .l("br label %{h}")
+                .label(&h)
+                v := .def("load i64, ptr {i}")
+                c := .def("icmp ult i64 {v}, {n}")
+                .l("br i1 {c}, label %{b}, label %{e2}")
+                .label(&b)
+                m := .def("mul i64 {v}, {s}")
+                q := .def("getelementptr inbounds i8, ptr {base}, i64 {m}")
+                .copy(&q, &tmp, e)
+                v2 := .def("add i64 {v}, 1")
+                .l("store i64 {v2}, ptr {i}")
+                .l("br label %{h}")
+                .label(&e2)
+            Rvalue.Discr(p) ->
+                t := .ty(p)
+                a := .addr(p)
+                v := .discr(&a, &t)
+                .put(d, "i64", &v)
+            Rvalue.ToDyn(o, t) ->
+                t := t.subst(&.s)
+                Ty.Dyn(tr, targs) := &dt else return
+                var e = [.g.name(Inst.DropBox(t.clone()))]
+                for m in &.g.p.traits[*tr].methods
+                    sub: List[Ty] = [t.clone()].into_iter().chain(targs.iter().cloned().into_iter()).collect()
+                    (f, s) := .g.p.resolve_fn(*m, &sub).unwrap()
+                    i := if .g.p.fns[f].track: Inst.Shim(f, s, false) else Inst.Fn(f, s)
+                    e.push(.g.name(i))
+                .make_box(d, o, &t, e)
+            Rvalue.ToDynFn(o, t) ->
+                t := t.subst(&.s)
+                call := when &t
+                    Ty.Closure(c, s) -> .g.name(Inst.Closure(*c, s.clone()))
+                    Ty.FnDef(f, s) ->
+                        (f, s) := .g.p.resolve_fn(*f, s).unwrap()
+                        .g.name(Inst.Shim(f, s, true))
+                    Ty.DynFn(..) ->
+                        // Zaten kutulu (generic F = Fn(..)): olduğu gibi aktar.
+                        a := .addr(d)
+                        return .store(&a, o)
+                    _ -> return
+                e := [.g.name(Inst.DropBox(t.clone())), call]
+                .make_box(d, o, &t, e)
+
+    make_box(~self, d: &Place, o: &Operand, t: &Ty, vt: List[String])
+        n := .g.size(t).max(1)
+        m := .def("call ptr @malloc(i64 {n})")
+        .store(&m, o)
+        vt := .g.vtable(vt)
+        a := .addr(d)
+        .l("store ptr {m}, ptr {a}")
+        v := .gep(&a, 8)
+        .l("store ptr {vt}, ptr {v}")
+
+    discr(~self, a: &String, t: &Ty) -> String
+        Ty.Adt(i, s) := t else return "0"
+        when .g.repr(*i, s)
+            Repr.Niche(null) ->
+                v := .def("load ptr, ptr {a}")
+                c := .def("icmp {(if null == 0: "ne" else "eq")} ptr {v}, null")
+                .def("zext i1 {c} to i64")
+            Repr.Tagged(b, _) ->
+                v := .def("load i{b}, ptr {a}")
+                .def("zext i{b} {v} to i64")
+
+    cast(~self, v: &String, from, to: &Ty) -> String
+        bits := (t: &Ty) => when t
+            Ty.Int(k) -> (k.bits(), k.signed())
+            Ty.Bool -> (8, false)
+            Ty.Char -> (32, false)
+            _ -> (0, false)
+        fl := (b: Int) => if b == 64: "double" else "float"
+        when (from, to)
+            (Ty.Float(a), Ty.Float(b)) if a == b -> v.clone()
+            (Ty.Float(64), Ty.Float(_)) -> .def("fptrunc double {v} to float")
+            (Ty.Float(_), Ty.Float(_)) -> .def("fpext float {v} to double")
+            (Ty.Float(a), t) ->
+                // Doygun dönüşüm: sınır dışı değerler en yakın sınıra, NaN sıfıra.
+                (n, s) := bits(t)
+                f := "llvm.fpto{(if s: "s" else "u")}i.sat.i{n}.f{a}"
+                .g.decls.insert("declare i{n} @{f}({fl(*a)})")
+                .def("call i{n} @{f}({fl(*a)} {v})")
+            (f, Ty.Float(b)) ->
+                (n, s) := bits(f)
+                .def("{(if s: "sitofp" else "uitofp")} i{n} {v} to {fl(*b)}")
+            (f, t) ->
+                ((n, s), (m, _)) := (bits(f), bits(t))
+                if n == m
+                    v.clone()
+                else if n > m
+                    .def("trunc i{n} {v} to i{m}")
+                else
+                    .def("{(if s: "sext" else "zext")} i{n} {v} to i{m}")
+
+    binary(~self, op: BinOp, a, b: &Operand, t: &Ty, sp: Span) -> (String, String)
+        st := .g.scalar(t).unwrap_or("i8")
+        x := .val(a)
+        var y = .val(b)
+        if op.is_cmp()
+            (signed, float) := when t
+                Ty.Int(k) -> (k.signed(), false)
+                Ty.Float(_) -> (false, true)
+                _ -> (false, false)
+            c := when (op, float)
+                (Eq, true) -> "oeq",
+                (Ne, true) -> "une",
+                (Lt, true) -> "olt",
+                (Le, true) -> "ole",
+                (Gt, true) -> "ogt",
+                (Ge, true) -> "oge"
+                (Eq, _) -> "eq"
+                (Ne, _) -> "ne"
+                (Lt, _) -> if signed: "slt" else "ult"
+                (Le, _) -> if signed: "sle" else "ule"
+                (Gt, _) -> if signed: "sgt" else "ugt"
+                _ -> if signed: "sge" else "uge"
+            r := .def("{(if float: "fcmp" else "icmp")} {c} {st} {x}, {y}")
+            return (.def("zext i1 {r} to i8"), "i8")
+        if Ty.Float(_) := t
+            i := when op
+                Add -> "fadd"
+                Sub -> "fsub"
+                Mul -> "fmul"
+                Div -> "fdiv"
+                _ -> "frem"
+            return (.def("{i} {st} {x}, {y}"), st)
+        (bits, signed, min) := when t
+            Ty.Int(k) -> (k.bits(), k.signed(), k.range().0)
+            _ -> (8, false, Buyuk.of(0))
+        r := when op
+            Add | Sub | Mul ->
+                n := when op
+                    Add -> "add"
+                    Sub -> "sub"
+                    _ -> "mul"
+                if .g.release
+                    .def("{n} {st} {x}, {y}")
+                else
+                    f := "llvm.{(if signed: "s" else "u")}{n}.with.overflow.{st}"
+                    .g.decls.insert("declare \{{st}, i1\} @{f}({st}, {st})")
+                    p := .def("call \{{st}, i1\} @{f}({st} {x}, {st} {y})")
+                    c := .def("extractvalue \{{st}, i1\} {p}, 1")
+                    .panic_if(&c, &"tamsayı taşması: '{op.text()}' işlemi {.g.p.show(t)} sınırını aştı", sp)
+                    .def("extractvalue \{{st}, i1\} {p}, 0")
+            Div | Rem ->
+                z := .def("icmp eq {st} {y}, 0")
+                .panic_if(&z, "sıfıra bölme", sp)
+                if signed
+                    a := .def("icmp eq {st} {x}, {min}")
+                    b := .def("icmp eq {st} {y}, -1")
+                    c := .def("and i1 {a}, {b}")
+                    .panic_if(&c, "tamsayı taşması: bölme", sp)
+                i := when (op, signed)
+                    (Div, true) -> "sdiv"
+                    (Div, false) -> "udiv"
+                    (_, true) -> "srem"
+                    _ -> "urem"
+                .def("{i} {st} {x}, {y}")
+            BitAnd -> .def("and {st} {x}, {y}")
+            BitOr -> .def("or {st} {x}, {y}")
+            BitXor -> .def("xor {st} {x}, {y}")
+            _ ->
+                bt := .op_ty(b)
+                if not .g.release
+                    s2 := .g.scalar(&bt).unwrap()
+                    c := .def("icmp uge {s2} {y}, {bits}")
+                    .panic_if(&c, "kaydırma miktarı tipin bit sayısını aşıyor", sp)
+                y = .cast(&y, &bt, t)
+                m := .def("and {st} {y}, {bits - 1}")
+                i := when (op, signed)
+                    (Shl, _) -> "shl"
+                    (_, true) -> "ashr"
+                    _ -> "lshr"
+                .def("{i} {st} {x}, {m}")
+        (r, st)
+
+    // ------------------------------------------------------------ çağrılar
+
+    /// Çağrı komutunu üretir ve sonucu `dest`e yazar.
+    emit_call(~self, target: &String, args: List[String], dest: &Place, ret: &Ty)
+        (rt, _, sret) := .g.abi(&[], ret)
+        var v = []
+        if sret: v.push("ptr {.addr(dest)}")
+        v.append(args)
+        a := v.join(", ")
+        if rt == "void"
+            .l("call void {target}({a})")
+        else
+            r := .def("call {rt} {target}({a})")
+            .put(dest, rt, &r)
+
+    call(~self, f: Int, sub: List[Ty], args: &[Operand], dest: &Place, sp: Span)
+        p := .g.p
+        fi := &p.fns[f]
+        if fi.ext == Some("intrinsic")
+            return .intrinsic(&fi.name.clone(), &sub, args, dest, sp)
+        ret := fi.ret.subst(&sub)
+        if (Container.Trait(tr), Some(Ty.Dyn(d, _))) := (fi.container, sub.first())
+            if *d == tr
+                // Sanal çağrı: self, {veri, vtable} çiftine işaretçidir.
+                me := .val(&args[0])
+                data := .def("load ptr, ptr {me}")
+                vp := .gep(&me, 8)
+                vt := .def("load ptr, ptr {vp}")
+                k := p.traits[tr].methods.iter().position(m => *m == f).unwrap()
+                e := .gep(&vt, 8 * (k + 1))
+                fp := .def("load ptr, ptr {e}")
+                var v = ["ptr {data}"]
+                v.append(args[1..args.len()].iter().filter_map(a => .arg(a)))
+                return .emit_call(&fp, v, dest, &ret)
+        var v: List[String] = args.iter().filter_map(a => .arg(a))
+        if fi.ext.is_some()
+            (rt, ps, _) := do
+                pt: List[Ty] = fi.params.iter().map(p => p.1.clone()).collect()
+                .g.abi(&pt, &ret)
+            // x86-64 gibi hedeflerde 32 bitten kısa tamsayıları çağıran genişletir.
+            ext := (t: &Ty) => when t
+                Ty.Int(k) if k.bits() < 32 -> if k.signed(): " signext" else " zeroext"
+                Ty.Bool -> " zeroext"
+                _ -> ""
+            attr: List[String] = ps.iter().map(p => ext(&fi.params[p.0].1)).collect()
+            for (a, x) in v.iter_mut().zip(attr.iter())
+                if (Some((t, val)), false) := (a.clone().split_once(" "), x.is_empty())
+                    *a = "{t}{x} {val}"
+            if not ["malloc", "calloc", "free", "y_panic"].contains(fi.name)
+                .g.decls.insert("declare {rt} @{fi.name}({ps.iter().zip(attr.iter()).map(((p, x)) => "{p.1}{x}").join(", ")})")
+            n := "@{fi.name}"
+            return .emit_call(&n, v, dest, &ret)
+        Some((id, s)) := p.resolve_fn(f, &sub) else
+            panic("iç hata: {fi.name} için uygulama bulunamadı: {sub.iter().map(t => p.show(t)).join(", ")}")
+        if p.fns[id].track: v.push("ptr {.loc(sp)}")
+        if p.fns[id].ext.is_some(): return .call(id, s, args, dest, sp)
+        n := .g.name(Inst.Fn(id, s))
+        .emit_call(&n, v, dest, &ret)
+
+    call_value(~self, f: &Place, t: &Ty, args: &[Operand], dest: &Place, once: Bool, sp: Span)
+        ret := .ty(dest)
+        when t
+            Ty.FnDef(id, s) -> .call(*id, s.clone(), args, dest, sp)
+            Ty.Closure(c, s) ->
+                ci := &.g.p.closures[*c]
+                by_value := ci.once
+                ret := ci.ret.subst(s)
+                a: List[String] = args.iter().filter_map(a => .arg(a))
+                var v = []
+                if by_value
+                    if Some(x) := .arg(&Operand.Move(f.clone())): v.push(x)
+                else
+                    v.push("ptr {.addr(f)}")
+                v.append(a)
+                n := .g.name(Inst.Closure(*c, s.clone()))
+                .emit_call(&n, v, dest, &ret)
+                if once and not by_value: .drop_once(f, t)
+            Ty.DynFn(..) ->
+                a: List[String] = args.iter().filter_map(a => .arg(a))
+                me := .addr(f)
+                data := .def("load ptr, ptr {me}")
+                vp := .gep(&me, 8)
+                vt := .def("load ptr, ptr {vp}")
+                e := .gep(&vt, 8)
+                fp := .def("load ptr, ptr {e}")
+                var v = ["ptr {data}"]
+                v.append(a)
+                .emit_call(&fp, v, dest, &ret)
+                if once: .drop_once(f, t)
+            _ -> ()
+    drop_once(~self, f: &Place, t: &Ty)
+        if .g.p.needs_drop(t, &[])
+            a := .addr(f)
+            d := .g.name(Inst.Drop(t.clone()))
+            .l("call void {d}(ptr {a})")
+        .mark_moved(f)
+
+    intrinsic(~self, n: &String, sub: &[Ty], args: &[Operand], dest: &Place, sp: Span)
+        t := sub.first().cloned().unwrap_or(INT)
+        size := .g.size(&t)
+        when n
+            "ptr_read" ->
+                p := .val(&args[0])
+                d := .addr(dest)
+                .copy(&d, &p, &t)
+            "ptr_write" ->
+                p := .val(&args[0])
+                if size > 0
+                    .store(&p, &args[1])
+                else if Operand.Move(p) := &args[1]
+                    .mark_moved(p)
+            "ptr_offset" ->
+                p := .val(&args[0])
+                i := .val(&args[1])
+                m := .def("mul i64 {i}, {size}")
+                r := .def("getelementptr i8, ptr {p}, i64 {m}")
+                .put(dest, "ptr", &r)
+            "ptr_cast" | "ptr_of" ->
+                p := .val(&args[0])
+                .put(dest, "ptr", &p)
+            "ptr_copy" ->
+                (d, s, n) := (.val(&args[0]), .val(&args[1]), .val(&args[2]))
+                m := .def("mul i64 {n}, {size}")
+                .l("call void @llvm.memmove.p0.p0.i64(ptr {d}, ptr {s}, i64 {m}, i1 false)")
+            "size_of" -> .put(dest, "i64", &size.to_string())
+            "needs_drop" ->
+                v := .g.p.needs_drop(&t, &[]) as Int
+                .put(dest, "i8", &v.to_string())
+            "drop_in_place" ->
+                if .g.p.needs_drop(&t, &[])
+                    p := .val(&args[0])
+                    d := .g.name(Inst.Drop(t))
+                    .l("call void {d}(ptr {p})")
+            "forget" -> if Operand.Move(p) := &args[0]: .mark_moved(p)
+            "null" -> .put(dest, "ptr", "null")
+            "addr" ->
+                p := .val(&args[0])
+                r := .def("ptrtoint ptr {p} to i64")
+                .put(dest, "i64", &r)
+            "caller_location" ->
+                l := .loc(sp)
+                .put(dest, "ptr", &l)
+            "atomic_add" ->
+                (p, v) := (.val(&args[0]), .val(&args[1]))
+                r := .def("atomicrmw add ptr {p}, i64 {v} seq_cst")
+                .put(dest, "i64", &r)
+            "atomic_load" ->
+                p := .val(&args[0])
+                r := .def("load atomic i64, ptr {p} seq_cst, align 8")
+                .put(dest, "i64", &r)
+            "atomic_store" ->
+                (p, v) := (.val(&args[0]), .val(&args[1]))
+                .l("store atomic i64 {v}, ptr {p} seq_cst, align 8")
+            "atomic_cas" ->
+                (p, a, b) := (.val(&args[0]), .val(&args[1]), .val(&args[2]))
+                r := .def("cmpxchg ptr {p}, i64 {a}, i64 {b} seq_cst seq_cst")
+                c := .def("extractvalue \{i64, i1\} {r}, 1")
+                z := .def("zext i1 {c} to i8")
+                .put(dest, "i8", &z)
+            "wrapping_add" | "wrapping_sub" | "wrapping_mul" ->
+                st := .g.scalar(&t).unwrap()
+                (a, b) := (.val(&args[0]), .val(&args[1]))
+                r := .def("{n[9..n.len()]} {st} {a}, {b}")
+                .put(dest, st, &r)
+            "add_overflows" | "sub_overflows" | "mul_overflows" ->
+                st := .g.scalar(&t).unwrap()
+                s := (when &t: Ty.Int(k) if k.signed() -> true, _ -> false)
+                f := "llvm.{(if s: "s" else "u")}{n[0..3]}.with.overflow.{st}"
+                .g.decls.insert("declare \{{st}, i1\} @{f}({st}, {st})")
+                (a, b) := (.val(&args[0]), .val(&args[1]))
+                r := .def("call \{{st}, i1\} @{f}({st} {a}, {st} {b})")
+                c := .def("extractvalue \{{st}, i1\} {r}, 1")
+                z := .def("zext i1 {c} to i8")
+                .put(dest, "i8", &z)
+            "float_bits" ->
+                v := .val(&args[0])
+                r := .def("bitcast double {v} to i64")
+                .put(dest, "i64", &r)
+            "float_from_bits" ->
+                v := .val(&args[0])
+                r := .def("bitcast i64 {v} to double")
+                .put(dest, "double", &r)
+            "future_poll" | "future_take" | "future_drop" ->
+                a := .val(&args[0])
+                fr := .def("load ptr, ptr {a}")
+                if n == "future_take": return .take_result(&fr, dest)
+                f := .def("load ptr, ptr {fr}")
+                c := (n == "future_drop") as Int
+                r := .def("call i8 {f}(ptr {fr}, i8 {c})")
+                if c == 1
+                    .l("call void @free(ptr {fr})")
+                else
+                    .put(dest, "i8", &r)
+            _ -> panic("iç hata: bilinmeyen intrinsic '{n}'")
+
+float_lit(f: Float, bits: Int) -> String
+    // LLVM float sabitleri double bit deseniyle yazılır.
+    v := if bits == 32: f as F32 as Float else f
+    "0x{onaltilik(float_bits(v), 16)}"
+
+field_path(p: &Place) -> Option[(Int, List[Int])]
+    var v = []
+    for x in &p.proj
+        when x
+            Proj.Field(i) -> v.push(*i)
+            _ -> return None
+    Some((p.local, v))
+
+moved_places(s: &StmtK) -> List[&Place]
+    ops: List[&Operand] = when s
+        StmtK.Assign(_, r) -> when r
+            Rvalue.Use(o) | Rvalue.Unary(_, o, _) | Rvalue.Cast(o, _) | Rvalue.Repeat(o, _) | Rvalue.ToDyn(o, _) | Rvalue.ToDynFn(o, _) ->
+                [o]
+            Rvalue.Binary(_, a, b, _) -> [a, b]
+            Rvalue.Agg(_, v) -> v.iter().collect()
+            _ -> []
+        StmtK.Call(_, _, args, _) -> args.iter().collect()
+        StmtK.CallValue(f, _, args, _, once) ->
+            var v: List[&Place] = args.iter().filter_map(a => if Operand.Move(p) := a
+                Some(p)
+            else
+                None)
+            if *once: v.push(f)
+            return v
+        StmtK.Consumed(p) -> return [p]
+        _ -> []
+    ops.into_iter().filter_map(o => if Operand.Move(p) := o: Some(p) else None)
+
+/// `a`, `b` yolunun başı mı?
+prefix(a, b: &[Int]) -> Bool = a.len() <= b.len() and a == &b[0..a.len()]

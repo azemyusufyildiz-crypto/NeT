@@ -1,0 +1,133 @@
+use ast.(BinOp, UnOp)
+use diag.Span
+use ek.*
+use types.*
+
+// MIR: kontrol akış grafiği (CFG) üzerinde sade ara gösterim.
+// Ödünç denetimi ve kod üretimi bu gösterim üzerinde çalışır.
+
+pub type LocalDecl: Clone
+    pub ty: Ty
+    /// Kullanıcı değişkeni ise adı.
+    pub name: String?
+    pub span: Span
+
+pub type Proj: Clone, Eq, Hash, Ord
+    Deref
+    Field(Int)
+    /// Enum varyantının alanı.
+    Variant(Int, Int)
+    /// Sabit dizi elemanı; indeks bir yereldir ve sınırı önceden denetlenmiştir.
+    Index(Int)
+
+pub type Place: Clone, Eq, Hash
+    pub local: Int
+    pub proj: List[Proj]
+
+    pub local(l: Int) -> Place = Place(local: l, proj: [])
+    pub with(self, p: Proj) -> Place
+        var r = .clone()
+        r.proj.push(p)
+        r
+
+pub type Operand: Clone
+    Copy(Place)
+    Move(Place)
+    Int(Buyuk, Ty)
+    Float(Float, Ty)
+    Bool(Bool)
+    Char(Char)
+    Str(String)
+    /// Sıfır boyutlu.
+    Zst(Ty)
+
+pub type Agg: Clone
+    Adt(Int)
+    Tuple
+    Closure(Int)
+
+pub type Rvalue: Clone
+    Use(Operand)
+    Ref(Bool, Place)
+    Binary(BinOp, Operand, Operand, Ty)
+    Unary(UnOp, Operand, Ty)
+    Cast(Operand, Ty)
+    Agg(Agg, List[Operand])
+    Repeat(Operand, Int)
+    /// Enum varyant numarası (Int).
+    Discr(Place)
+    ToDyn(Operand, Ty)
+    ToDynFn(Operand, Ty)
+
+pub type StmtK: Clone
+    Assign(Place, Rvalue)
+    Call(f: Int, substs: List[Ty], args: List[Operand], dest: Place)
+    CallValue(f: Place, ty: Ty, args: List[Operand], dest: Place, once: Bool)
+    /// Değeri (hâlâ geçerliyse) yok et.
+    Drop(Place)
+    /// Desenle parçaları taşınan yer artık geçersiz.
+    Consumed(Place)
+    StorageDead(Int)
+    /// `idx` < `len` denetimi.
+    Bounds(Int, Int)
+    /// Future'ı bir adım ilerlet: dest: Bool
+    Poll(fut: Place, dest: Place)
+    /// Biten Future'ın sonucunu al.
+    Take(fut: Place, dest: Place)
+    Nop
+
+pub type Stmt: Clone
+    pub k: StmtK
+    pub span: Span
+
+pub type Term: Clone
+    Goto(Int)
+    If(Operand, Int, Int)
+    Return
+    Unreachable
+    /// async: durakla. (devam, iptal)
+    Suspend(Int, Int)
+
+    pub succ(self) -> List[Int] = when self
+        Term.Goto(b) -> [*b]
+        Term.If(_, a, b) | Term.Suspend(a, b) -> [*a, *b]
+        _ -> []
+
+pub type Block: Clone
+    pub stmts: List[Stmt]
+    pub term: Term
+    pub span: Span
+
+pub type Body: Clone
+    /// 0: dönüş değeri; sonra parametreler; sonra diğerleri.
+    pub locals: List[LocalDecl]
+    pub nargs: Int
+    pub blocks: List[Block]
+    pub is_async: Bool
+    /// Kapanış gövdesi mi? (1. parametre: ortam işaretçisi)
+    pub closure: Int?
+    pub span: Span
+    /// Derleyicinin eklediği kopyalar: yer ve tip.
+    pub notes: List[(Span, String)]
+    /// Bunlardan döngü içinde koleksiyon kopyalayanlar.
+    pub heavy: List[(Span, String)]
+
+/// Yerin tipi. `tys` yerel tiplerini verir.
+pub place_ty(p: &Program, locals: &[LocalDecl], pl: &Place) -> Ty
+    var t = locals[pl.local].ty.clone()
+    for x in &pl.proj: t = proj_ty(p, &t, x)
+    t
+
+pub proj_ty(p: &Program, t: &Ty, x: &Proj) -> Ty = when (x, t)
+    (Proj.Deref, Ty.Ref(_, t) | Ty.Ptr(t)) -> (**t).clone()
+    (Proj.Field(i), Ty.Tuple(v)) -> v[*i].clone()
+    (Proj.Field(i), Ty.Adt(a, s)) -> p.adts[*a].variants[0].fields[*i].ty.subst(s)
+    (Proj.Field(i), Ty.Closure(c, s)) -> p.closures[*c].captures[*i].ty.subst(s)
+    (Proj.Variant(v, i), Ty.Adt(a, s)) -> p.adts[*a].variants[*v].fields[*i].ty.subst(s)
+    (Proj.Index(_), Ty.Array(t, _)) -> (**t).clone()
+    _ -> Ty.Error
+
+/// Bütün fonksiyon ve kapanış gövdeleri.
+pub type Mirs
+    pub fns: Map[Int, Shared[Body]]
+    pub closures: Map[Int, Shared[Body]]

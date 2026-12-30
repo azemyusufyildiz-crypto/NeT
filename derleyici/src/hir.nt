@@ -1,0 +1,98 @@
+use ast.(BinOp, UnOp)
+use diag.Span
+use ek.*
+use types.*
+
+// Tipli ara gösterim (HIR): isimler çözülmüş, tüm örtük dönüşümler açık.
+
+pub type Local: Clone
+    pub name: String
+    pub ty: Ty
+    pub mutable: Bool
+    pub span: Span
+
+pub type Body: Clone
+    pub locals: List[Local]
+    /// (yerel, parametre deseni) — desen basit bir isimse None.
+    pub params: List[Int]
+    pub value: Expr
+    pub closures: List[(Int, List[Int], Expr)]
+    pub span: Span
+
+pub type Expr: Clone
+    pub k: EK
+    pub ty: Ty
+    pub span: Span
+
+pub type EK: Clone
+    Int(Buyuk)
+    Float(Float)
+    Bool(Bool)
+    Char(Char)
+    Str(String)
+    /// Sıfır boyutlu değer: `()` ya da fonksiyon öğesi.
+    Zst
+    Local(Int)
+    Field(Box[Expr], Int)
+    Deref(Box[Expr])
+    ArrIndex(Box[Expr], Box[Expr])
+    Ref(Bool, Box[Expr])
+    Call(Int, List[Ty], List[Expr])
+    CallValue(f: Box[Expr], args: List[Expr], once: Bool)
+    Unary(UnOp, Box[Expr])
+    Binary(BinOp, Box[Expr], Box[Expr])
+    Cast(Box[Expr])
+    Assign(Box[Expr], Box[Expr])
+    AssignOp(BinOp, Box[Expr], Box[Expr])
+    Adt(Int, List[(Int, Expr)], Option[Box[Expr]])
+    Tuple(List[Expr])
+    Repeat(Box[Expr], Int)
+    If(Box[Expr], Box[Expr], Option[Box[Expr]])
+    While(Box[Expr], Box[Expr])
+    Loop(Box[Expr])
+    Match(Box[Expr], List[Arm])
+    Block(List[Stmt], Option[Box[Expr]])
+    Closure(Int)
+    Return(Option[Box[Expr]])
+    Break(Option[Box[Expr]])
+    Continue
+    ToDyn(Box[Expr])
+    ToDynFn(Box[Expr])
+    Await(Box[Expr])
+    Error
+
+pub type Stmt: Clone
+    /// Son alan: `let ... else` gövdesi.
+    Let(Pat, Expr, Expr?)
+    Expr(Expr)
+
+pub type Arm: Clone
+    pub pat: Pat
+    pub guard: Expr?
+    pub body: Expr
+    pub span: Span
+
+pub type Pat: Clone
+    pub k: PK
+    pub ty: Ty
+    pub span: Span
+
+pub type BindMode: Copy, Clone, Eq
+    Value
+    Ref(Bool)
+
+pub type PK: Clone
+    Wild
+    Bind(Int, BindMode)
+    Int(Buyuk)
+    Float(Float)
+    Bool(Bool)
+    Char(Char)
+    Str(String)
+    Range(Buyuk, Buyuk)
+    /// Referansın arkasına bak.
+    Deref(Box[Pat])
+    /// (varyant, alan desenleri)
+    Variant(Int, List[Pat])
+    Tuple(List[Pat])
+    Or(List[Pat])

@@ -5,9 +5,7 @@
 `+ - * / %` bilinen anlamdadır. Tamsayı bölmesi kesirli kısmı atar.
 
 ```net
-fn main() {
-    print("{7 / 2} {7 % 2} {7.0 / 2.0} {2.pow(10)}")
-}
+main() = print("{7 / 2} {7 % 2} {7.0 / 2.0} {2.pow(10)}")
 ```
 ```çıktı
 3 1 3.5 1024
@@ -16,11 +14,10 @@ fn main() {
 **Taşma:** Normal derlemede taşan işlem programı iletiyle durdurur. `--release` derlemesinde sonuç sarar. Taşmayı kendiniz ele almak için:
 
 ```net
-fn main() {
+main()
     print(Int.max_value().checked_add(1))
-    let b: Byte = 250
+    b: Byte = 250
     print(b.wrapping_add(10))
-}
 ```
 ```çıktı
 None
@@ -34,11 +31,10 @@ Sıfıra bölme her iki derlemede de programı durdurur.
 `== != < <= > >=` ile `and`, `or`, `not` kullanılır:
 
 ```net
-fn main() {
-    let yas = 20
+main()
+    yas := 20
     print(yas >= 18 and yas < 65)
     print(not (yas == 20) or "abc" < "abd")
-}
 ```
 ```çıktı
 true
@@ -49,10 +45,10 @@ true
 
 ## Bit işlemleri
 
-`&` ve, `|` veya, `^` özel veya, `~` tersi, `<<` ve `>>` kaydırma.
+`&` ve, `|` veya, `^` özel veya, başta `^` tersi (`^x`), `<<` ve `>>` kaydırma.
 
 ```net
-fn main() { print("{6 & 3} {6 | 3} {6 ^ 3} {1 << 4} {~0}") }
+main() = print("{6 & 3} {6 | 3} {6 ^ 3} {1 << 4} {^0}")
 ```
 ```çıktı
 2 7 5 16 -1
@@ -84,20 +80,18 @@ fn main() { print("{6 & 3} {6 | 3} {6 ^ 3} {1 << 4} {~0}") }
 `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq` ve `Ord` trait'lerini uygulayın:
 
 ```net
-struct Vektor with Copy, Show, Eq { x: Int, y: Int }
+type Vektor(x, y: Int): Copy, Show, Eq
 
-impl Add for Vektor {
-    fn add(&self, other: &Self) -> Self { Vektor { x: self.x + other.x, y: self.y + other.y } }
-}
+Vektor: Add
+    add(self, other: &Self) -> Self = Vektor(x: .x + other.x, y: .y + other.y)
 
-fn main() {
-    let a = Vektor { x: 1, y: 2 }
+main()
+    a := Vektor(x: 1, y: 2)
     print(a + a)
     print(a == a)
-}
 ```
 ```çıktı
-Vektor { x: 2, y: 4 }
+Vektor(x: 2, y: 4)
 true
 ```
 

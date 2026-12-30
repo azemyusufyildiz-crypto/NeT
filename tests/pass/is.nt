@@ -1,0 +1,12 @@
+// `x is Desen`: değer desene uyuyor mu?
+type Sekil = Daire(Float) | Kare(Float) | Nokta
+
+main()
+    l := [Sekil.Daire(1.0), Sekil.Kare(2.0), Sekil.Nokta]
+    for s in l: print("{s is Daire(_)} {not s is Nokta} {s is Kare(..) | Nokta and l.len() == 3}")
+    n := Some(5)
+    print(n is Some(1..=9))
+    print((n is None) == false)
+    print(l.iter().filter(s => *s is Sekil.Nokta).count())
+    is := 3  // yalnızca ifadeden sonra özeldir
+    print(is)

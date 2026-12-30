@@ -1,312 +1,826 @@
 //# taşınan değer E0401
-fn eat(s: String) { print(s) }
-fn main() { let s = "a"; eat(s); print(s) }
+type D(ad: String)
+D: Drop
+    drop(~self) = ()
+al(d: D) = print(d.ad)
+main()
+    d := D(ad: "a")
+    al(d)
+    print(d.ad)
 //# döngüde taşıma E0401
-fn eat(s: String) { print(s) }
-fn main() { let s = "a"; for _ in 0..2 { eat(s) } }
+type D(ad: String)
+D: Drop
+    drop(~self) = ()
+al(d: D) = print(d.ad)
+main()
+    d := D(ad: "a")
+    for _ in 0..2: al(d)
 //# koşullu taşıma E0401
-fn main() { let l = [1]; if l.len() > 0 { drop(l) }; print(l) }
+type D(ad: String)
+D: Drop
+    drop(~self) = ()
+main()
+    d := D(ad: "a")
+    if d.ad.len() > 0: drop(d)
+    print(d.ad)
 //# kısmi taşıma E0401
-struct P { a: String, b: String }
-fn show(p: &P) { print(p.a) }
-fn main() { let p = P { a: "x", b: "y" }; let q = p.a; show(p); print(q) }
+type D(ad: String)
+D: Drop
+    drop(~self) = ()
+type P(a, b: D)
+oku(p: &P) = print(p.a.ad)
+main()
+    p := P(a: D(ad: "x"), b: D(ad: "y"))
+    q := p.a
+    oku(p)
+    print(q.ad)
 //# match ile taşıma E0401
-fn main() { let o = Some("a"); match o { Some(x) => print(x), None => {} }; print(o) }
+type D(ad: String)
+D: Drop
+    drop(~self) = ()
+main()
+    o := Some(D(ad: "a"))
+    when o: Some(x) -> print(x.ad), None -> ()
+    print(o.is_some())
 //# ödünçten taşıma E0402
-struct P { a: String }
-fn f(p: &P) -> String { let x: String = p.a; x }
-fn main() { print(f(&P { a: "x" })) }
+type D(ad: String)
+D: Drop
+    drop(~self) = ()
+type P(a: D)
+f(p: &P) -> D
+    x: D = p.a
+    x
+main() = print(f(&P(a: D(ad: "x"))).ad)
 //# listeden taşıma E0402
-fn main() { let l = ["a"]; let s = l[0]; print(s) }
+type D(ad: String)
+D: Drop
+    drop(~self) = ()
+main()
+    l := [D(ad: "a")]
+    s := l[0]
+    print(s.ad)
 //# Drop olan tipten alan taşıma E0402
-struct P { a: String }
-impl Drop for P { fn drop(&mut self) {} }
-fn main() { let p = P { a: "x" }; let s = p.a; print(s) }
+type D(ad: String)
+D: Drop
+    drop(~self) = ()
+type P(a: D)
+P: Drop
+    drop(~self) = ()
+main()
+    p := P(a: D(ad: "x"))
+    s := p.a
+    print(s.ad)
 //# yineleme sırasında değiştirme E0403
-fn main() { var l = [1, 2]; for x in l { if *x == 1 { l.push(3) } } }
+main()
+    var l = [1, 2]
+    for x in l: if *x == 1: l.push(3)
 //# eleman ödünçken push E0403
-fn main() { var l = [1, 2]; let f = &l[0]; l.push(3); print(f) }
-//# iki &mut E0403
-fn main() { var l = [1]; let a = &mut l; let b = &mut l; a.push(1); b.push(2) }
-//# & varken &mut E0403
-fn main() { var s = "a"; let r = &s; s.push("b"); print(r) }
-//# &mut varken okuma E0403
-fn main() { var s = "a"; let r = &mut s; print(s); r.push("b") }
+main()
+    var l = [1, 2]
+    f := &l[0]
+    l.push(3)
+    print(f)
+//# iki ~ E0403
+main()
+    var l = [1]
+    a := ~l
+    b := ~l
+    a.push(1)
+    b.push(2)
+//# & varken ~ E0403
+main()
+    var s = "a"
+    r := &s
+    s.push("b")
+    print(r)
+//# ~varken okuma E0403
+main()
+    var s = "a"
+    r := ~s
+    print(s)
+    r.push("b")
 //# ödünçken atama E0403
-fn main() { var x = 5; let r = &x; x = 6; print(r) }
+main()
+    var x = 5
+    r := &x
+    x = 6
+    print(r)
 //# ödünçken taşıma E0403
-fn main() { let s = "a"; let r = &s; drop(s); print(r) }
+main()
+    s := "a"
+    r := &s
+    drop(s)
+    print(r)
 //# yerel referans döndürme E0404
-fn f(a: &String) -> &String { let s = "x" + a; &s }
-fn main() { print(f("a")) }
+f(a: &String) -> &String
+    s := "x" + a
+    &s
+main() = print(f("a"))
 //# iç kapsamdan kaçan referans E0404
-fn main() { var r = &"z"; { let s = "a" + "b"; r = &s }; print(r) }
+main()
+    var r = &"z"
+    do
+        s := "a" + "b"
+        r = &s
+    print(r)
 //# struct içinde sarkan referans E0404
-struct View { t: &String }
-fn main() { var v = View { t: &"a" }; { let s = "b"; v = View { t: &s } }; print(v.t) }
+type View(t: &String)
+main()
+    var v = View(t: &"a")
+    do
+        s := "b"
+        v = View(t: &s)
+    print(v.t)
 //# geçiciye referans E0404
-fn make() -> String { "a" + "b" }
-fn id(s: &String) -> &String { s }
-fn main() { let r = id(&make()); print(r) }
+make() -> String = "a" + "b"
+id(s: &String) -> &String = s
+main()
+    r := id(&make())
+    print(r)
 //# kaynaksız referans dönüşü E0405
-fn f() -> &String { todo() }
-fn main() { print(f()) }
+f() -> &String = todo()
+main() = print(f())
 //# self varken diğer parametreden dönüş E0405
-struct A { s: String }
-impl A { fn pick(&self, o: &String) -> &String { o } }
-fn main() { print(A { s: "a" }.pick("b")) }
+type A(s: String)
+    pick(self, o: &String) -> &String = o
+main() = print(A(s: "a").pick("b"))
 //# from ile uyuşmayan dönüş E0405
-fn f(a: &String, b: &String) -> &String from a { b }
-fn main() { print(f("a", "b")) }
+f(a, b: &String) -> &String from a = b
+main() = print(f("a", "b"))
 //# ilişkisiz ömürler E0405
-fn f(l: &mut List[&String], s: &String) { l.push(s) }
-fn main() { }
+f(l: ~List[&String], s: &String) = l.push(s)
+main() = ()
 //# referans listesi sahibinden uzun E0404
-fn main() { var l = List.new(); { let s = "a" + "b"; l.push(&s) }; print(l) }
+main()
+    var l = List.new()
+    do
+        s := "a" + "b"
+        l.push(&s)
+    print(l)
 //# kapanış ödüncü ve değişiklik E0403
-fn main() { var n = 1; let f = || n + 1; n = 5; print(f()) }
-//# kapanış &mut yakalarken kullanım E0403
-fn main() { var n = 1; let f = || { n += 1 }; print(n); f() }
+main()
+    var n = 1
+    f := () => n + 1
+    n = 5
+    print(f())
+//# kapanış ~yakalarken kullanım E0403
+main()
+    var n = 1
+    f := () => n += 1
+    print(n)
+    f()
 //# kapanış kaçışı E0404
-fn mk[F: Fn() -> Int](f: F) -> F { f }
-fn main() { var f = mk(|| 0 + 1); print(f()); let g = { let x = 5; mk(|| x + 1) }; print(g()) }
+mk[F: Fn() -> Int](f: F) -> F = f
+main()
+    var f = mk(() => 0 + 1)
+    print(f())
+    g := do
+        x := 5
+        mk(() => x + 1)
+    print(g())
 //# kapanış parametresi dışarı sızıyor E0406
-fn main() { var out: List[&Int] = List.new(); let l = [1]; Some(1).filter(|x| { out.push(x); true }); print(out); print(l) }
+main()
+    var out: List[&Int] = List.new()
+    l := [1]
+    Some(1).filter(x =>
+        out.push(x)
+        true)
+    print(out)
+    print(l)
 //# map ile yerelden referans E0404
-fn main() { let l: List[&Int] = (0..3).map(|i| { let k = i; let r: &Int = &k; r }).collect(); print(l) }
+main()
+    l: List[&Int] = (0..3).map(i =>
+        k := i
+        r: &Int = &k
+        r).collect()
+    print(l)
 //# kutulu kapanış referans yakalayamaz E0203
-fn f() -> Fn() -> Int { let x = 1; let c: Fn() -> Int = || x; c }
-fn main() { print((f())()) }
+f() -> Fn() -> Int
+    x := 1
+    c: Fn() -> Int = () => x
+    c
+main() = print((f())())
 //# kapanıştan taşıma E0226
-fn main() { let s = "a"; let f = || s; f(); f() }
+type D(ad: String)
+D: Drop
+    drop(~self) = ()
+main()
+    s := D(ad: "a")
+    f := () => s
+    f()
+    f()
 //# thread referans yakalayamaz E0203
 use std.thread
-fn main() { let l = [1]; let t = thread.spawn(|| l.len()); print(t.join()) }
-//# swap ile &mut kaçağı E0404
-fn main() { var a = &"x"; { let s = "y" + "z"; var b = &s; swap(&mut a, &mut b) }; print(a) }
+main()
+    l := [1]
+    t := thread.spawn(() => l.len())
+    print(t.join())
+//# swap ile ~kaçağı E0404
+main()
+    var a = &"x"
+    do
+        s := "y" + "z"
+        var b = &s
+        swap(~a, ~b)
+    print(a)
 //# take sonrası ödünç E0403
-fn main() { var o = Some([1]); let r = o.as_ref(); o.take(); print(r) }
+main()
+    var o = Some([1])
+    r := o.as_ref()
+    o.take()
+    print(r)
 //# harita değeri ödünçken ekleme E0403
-fn main() { var m = Map.new(); m.insert(1, "a"); let v = m.get(&1); m.insert(2, "b"); print(v) }
+main()
+    var m = Map.new()
+    m.insert(1, "a")
+    v := m.get(&1)
+    m.insert(2, "b")
+    print(v)
 //# generic trait üzerinden sızma E0404
-trait Get[T] { fn get(&self) -> T }
-struct H { r: &Int }
-impl Get[&Int] for H { fn get(&self) -> &Int { self.r } }
-fn fetch[T, G: Get[T]](g: &G) -> T { g.get() }
-fn main() { var out = &0; { let x = 5; let h = H { r: &x }; out = fetch(&h) }; print(out) }
+trait Get[T]
+    get(self) -> T
+type H(r: &Int)
+H: Get[&Int]
+    get(self) -> &Int = .r
+fetch[T, G: Get[T]](g: &G) -> T = g.get()
+main()
+    var out = &0
+    do
+        x := 5
+        h := H(r: &x)
+        out = fetch(&h)
+    print(out)
 //# trait sınırındaki & döndürülemez E0405
-fn f[T, I: Iterator[&T]](var it: I, x: &T) -> &T { match it.next() { Some(y) => y, None => x } }
-fn main() { }
+f[T, I: Iterator[&T]](var it: I, x: &T) -> &T = when it.next(): Some(y) -> y, None -> x
+main() = ()
 //# DerefMut: guard yaşarken ikinci erişim E0403
-fn main() { var b = Box.new(1); let r = &mut *b; *b = 3; *r = 2 }
+main()
+    var b = Box.new(1)
+    r := ~*b
+    *b = 3
+    *r = 2
 //# koşullu dalda ref ve değişim E0403
-fn main() { var l = ["a"]; let r = match l.first() { Some(x) => x, None => return }; l.clear(); print(r) }
-//# zip: iki kez &mut E0403
-fn main() { var l = [1, 2]; for (a, b) in l.iter_mut().zip(l.iter_mut()) { *a += *b } }
+main()
+    var l = ["a"]
+    r := when l.first(): Some(x) -> x, None -> return
+    l.clear()
+    print(r)
+//# zip: iki kez ~ E0403
+main()
+    var l = [1, 2]
+    for (a, b) in l.iter_mut().zip(l.iter_mut()): *a += *b
 //# async parametre referans olamaz E0106
-async fn f(s: &String) {}
-fn main() {}
+async f(s: &String) = ()
+main() = ()
 //# kilit koruyucusundan kaçan referans E0404
 use std.thread.Mutex
-fn main() { let m = Mutex.new(1); let r: &Int = &*m.lock(); print(r) }
+main()
+    m := Mutex.new(1)
+    r: &Int = &*m.lock()
+    print(r)
 //# fonksiyon öğesi üzerinden sızma E0404
-trait Get[T] { fn get(&self) -> T }
-struct H { r: &Int }
-impl Get[&Int] for H { fn get(&self) -> &Int { self.r } }
-fn app[A, B, F: Fn(A) -> B](f: F, a: A) -> B { f(a) }
-fn main() { var out = &0; { let x = 5; let h = H { r: &x }; out = app(H.get, &h) }; print(out) }
+trait Get[T]
+    get(self) -> T
+type H(r: &Int)
+H: Get[&Int]
+    get(self) -> &Int = .r
+app[A, B, F: Fn(A) -> B](f: F, a: A) -> B = f(a)
+main()
+    var out = &0
+    do
+        x := 5
+        h := H(r: &x)
+        out = app(H.get, &h)
+    print(out)
 //# fold biriktiricisi yerelden ödünç E0404
-fn main() { let r = (0..2).fold(&0, |a, i| { let k = i; if k > 0 { &k } else { a } }); print(r) }
+main()
+    r := (0..2).fold(&0, (a, i) =>
+        k := i
+        if k > 0: &k else a)
+    print(r)
 //# Shared.deref ömrü E0404
-fn main() { let r: &Int = { let s = Shared.new(5); &*s }; print(r) }
+main()
+    r: &Int = do
+        s := Shared.new(5)
+        &*s
+    print(r)
 //# iterator listeden uzun E0404
-fn main() { let it = { let l = [1, 2]; l.iter() }; for x in it { print(x) } }
+main()
+    it := do
+        l := [1, 2]
+        l.iter()
+    for x in it: print(x)
 //# into_iter ödünçken E0403
-fn main() { let l = ["a"]; let f = l.first(); for x in l.into_iter() { print(x) }; print(f) }
-//# &mut iki kez kapanışta E0403
-fn main() { var l = [1]; var a = || l.push(1); var b = || l.push(2); a(); b(); a() }
-//# struct &mut alanı ödünçken E0403
-struct W { l: &mut List[Int] }
-impl W { fn first(&mut self) -> &mut Int { &mut self.l[0] } }
-fn main() { var l = [1]; var w = W { l: &mut l }; let a = w.first(); let b = w.first(); *a = 1; *b = 2 }
-//# &mut kapanıştan döndürme E0406
-fn main() { var l = [1]; var f = || &mut l; let a = f(); let b = f(); a.push(1); b.push(1) }
+main()
+    l := ["a"]
+    f := l.first()
+    for x in l.into_iter(): print(x)
+    print(f)
+//# ~iki kez kapanışta E0403
+main()
+    var l = [1]
+    var a = () => l.push(1)
+    var b = () => l.push(2)
+    a()
+    b()
+    a()
+//# struct ~alanı ödünçken E0403
+type W(l: ~List[Int])
+    first(~self) -> ~Int = ~.l[0]
+main()
+    var l = [1]
+    var w = W(l: ~l)
+    a := w.first()
+    b := w.first()
+    *a = 1
+    *b = 2
+//# ~kapanıştan döndürme E0406
+main()
+    var l = [1]
+    var f = () => ~l
+    a := f()
+    b := f()
+    a.push(1)
+    b.push(1)
 //# match kolunda değiştirme E0403
-fn main() { var o = Some("a" + "b"); match &o { Some(s) => { o = None; print(s) }, None => {} } }
+main()
+    var o = Some("a" + "b")
+    when &o
+        Some(s) ->
+            o = None
+            print(s),
+        None -> ()
 //# get_or_insert sonucu tutulurken E0403
-fn main() { var m: Map[Int, Int] = Map.new(); let a = m.get_or_insert(1, || 0); let b = m.get_or_insert(2, || 0); *a = *b }
+main()
+    var m: Map[Int, Int] = Map.new()
+    a := m.get_or_insert(1, () => 0)
+    b := m.get_or_insert(2, () => 0)
+    *a = *b
 //# metot zincirinde geçici E0404
-fn main() { let w = "a b".split(" ").first(); print(w) }
+main()
+    w := "a b".split(" ").first()
+    print(w)
 //# Future gönderilemez E0203
-use std.{thread, task}
-async fn f() -> Int { 1 }
-fn main() { let x = f(); print(thread.spawn(move || task.run(x)).join()) }
+use std.(thread, task)
+async f() -> Int = 1
+main()
+    x := f()
+    print(thread.spawn(move () => task.run(x)).join())
 //# Mutex koruyucusu gönderilemez E0203
 use std.thread
-fn main() { let m = thread.Mutex.new(1); let g = m.lock(); thread.spawn(move || print(*g)).join() }
+main()
+    m := thread.Mutex.new(1)
+    g := m.lock()
+    thread.spawn(move () => print(*g)).join()
 //# değişmez üzerinden iç referans uzatma E0405
-struct S { v: List[String] }
-impl S { fn put(&mut self, o: &List[String]) -> &String from o { &self.v[0] } }
-fn main() {}
+type S(v: List[String])
+    put(~self, o: &List[String]) -> &String from o = &.v[0]
+main() = ()
 //# koşullu yeniden atama sonrası eski ödünç E0403
-fn main() { var a = [1]; var r = &a; if a.len() > 5 { let b = [2]; r = &a; print(b) }; a = [3]; print(r) }
-//# takılı &mut List üzerinden kısa ömür ekleme E0404
-fn add(l: &mut List[&Int]) { let x = 5; l.push(&x) }
-fn main() {}
+main()
+    var a = [1]
+    var r = &a
+    if a.len() > 5
+        b := [2]
+        r = &a
+        print(b)
+    a = [3]
+    print(r)
+//# takılı ~List üzerinden kısa ömür ekleme E0404
+add(l: ~List[&Int])
+    x := 5
+    l.push(&x)
+main() = ()
 //# for desenindeki referans dışarı E0403
-fn main() { var l = ["a"]; var last = Some(&l[0]); for x in l { last = Some(x) }; l.push("b"); print(last) }
-//# & arkasındaki &mut alan iki kez ödünç verilemez E0207
-struct W { l: &mut List[Int] }
-impl W { fn a(&self) -> &mut List[Int] { self.l } }
-fn main() { var l = [1]; let w = W { l: &mut l }; let x = w.a(); let y = w.a(); let e = &x[0]; y.push(2); print(e) }
-//# & arkasındaki &mut alan üzerinden değiştirme E0207
-struct W { l: &mut List[Int] }
-impl W { fn a(&self) { self.l.push(1) } }
-fn main() { var l = [1]; let w = W { l: &mut l }; w.a() }
-//# & &mut yeniden ödünç alınamaz E0207
-fn a(w: & &mut List[Int]) -> &mut List[Int] { *w }
-fn main() { var l = [1]; let m = &mut l; a(&m).push(2) }
-//# & arkasındaki &mut kapanış çağrılamaz E0207
-struct W[F: Fn()] { f: &mut F }
-impl[F: Fn()] W[F] { fn a(&self) { (self.f)() } }
-fn main() { var n = 0; var c = || { n += 1 }; let w = W { f: &mut c }; w.a() }
+main()
+    var l = ["a"]
+    var last = Some(&l[0])
+    for x in l: last = Some(x)
+    l.push("b")
+    print(last)
+//# & arkasındaki ~alan iki kez ödünç verilemez E0207
+type W(l: ~List[Int])
+    a(self) -> ~List[Int] = .l
+main()
+    var l = [1]
+    w := W(l: ~l)
+    x := w.a()
+    y := w.a()
+    e := &x[0]
+    y.push(2)
+    print(e)
+//# & arkasındaki ~alan üzerinden değiştirme E0207
+type W(l: ~List[Int])
+    a(self) = .l.push(1)
+main()
+    var l = [1]
+    w := W(l: ~l)
+    w.a()
+//# & ~yeniden ödünç alınamaz E0207
+a(w: &~List[Int]) -> ~List[Int] = *w
+main()
+    var l = [1]
+    m := ~l
+    a(&m).push(2)
+//# & arkasındaki ~kapanış çağrılamaz E0207
+type W[F: Fn()](f: ~F)
+    a(self) = (.f)()
+main()
+    var n = 0
+    var c = () => n += 1
+    w := W(f: ~c)
+    w.a()
 //# desenle & arkasındaki &mut'a ulaşma E0207
-struct W { l: &mut List[Int] }
-fn main() { var l = [1]; let w = W { l: &mut l }; match &w { W { l } => l.push(2) } }
-//# kapanışta tutulan &mut alan ödünçken E0403
-struct W { l: &mut List[Int] }
-fn main() { var l = [1]; let w = W { l: &mut l }; let f = || w.l.push(1); let e = &w.l[0]; f(); print(e) }
+type W(l: ~List[Int])
+main()
+    var l = [1]
+    w := W(l: ~l)
+    when &w: W(l:) -> l.push(2)
+//# kapanışta tutulan ~alan ödünçken E0403
+type W(l: ~List[Int])
+main()
+    var l = [1]
+    w := W(l: ~l)
+    f := () => w.l.push(1)
+    e := &w.l[0]
+    f()
+    print(e)
 //# dilim ödünçken push E0403
-fn main() { var l = [1, 2]; let s = l[0..1]; l.push(3); print(s) }
-//# listeden iki &mut dilim E0403
-fn main() { var l = [1, 2]; let s = &mut l[0..1]; let t = &mut l[1..2]; s[0] = 1; t[0] = 2 }
+main()
+    var l = [1, 2]
+    s := l[0..1]
+    l.push(3)
+    print(s)
+//# listeden iki ~dilim E0403
+main()
+    var l = [1, 2]
+    s := ~l[0..1]
+    t := ~l[1..2]
+    s[0] = 1
+    t[0] = 2
 //# as_slice ödünçken yazma E0403
-fn main() { var l = [1, 2]; let s = &mut l[0..2]; let r = s.as_slice(); s[0] = 5; print(r) }
+main()
+    var l = [1, 2]
+    s := ~l[0..2]
+    r := s.as_slice()
+    s[0] = 5
+    print(r)
 //# dilim elemanı ödünçken fill E0403
-fn main() { var l = [1, 2]; let s = &mut l[0..2]; let r = &s[0]; s.fill(3); print(r) }
+main()
+    var l = [1, 2]
+    s := ~l[0..2]
+    r := &s[0]
+    s.fill(3)
+    print(r)
 //# dizinin dilimi diziden uzun E0404
-fn main() { var v: List[&[Int]] = []; { let a = [1; 3]; v.push(a[0..2]) }; print(v) }
-//# & arkasındaki &mut dilime yazma E0207
-struct G { s: &mut [Int] }
-impl G { fn a(&self) { self.s[0] = 1 } fn b(&self) { self.s.fill(1) } fn c(&self) -> &mut [Int] { self.s } }
-fn main() { }
+main()
+    var v: List[&[Int]] = []
+    do
+        a := [1; 3]
+        v.push(a[0..2])
+    print(v)
+//# & arkasındaki ~dilime yazma E0207
+type G(s: ~[Int])
+    a(self) = .s[0] = 1
+    b(self) = .s.fill(1)
+    c(self) -> ~[Int] = .s
+main() = ()
 //# dilime kısa ömürlü referans yazma E0405
-fn sok(s: &mut [&Int], x: &Int) { s[0] = x }
-fn main() { let i = 0; var a = [&i; 2]; { let k = 5; let s: &mut [&Int] = &mut a; s[0] = &k }; print(*a[0]) }
+sok(s: ~[&Int], x: &Int) = s[0] = x
+main()
+    i := 0
+    var a = [&i; 2]
+    do
+        k := 5
+        s: ~[&Int] = ~a
+        s[0] = &k
+    print(*a[0])
 //# dilim iş parçacığına geçemez E0203
 use std.thread
-fn main() { let l = [1]; let s = l[0..1]; thread.spawn(move || s.len()).join() }
+main()
+    l := [1]
+    s := l[0..1]
+    thread.spawn(move () => s.len()).join()
 //# ilişkili tipten sızan referans E0404
-trait K { type O  fn f(&self) -> Self.O }
-struct R { s: &String }
-impl K for R { type O = &String  fn f(&self) -> &String { self.s } }
-fn h[T: K](t: &T) -> T.O { t.f() }
-fn main() { var o = &"a"; { let s = "x" + "y"; let r = R { s: &s }; o = h(&r) }; print(o) }
+trait K
+    type O
+    f(self) -> Self.O
+type R(s: &String)
+R: K
+    type O = &String
+    f(self) -> &String = .s
+h[T: K](t: &T) -> T.O = t.f()
+main()
+    var o = &"a"
+    do
+        s := "x" + "y"
+        r := R(s: &s)
+        o = h(&r)
+    print(o)
 //# yerel listenin dilimini döndürme E0404
-fn g(x: &Int) -> &[Int] { let l = [*x]; l[0..1] }
-fn main() { print(g(1)) }
+g(x: &Int) -> &[Int]
+    l := [*x]
+    l[0..1]
+main() = print(g(1))
 //# kapsam: yerel gövde değişkeni E0404
 use std.thread
-fn main() { thread.scope(|s| { let x = "a" + "b"; s.spawn(|| print(x.len())) ; () }) }
-//# kapsam: iki &mut E0403
+main()
+    thread.scope(s =>
+        x := "a" + "b"
+        s.spawn(() => print(x.len()))
+        ())
+//# kapsam: iki ~ E0403
 use std.thread
-fn main() { var n = 0; thread.scope(|s| { s.spawn(|| { n += 1 }); s.spawn(|| { n += 1 }); () }) }
+main()
+    var n = 0
+    thread.scope(s =>
+        s.spawn(() => n += 1)
+        s.spawn(() => n += 1)
+        ())
 //# kapsam: gövdede değiştirme E0403
 use std.thread
-fn main() { var l = [1]; thread.scope(|s| { s.spawn(|| print(l.len())); l.push(2) }) }
+main()
+    var l = [1]
+    thread.scope(s =>
+        s.spawn(() => print(l.len()))
+        l.push(2))
 //# kapsam: Scope kaçışı E0404
 use std.thread
-fn g[F: FnOnce(&thread.Scope)](f: F, s: &thread.Scope) { f(s) }
-fn main() { thread.scope(|s| { let x = "a" + "b"; g(|t| { t.spawn(|| print(x.len())); () }, s) }) }
+g[F: FnOnce(&thread.Scope)](f: F, s: &thread.Scope) = f(s)
+main()
+    thread.scope(s =>
+        x := "a" + "b"
+        g(t =>
+            t.spawn(() => print(x.len()))
+            (), s))
 //# kapsam: generic param E0405
 use std.thread
-fn g[F: FnOnce() + SendRef](s: &thread.Scope, f: F) { s.spawn(f); () }
-fn main() { thread.scope(|s| { let x = "a" + "b"; g(s, || print(x.len())) }) }
+g[F: FnOnce() + SendRef](s: &thread.Scope, f: F)
+    s.spawn(f)
+    ()
+main()
+    thread.scope(s =>
+        x := "a" + "b"
+        g(s, () => print(x.len())))
 //# kapsam: fonksiyon değeri E0404
 use std.thread
-fn main() { thread.scope(|s| { let x = "a" + "b"; let f = |t: &thread.Scope| { t.spawn(|| print(x.len())); () }; f(s) }) }
+main()
+    thread.scope(s =>
+        x := "a" + "b"
+        f := (t: &thread.Scope) =>
+            t.spawn(() => print(x.len()))
+            ()
+        f(s))
 //# kapsam: yardımcı işlev E0405
 use std.thread
-fn w(s: &thread.Scope, x: &String) { s.spawn(|| print(x.len())); () }
-fn main() { thread.scope(|s| { let x = "a" + "b"; w(s, x) }) }
+w(s: &thread.Scope, x: &String)
+    s.spawn(() => print(x.len()))
+    ()
+main()
+    thread.scope(s =>
+        x := "a" + "b"
+        w(s, x))
 //# kapsam: ham işaretçi E0203
 use std.thread
-fn main() { let p: *Int = null(); thread.scope(|s| { s.spawn(move || print(addr(p))); () }) }
+main()
+    p: *Int = null()
+    thread.scope(s =>
+        s.spawn(move () => print(addr(p)))
+        ())
 //# kapsam: moved içerde E0404
 use std.thread
-fn main() { let x = "a" + "b"; thread.scope(move |s| { let y = x; s.spawn(|| print(y.len())); () }) }
+main()
+    x := "a" + "b"
+    thread.scope(move s =>
+        y := x
+        s.spawn(() => print(y.len()))
+        ())
 //# kapsam: dış scope iç gövde E0404
 use std.thread
-fn main() { thread.scope(|s| { thread.scope(|_t| { let x = "a" + "b"; s.spawn(|| print(x.len())); () }) }) }
+main()
+    thread.scope(s =>
+        thread.scope(_t =>
+            x := "a" + "b"
+            s.spawn(() => print(x.len()))
+            ()))
 //# kapsam: aynı dilim iki kez E0403
 use std.thread
-fn main() { var l = [3, 1, 2]; thread.scope(|s| { let a = &mut l[0..2]; s.spawn(move || a[0] = 1); let b = &mut l[1..3]; s.spawn(move || b[0] = 1); () }) }
+main()
+    var l = [3, 1, 2]
+    thread.scope(s =>
+        a := ~l[0..2]
+        s.spawn(move () => a[0] = 1)
+        b := ~l[1..3]
+        s.spawn(move () => b[0] = 1)
+        ())
 //# kapsam: scope saklama E0404
 use std.thread
-struct K { s: &thread.Scope }
-fn main() { thread.scope(|s| { let k = K { s: s }; let x = "a" + "b"; k.s.spawn(|| print(x.len())); () }) }
+type K(s: &thread.Scope)
+main()
+    thread.scope(s =>
+        k := K(s: s)
+        x := "a" + "b"
+        k.s.spawn(() => print(x.len()))
+        ())
 //# kapsam: par_iter yarış E0203
 use std.thread
-fn main() { var n = 0; let l = [1, 2]; l.par_iter().for_each(|x| { n += *x }); print(n) }
+main()
+    var n = 0
+    l := [1, 2]
+    l.par_iter().for_each(x => n += *x)
+    print(n)
 //# kapsam: spawn ref E0203
 use std.thread
-fn main() { let l = [1]; thread.spawn(|| l.len()).join() }
-//# kapsam: döngüde &mut E0403
+main()
+    l := [1]
+    thread.spawn(() => l.len()).join()
+//# kapsam: döngüde ~ E0403
 use std.thread
-fn main() { var l = [1]; thread.scope(|s| { for i in 0..2 { s.spawn(|| l.push(i)) } }) }
+main()
+    var l = [1]
+    thread.scope(s => for i in 0..2: s.spawn(() => l.push(i)))
 //# kapsam: iç spawn kendi yereli E0203
 use std.thread
-fn main() { thread.scope(|s| { s.spawn(|| { let z = "a" + "b"; s.spawn(|| print(z.len())); () }); () }) }
+main()
+    thread.scope(s =>
+        s.spawn(() =>
+            z := "a" + "b"
+            s.spawn(() => print(z.len()))
+            ())
+        ())
 //# kapsam: Copy sınırlı param E0405
 use std.thread
-fn g[T: Copy + SendRef + Show](s: &thread.Scope, t: T) { s.spawn(move || print(t)); () }
-fn main() { thread.scope(|s| { let x = "a" + "b"; g(s, &x) }) }
+g[T: Copy + SendRef + Show](s: &thread.Scope, t: T)
+    s.spawn(move () => print(t))
+    ()
+main()
+    thread.scope(s =>
+        x := "a" + "b"
+        g(s, &x))
 //# kapsam: Future E0203
 use std.thread
-async fn f() -> Int { 1 }
-fn main() { let k = f(); thread.scope(|s| { s.spawn(|| { let _z = &k }); () }) }
-//# kapsam: kapsamda &mut ödünçken okuma E0403
+async f() -> Int = 1
+main()
+    k := f()
+    thread.scope(s =>
+        s.spawn(() => _z := &k)
+        ())
+//# kapsam: kapsamda ~ödünçken okuma E0403
 use std.thread
-fn main() { var n = 0; thread.scope(|s| { s.spawn(|| { n += 1 }); print(n) }) }
+main()
+    var n = 0
+    thread.scope(s =>
+        s.spawn(() => n += 1)
+        print(n))
 //# kapsam: iş parçacığından dönen görünüm kaynaktan uzun yaşar E0404
 use std.thread
-fn main() { let v = { let l = "a" + "b"; thread.scope(|s| s.spawn(|| l[0..1]).join()) }; print(v) }
+main()
+    v := do
+        l := "a" + "b"
+        thread.scope(s => s.spawn(() => l[0..1]).join())
+    print(v)
 //# kapsam: kanaldan kısa ömürlü referans E0404
 use std.thread
-fn main() { let (tx, rx) = thread.channel(); thread.scope(|s| { s.spawn(|| { let z = "a" + "b"; tx.send(&z) }); () }); print(rx.receive()) }
+main()
+    (tx, rx) := thread.channel()
+    thread.scope(s =>
+        s.spawn(() =>
+            z := "a" + "b"
+            tx.send(&z))
+        ())
+    print(rx.receive())
 //# kapsam: kapsamdan taşan tutamak E0404
 use std.thread
-fn main() { let h = { let l = "a" + "b"; thread.scope(|s| s.spawn(|| l.as_view())) }; print(h.join()) }
+main()
+    h := do
+        l := "a" + "b"
+        thread.scope(s => s.spawn(() => l.as_view()))
+    print(h.join())
 //# kapsam: par_iter sonucu ödünçken drop E0403
 use std.thread
-fn main() { let x = "a" + "b"; let r = [1, 2].par_iter().map(|_i| x.as_view()).collect(); drop(x); print(r) }
+main()
+    x := "a" + "b"
+    r := [1, 2].par_iter().map(_i => x.as_view()).collect()
+    drop(x)
+    print(r)
 //# kapsam: Fn alanını iki iş parçacığında çağırma E0403
 use std.thread
-struct K { f: Fn() -> Int }
-fn main() { var n = 0; let k = K { f: move || { n += 1; n } }; thread.scope(|s| { s.spawn(|| (k.f)()); s.spawn(|| (k.f)()); () }) }
+type K(f: Fn() -> Int)
+main()
+    var n = 0
+    k := K(f: move () =>
+        n += 1
+        n)
+    thread.scope(s =>
+        s.spawn(() => (k.f)())
+        s.spawn(() => (k.f)())
+        ())
 //# kapsam: scope fonksiyon değeri olarak E0404
 use std.thread
-fn main() { let f = thread.scope; f(|s: &thread.Scope| { let x = "a" + "b"; s.spawn(|| print(x)); () }) }
+main()
+    f := thread.scope
+    f((s: &thread.Scope) =>
+        x := "a" + "b"
+        s.spawn(() => print(x))
+        ())
 //# kapsam: Scope dışarı döner E0406
 use std.thread
-fn main() { let r = thread.scope(|s| s); r.spawn(|| print(1)); print(2) }
+main()
+    r := thread.scope(s => s)
+    r.spawn(() => print(1))
+    print(2)
 //# metin görünümü kaynaktan uzun yaşar E0404
-fn main() { let v = { let s = "a" + "b"; s[0..1] }; print(v) }
+main()
+    v := do
+        s := "a" + "b"
+        s[0..1]
+    print(v)
 //# görünüm varken metni büyütme E0403
-fn main() { var s = "a" + "b"; let v = s[0..1]; s.push("c"); print(v) }
+main()
+    var s = "a" + "b"
+    v := s[0..1]
+    s.push("c")
+    print(v)
 //# yerel metnin görünümünü döndürme E0405
-fn f() -> StringView { let s = "a" + "b"; s.trim_view() }
-fn main() { print(f()) }
+f() -> StringView
+    s := "a" + "b"
+    s.trim_view()
+main() = print(f())
 //# görünüm spawn ile gönderilemez E0203
 use std.thread
-fn main() { let s = "a" + "b"; let v = s[0..1]; thread.spawn(move || print(v)).join() }
-//# görünümden metin taşıma E0402
-fn main() { let s = "a" + "b"; let v = s[0..1]; let t: String = *v; print(t) }
+main()
+    s := "a" + "b"
+    v := s[0..1]
+    thread.spawn(move () => print(v)).join()
 //# görünüm üzerinden yazma E0207
-fn main() { let s = "a" + "b"; var v = s[0..1]; v.push("x") }
+main()
+    s := "a" + "b"
+    var v = s[0..1]
+    v.push("x")
 //# görünümün metnini swap E0207
-fn main() { let s = "a" + "b"; var v = s[0..1]; var o = "x" + "y"; swap(&mut *v, &mut o) }
+main()
+    s := "a" + "b"
+    var v = s[0..1]
+    var o = "x" + "y"
+    swap(~*v, ~o)
 //# parçalar kaynaktan uzun yaşar E0404
-fn main() { var l = []; { let s = "a,b" + ""; for p in s.split_views(",") { l.push(p) } }; print(l) }
+main()
+    var l = []
+    do
+        s := "a,b" + ""
+        for p in s.split_views(","): l.push(p)
+    print(l)
 //# görünüm varken drop E0403
-fn main() { let s = "a" + "b"; let v = s.trim_view(); drop(s); print(v) }
+main()
+    s := "a" + "b"
+    v := s.trim_view()
+    drop(s)
+    print(v)
+//# aynı çağrıda iki kez taşıma E0401
+type D(ad: String)
+D: Drop
+    drop(~self) = ()
+iki(a, b: D) = print(a.ad + b.ad)
+main()
+    d := D(ad: "a")
+    iki(d, d)
+//# ~ referans iki kez E0403
+iki(a, b: ~List[Int])
+    a.push(1)
+    b.push(2)
+sar(l: ~List[Int])
+    x := l
+    iki(x, x)
+main()
+    var l = [1]
+    sar(l)
+//# gizli ~ çakışır E0403
+iki(a, b: ~List[Int])
+    a.push(1)
+    b.push(2)
+main()
+    var l = [1]
+    iki(l, l)
+//# gizli ~ değişmezden alınamaz E0207
+ekle(l: ~List[Int]) = l.push(1)
+main()
+    l := [1]
+    ekle(l)
+//# gizli ~ okurken alınamaz E0403
+ekle(l: ~List[Int]) = l.push(1)
+main()
+    var l = [1]
+    r := &l[0]
+    ekle(l)
+    print(r)
+//# generic kopyalanamaz E0401
+al[T](x: T) -> List[T] = [x]
+iki[T](x: T) -> (List[T], List[T]) = (al(x), al(x))
+main() = print(iki(1).0.len())
+//# biriken referanslar tek kopyayla çözülemez E0404
+main()
+    var v: List[&String] = []
+    for i in 0..2
+        g := "g{i}"
+        v.push(&g)
+    print(v)

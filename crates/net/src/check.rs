@@ -204,14 +204,14 @@ impl<'a> Check<'a> {
         let (w, g) = (self.inf.full(want), self.inf.full(got));
         if matches!(&w, Ty::Ref(true, _)) || matches!(self.p.slice_of(&w), Some((true, _))) {
             if !matches!(g, Ty::Ref(..)) {
-                d = d.help("değiştirilebilir ödünç açık yazılır: `&mut değer`");
+                d = d.help("değiştirilebilir ödünç açık yazılır: `~değer`");
             }
         } else if let (Ty::Ref(..), false) = (&g, matches!(w, Ty::Ref(..))) {
             d = d.help("elinizde bir referans var; sahipli kopya için `.clone()` kullanın");
         } else if matches!((&w, &g), (Ty::Int(_) | Ty::Float(_), Ty::Int(_) | Ty::Float(_))) {
             d = d.help(format!("açık dönüşüm yapın: `değer as {}`", self.p.show(&w)));
         } else if matches!(&g, Ty::Adt(i, a) if (self.p.is_lang(*i, "Option") || self.p.is_lang(*i, "Result")) && a[0] == w) {
-            d = d.help("içteki değer için `?`, `match` ya da `.unwrap()` kullanın");
+            d = d.help("içteki değer için `?`, `when` ya da `.unwrap()` kullanın");
         }
         self.p.err(d);
     }
@@ -339,11 +339,12 @@ impl<'a> Check<'a> {
     fn coerce_slice(&mut self, e: Expr, w: &Ty, m: bool) -> Option<Expr> {
         let mut cur = e;
         if m && self.p.slice_of(&self.inf.sh(&cur.ty)).is_none() {
-            // Değiştirme hakkı görünür olmalı: `&mut liste`.
-            if !matches!(self.inf.sh(&cur.ty), Ty::Ref(true, _)) {
-                return None;
+            match self.inf.sh(&cur.ty) {
+                Ty::Ref(true, _) => cur = self.deref(cur),
+                Ty::Ref(..) => return None,
+                _ if is_place(&cur) => self.note_auto_mut(cur.span),
+                _ => return None,
             }
-            cur = self.deref(cur);
         }
         loop {
             let t = self.inf.sh(&cur.ty);
@@ -389,7 +390,7 @@ impl<'a> Check<'a> {
             }
             if self.is_lang_adt(&t, "String").is_some() || self.is_lang_adt(&t, "StringView").is_some() {
                 if m {
-                    self.p.err(Diag::error("E0217", s, "metnin parçası değiştirilemez").help("`&mut` olmadan `s[a..b]` salt okunur görünüm verir"));
+                    self.p.err(Diag::error("E0217", s, "metnin parçası değiştirilemez").help("`~` olmadan `s[a..b]` salt okunur görünüm verir"));
                     return self.bad(s);
                 }
                 let view = self.is_lang_adt(&t, "StringView").is_some();
@@ -416,7 +417,7 @@ impl<'a> Check<'a> {
             }
         }
         let Some(sl) = self.to_slice(cur, m) else {
-            self.p.err(Diag::error("E0207", s, "salt okunur dilimden değiştirilebilir dilim alınamaz").help("`&mut [T]` gerekiyor"));
+            self.p.err(Diag::error("E0207", s, "salt okunur dilimden değiştirilebilir dilim alınamaz").help("`~[T]` gerekiyor"));
             return self.bad(s);
         };
         let lo = self.expect(range.0, &INT);
@@ -427,6 +428,12 @@ impl<'a> Check<'a> {
         }
         let (ty, x) = (sl.ty.clone(), self.p.slice_of(&sl.ty).unwrap().1.clone());
         ex(EK::Call(self.lang_fn(if m { "slice_view_mut" } else { "slice_view" }), vec![x], vec![sl, lo, hi]), ty, s)
+    }
+
+    fn note_auto_mut(&mut self, s: Span) {
+        if !self.p.modules[self.sc.module].is_std && !self.p.auto_mut.contains(&s) {
+            self.p.auto_mut.push(s);
+        }
     }
 
     fn auto_step(&mut self, e: Expr) -> Option<Expr> {
@@ -497,6 +504,21 @@ impl<'a> Check<'a> {
                     }
                 }
             }
+            // `~` yazılmasa da değiştirilebilir ödünç alınır.
+            (Ty::Ref(true, wt), g) if !matches!(g, Ty::Ref(..)) && is_place(&e) => {
+                let mut cur = e;
+                loop {
+                    if self.inf.try_unify(&cur.ty, wt) {
+                        self.make_mut(&mut cur);
+                        self.note_auto_mut(s);
+                        return self.rf(true, cur);
+                    }
+                    match self.auto_step(cur) {
+                        Some(n) => cur = n,
+                        None => break,
+                    }
+                }
+            }
             (Ty::Ref(false, wt), _) => {
                 // Otomatik paylaşımlı ödünç alma.
                 let mut cur = e;
@@ -515,10 +537,18 @@ impl<'a> Check<'a> {
             }
             (_, Ty::Ref(..)) => {
                 // Copy tipler referanstan otomatik okunur.
-                let cur = self.strip(e);
+                let mut cur = self.strip(e);
+                // `&Box[T]` -> `T`: kutunun içi de okunabilir.
+                while matches!(w, Ty::Adt(..)) && !self.inf.can_unify(&cur.ty, &w) {
+                    match self.auto_step(cur.clone()) {
+                        Some(n) => cur = n,
+                        None => break,
+                    }
+                }
                 let t = self.inf.full(&cur.ty);
                 if self.inf.can_unify(&cur.ty, &w) {
-                    if self.p.is_copy(&t, &self.inf.env) || self.inf.is_int_lit(&t) {
+                    // Kopyalanabilen değer: ödünç mü kopya mı gerektiğine sahiplik geçişi karar verir.
+                    if self.p.is_copy(&t, &self.inf.env) || self.inf.is_int_lit(&t) || self.p.cloneable(&t, &self.inf.env, &[]) {
                         self.inf.unify(&cur.ty, &w);
                         return cur;
                     }
@@ -530,8 +560,30 @@ impl<'a> Check<'a> {
                 }
             }
             _ => {
-                if self.inf.unify(&w, &g) {
+                if self.inf.try_unify(&w, &g) {
                     return e;
+                }
+                // `List[&T]` -> `List[T]`, `Option[&T]` -> `T?`: elemanlar kopyalanır.
+                for (n, f) in [("List", "list_copied"), ("Option", "option_copied")] {
+                    let (Some(a), Some(b)) = (self.is_lang_adt(&w, n), self.is_lang_adt(&g, n)) else { continue };
+                    if let (Ty::Ref(false, x), false) = (self.inf.sh(&b[0]), matches!(self.inf.sh(&a[0]), Ty::Ref(..))) {
+                        let t = self.inf.full(&x);
+                        if self.inf.can_unify(&a[0], &x) && self.p.cloneable(&t, &self.inf.env, &[]) {
+                            self.inf.unify(&a[0], &x);
+                            return ex(EK::Call(self.lang_fn(f), vec![*x], vec![e]), w, s);
+                        }
+                    }
+                }
+                if matches!((&w, &g), (Ty::Adt(..), Ty::Adt(..))) && is_place(&e) {
+                    let mut cur = e;
+                    while let Some(n) = self.auto_step(cur) {
+                        cur = n;
+                        let t = self.inf.full(&cur.ty);
+                        if self.inf.can_unify(&cur.ty, &w) && self.p.cloneable(&t, &self.inf.env, &[]) {
+                            self.inf.unify(&cur.ty, &w);
+                            return cur;
+                        }
+                    }
                 }
             }
         }
@@ -553,7 +605,7 @@ impl<'a> Check<'a> {
             }
         }
         if let Some(n) = bad {
-            let m = format!("'{}' trait'i dyn olarak kullanılamaz: '{n}' metodu &self/&mut self almalı, generic olmamalı ve Self içermemeli", self.p.traits[tr].name);
+            let m = format!("'{}' trait'i dyn olarak kullanılamaz: '{n}' metodu self/~self almalı, generic olmamalı ve Self içermemeli", self.p.traits[tr].name);
             self.err("E0206", s, m);
         }
     }
@@ -572,7 +624,7 @@ impl<'a> Check<'a> {
         if self.is_lang_adt(&e.ty, "Result").is_some() {
             self.p.err(
                 Diag::warning("U0002", e.span, "Result değeri kullanılmadı; olası hata sessizce yutuluyor")
-                    .help("`?` ile iletin, `match` ile ele alın ya da `_ = ...` ile bilerek yok sayın"),
+                    .help("`?` ile iletin, `when` ile ele alın ya da `_ := ...` ile bilerek yok sayın"),
             );
         }
         if self.is_lang_adt(&e.ty, "Future").is_some() {
@@ -589,7 +641,7 @@ impl<'a> Check<'a> {
                 if !l.mutable {
                     let (n, sp) = (l.name.clone(), l.span);
                     if &*n == "self" {
-                        self.p.err(Diag::error("E0207", s, "'self' değiştirilemez").help("metodu `&mut self` ile tanımlayın"));
+                        self.p.err(Diag::error("E0207", s, "'self' değiştirilemez").help("metodu `~self` ile tanımlayın"));
                     } else {
                         self.p.err(
                             Diag::error("E0207", s, format!("'{n}' değiştirilemez"))
@@ -606,7 +658,7 @@ impl<'a> Check<'a> {
                 Ty::Ref(true, _) => self.make_path_mut(b),
                 Ty::Ref(false, inner) => {
                     if let EK::Call(f, sub, args) = &mut b.k {
-                        // `s[i]`: s bir `&mut [T]` ise değiştirilebilir erişime çevrilir.
+                        // `s[i]`: s bir `~[T]` ise değiştirilebilir erişime çevrilir.
                         if *f == self.lang_fn("slice_at") {
                             let src = match &args[0].k {
                                 EK::Adt(_, fs, _) => match &fs[0].1.k {
@@ -628,7 +680,7 @@ impl<'a> Check<'a> {
                             };
                             let Some(r) = src.and_then(|p| self.to_slice(p, true)) else {
                                 self.p.err(
-                                    Diag::error("E0207", s, "salt okunur dilim (&[T]) üzerinden değiştirilemez").help("`&mut [T]` gerekiyor"),
+                                    Diag::error("E0207", s, "salt okunur dilim (&[T]) üzerinden değiştirilemez").help("`~[T]` gerekiyor"),
                                 );
                                 return;
                             };
@@ -663,7 +715,7 @@ impl<'a> Check<'a> {
                         }
                     }
                     self.p.err(
-                        Diag::error("E0207", s, "paylaşımlı referans (&) üzerinden değiştirilemez").help("`&mut` referans gerekiyor"),
+                        Diag::error("E0207", s, "paylaşımlı referans (&) üzerinden değiştirilemez").help("`~` referans gerekiyor"),
                     );
                 }
                 _ => {}
@@ -714,7 +766,7 @@ impl<'a> Check<'a> {
                     let els = els.as_ref().map(|x| {
                         let h = self.expr(x, Some(&Ty::Never));
                         if !matches!(self.inf.sh(&h.ty), Ty::Never | Ty::Error) {
-                            self.err("E0208", x.span, "'let ... else' gövdesi return, break, continue ya da panic ile bitmeli");
+                            self.err("E0208", x.span, "'else' gövdesi return, break, continue ya da panic ile bitmeli");
                         }
                         h
                     });
@@ -1032,7 +1084,7 @@ impl<'a> Check<'a> {
 
     fn need_unsafe(&mut self, s: Span, what: &str) {
         if self.unsafe_depth == 0 {
-            self.p.err(Diag::error("E0211", s, format!("{what} güvensizdir")).help("güvenliğinden eminseniz `unsafe { ... }` içine alın"));
+            self.p.err(Diag::error("E0211", s, format!("{what} güvensizdir")).help("güvenliğinden eminseniz `unsafe` bloğuna alın"));
         }
     }
 
@@ -1427,6 +1479,10 @@ impl<'a> Check<'a> {
             return self.bad(s);
         }
         if let Some(w) = want {
+            // Alıcının belirlediği eleman tipi, beklenen tipten önce gelir: `List[&T]` -> `List[T]`.
+            if matches!(args.first(), Some(Arg::Hir(_))) {
+                self.solve();
+            }
             if !matches!(self.inf.sh(&ret), Ty::Infer(_)) && !matches!(self.inf.sh(w), Ty::Infer(_)) {
                 self.inf.try_unify(&ret, w);
             }
@@ -1434,7 +1490,12 @@ impl<'a> Check<'a> {
         self.solve();
         let n = args.len();
         let mut out: Vec<Option<Expr>> = (0..n).map(|_| None).collect();
-        let is_closure = |a: &Arg| matches!(a, Arg::Ast(ast::Expr { kind: ExprK::Closure { .. }, .. }));
+        // `|x| ..` ve `&mut |x| ..`: parametre tipleri sınırdan gelir, bu yüzden en sona kalırlar.
+        let is_closure = |a: &Arg| match a {
+            Arg::Ast(ast::Expr { kind: ExprK::Ref(_, x), .. }) => matches!(x.kind, ExprK::Closure { .. }),
+            Arg::Ast(a) => matches!(a.kind, ExprK::Closure { .. }),
+            _ => false,
+        };
         for pass in 0..2 {
             for (i, a) in args.iter().enumerate() {
                 if is_closure(a) != (pass == 1) {
@@ -1443,17 +1504,27 @@ impl<'a> Check<'a> {
                 let h = match a {
                     Arg::Hir(h) => self.coerce(h.clone(), &ptys[i]),
                     Arg::Ast(a) => {
-                        if let ExprK::Closure { mv, params, ret, body } = &a.kind {
-                            let t = self.inf.sh(&ptys[i]);
+                        let (by, x, t) = match (&a.kind, self.inf.sh(&ptys[i])) {
+                            (ExprK::Ref(m, x), Ty::Ref(n, t)) if *m || !n => (Some(*m), &**x, self.inf.sh(&t)),
+                            (_, t) => (None, *a, t),
+                        };
+                        if let ExprK::Closure { mv, params, ret, body } = &x.kind {
                             let b = self.inf.obls.iter().find_map(|o| match &o.bound {
                                 b @ Bound::Fn { .. } if self.inf.sh(&o.ty) == t => Some(b.clone()),
                                 _ => None,
                             });
                             let scoped = self.inf.obls.iter().chain(&self.inf.late).any(|o| matches!(o.bound, Bound::SendRef) && self.inf.sh(&o.ty) == t);
-                            let c = self.closure(*mv, params, ret.as_ref(), body, Some(&t), b, a.span);
+                            let c = self.closure(*mv, params, ret.as_ref(), body, Some(&t), b, x.span);
                             if let Ty::Closure(id, _) = c.ty {
                                 self.p.closures[id].scoped = scoped;
                             }
+                            let c = match by {
+                                Some(m) => {
+                                    let ty = Ty::rf(m, c.ty.clone());
+                                    ex(EK::Ref(m, Box::new(c)), ty, a.span)
+                                }
+                                None => c,
+                            };
                             self.coerce(c, &ptys[i])
                         } else {
                             self.expect(a, &ptys[i])
@@ -1512,7 +1583,7 @@ impl<'a> Check<'a> {
                     } else {
                         self.p.err(
                             Diag::error("E0207", h.span, "kapanış paylaşımlı referans üzerinden çağrılamaz")
-                                .help("çağrı kapanışın durumunu değiştirebilir; `&mut` ile alın"),
+                                .help("çağrı kapanışın durumunu değiştirebilir; `~` ile alın"),
                         );
                     }
                 }
@@ -1521,7 +1592,7 @@ impl<'a> Check<'a> {
             } else if is_place(&h) && !matches!(h.k, EK::Local(_)) {
                 self.p.err(
                     Diag::error("E0207", h.span, "kapanış paylaşımlı referans üzerinden çağrılamaz")
-                        .help("metodu `&mut self` ile tanımlayın"),
+                        .help("metodu `~self` ile tanımlayın"),
                 );
             }
         }
@@ -2087,13 +2158,13 @@ impl<'a> Check<'a> {
         let t = self.ty(t);
         let Ty::Adt(i, args) = &t else {
             if t != Ty::Error {
-                self.err("E0222", s, "yalnızca struct tipleri bu biçimde kurulabilir");
+                self.err("E0222", s, "yalnızca alanlı tipler bu biçimde kurulabilir");
             }
             return self.bad(s);
         };
         let i = *i;
         if self.p.adts[i].is_enum || self.p.adts[i].variants.is_empty() {
-            self.err("E0222", s, format!("'{}' bir struct değil", self.p.adts[i].name));
+            self.err("E0222", s, format!("'{}' alanlı bir tip değil", self.p.adts[i].name));
             return self.bad(s);
         }
         if let Some(w) = w {
@@ -2103,7 +2174,7 @@ impl<'a> Check<'a> {
         for (n, e) in fs {
             let a = &self.p.adts[i];
             let Some(k) = a.variants[0].fields.iter().position(|f| f.name == n.name) else {
-                let m = format!("'{}' struct'ında '{}' alanı yok", a.name, n.name);
+                let m = format!("'{}' tipinde '{}' alanı yok", a.name, n.name);
                 self.err("E0216", n.span, m);
                 self.expr(e, None);
                 continue;
@@ -2111,7 +2182,7 @@ impl<'a> Check<'a> {
             let f = &a.variants[0].fields[k];
             let (ft, private) = (f.ty.subst(args), !f.is_pub && a.module != self.sc.module);
             if private {
-                self.err("E0103", n.span, format!("'{}' alanı özel; bu struct dışarıdan kurulamaz", n.name));
+                self.err("E0103", n.span, format!("'{}' alanı özel; bu tip dışarıdan kurulamaz", n.name));
             }
             if out.iter().any(|x| x.0 == k) {
                 self.err("E0222", n.span, format!("'{}' alanı iki kez verilmiş", n.name));
@@ -2461,7 +2532,7 @@ impl<'a> Check<'a> {
             mk(k, lt)
         };
         match &p.kind {
-            PatK::Wild => mk(PK::Wild, ty),
+            PatK::Wild | PatK::Rest => mk(PK::Wild, ty),
             PatK::Bind(n, m) => {
                 let lt = match mode {
                     BindMode::Value => ty.clone(),
@@ -2513,14 +2584,42 @@ impl<'a> Check<'a> {
                 mk(PK::Tuple(v), ty)
             }
             PatK::Or(v) => {
+                // Her dal aynı isimleri bağlar; sonraki dalların değişkenleri ilk dalınkilere eşlenir.
+                let base = self.locals.len();
+                let mut out = vec![self.pat(&v[0], &ty, mode, mutable)];
                 let n = self.locals.len();
-                let v: Vec<Pat> = v.iter().map(|p| self.pat(p, &ty, mode, mutable)).collect();
-                if self.locals.len() != n {
-                    self.p.err(
-                        Diag::error("E0225", s, "'|' ile birleştirilen desenlerde değişken bağlanamaz").help("dalları ayrı ayrı yazın"),
-                    );
+                for alt in &v[1..] {
+                    let mut q = self.pat(alt, &ty, mode, mutable);
+                    let new: Vec<_> = self.locals.drain(n..).collect();
+                    self.owner.truncate(n);
+                    let mut map = vec![];
+                    for l in &new {
+                        let Some(i) = (base..n).find(|i| self.locals[*i].name == l.name) else { break };
+                        let t = self.locals[i].ty.clone();
+                        if !self.inf.unify(&t, &l.ty) {
+                            self.mismatch(l.span, &t, &l.ty);
+                        }
+                        self.scopes.last_mut().unwrap().insert(l.name.clone(), i);
+                        map.push(i);
+                    }
+                    if map.len() != new.len() || new.len() != n - base {
+                        self.p.err(
+                            Diag::error("E0225", alt.span, "'|' ile birleştirilen desenler aynı değişkenleri bağlamalı")
+                                .help("eksik değişkeni ekleyin ya da dalları ayrı ayrı yazın"),
+                        );
+                        q = mk(PK::Wild, Ty::Error);
+                        for l in &new {
+                            self.scopes.last_mut().unwrap().remove(&l.name);
+                        }
+                        for i in base..n {
+                            let name = self.locals[i].name.clone();
+                            self.scopes.last_mut().unwrap().insert(name, i);
+                        }
+                    }
+                    remap(&mut q, n, &map);
+                    out.push(q);
                 }
-                mk(PK::Or(v), ty)
+                mk(PK::Or(out), ty)
             }
             PatK::Variant(path, sub) => {
                 let name = path.last().unwrap();
@@ -2554,10 +2653,16 @@ impl<'a> Check<'a> {
                     }
                     if let Some(v) = self.variant(*i, name) {
                         let ftys: Vec<Ty> = self.p.adts[*i].variants[v].fields.iter().map(|f| f.ty.subst(args)).collect();
-                        let sub: &[ast::Pat] = sub.as_deref().unwrap_or(&[]);
+                        let mut sub: Vec<ast::Pat> = sub.clone().unwrap_or_default();
+                        if let Some(k) = sub.iter().position(|q| matches!(q.kind, PatK::Rest)) {
+                            // `..` eksik alanlar kadar `_` yerine geçer.
+                            let wild = ast::Pat { kind: PatK::Wild, span: sub[k].span };
+                            let n = (ftys.len() + 1).saturating_sub(sub.len());
+                            sub.splice(k..k + 1, vec![wild; n]);
+                        }
                         if sub.len() != ftys.len() {
                             self.err("E0225", s, format!("'{name}' varyantı {} alan içeriyor, desende {} var", ftys.len(), sub.len()));
-                            for q in sub {
+                            for q in &sub {
                                 self.pat(q, &Ty::Error, mode, mutable);
                             }
                             return mk(PK::Variant(v, ftys.iter().map(|t| Pat { k: PK::Wild, ty: t.clone(), span: s }).collect()), ty.clone());
@@ -2600,7 +2705,7 @@ impl<'a> Check<'a> {
                     return mk(PK::Wild, Ty::Error);
                 }
                 if self.p.adts[i].is_enum || self.p.adts[i].variants.is_empty() {
-                    self.err("E0225", s, "struct deseni bir struct tipi ister");
+                    self.err("E0225", s, "alan deseni alanlı bir tip ister");
                     return mk(PK::Wild, Ty::Error);
                 }
                 let info: Vec<(Name, Ty, bool)> = self.p.adts[i].variants[0]
@@ -2671,7 +2776,7 @@ impl<'a> Check<'a> {
             }
         }
         if let (Some(s), false) = (unknown, had) {
-            self.err("E0205", s, "tip çıkarılamadı; bir tip belirtin (ör. `let x: List[Int] = ...`)");
+            self.err("E0205", s, "tip çıkarılamadı; bir tip belirtin (ör. `x: List[Int] = ...`)");
         }
         for (i, n, t) in std::mem::take(&mut self.htypes) {
             self.p.hovers[i].text = format!("{n}: {}", self.show(&t));
@@ -2708,6 +2813,8 @@ impl<'a> Check<'a> {
                     let lt = self.locals[l].ty.clone();
                     use crate::walk::Use;
                     let shared = matches!(lt, Ty::Ref(false, _));
+                    // Birden çok kez çağrılan kapanış, taşıyacağı değeri her çağrıda kopyalar.
+                    let copied = u == Use::Move && !once && !self.p.is_copy(&lt, &self.inf.env) && self.p.cloneable(&lt, &self.inf.env, &[]);
                     let by_ref = match u {
                         _ if mv => None,
                         // Kapsam gövdesindeki yerel `i` ya da `&mut` değişkeni kapsamdan önce ölür;
@@ -2717,9 +2824,10 @@ impl<'a> Check<'a> {
                         Use::Read if shared => None,
                         Use::Read => Some(false),
                         Use::Mut => Some(true),
+                        Use::Move if copied => Some(false),
                         Use::Move => None,
                     };
-                    if u == Use::Move && !once && !self.p.is_copy(&lt, &self.inf.env) {
+                    if u == Use::Move && !once && !copied && !self.p.is_copy(&lt, &self.inf.env) {
                         self.p.err(
                             Diag::error("E0226", sp, format!("'{}' kapanışın dışına taşınıyor, ama kapanış birden çok kez çağrılabilir", self.locals[l].name))
                                 .help("`.clone()` kullanın; tek seferlik kapanış için parametre sınırı `FnOnce` olmalı"),
@@ -2875,4 +2983,14 @@ fn closest(n: &str, all: Vec<Name>) -> Option<Name> {
         .filter(|x| x.0 <= max && x.0 > 0)
         .min_by(|a, b| a.cmp(b))
         .map(|x| x.1)
+}
+
+/// `n` ve sonrasındaki değişkenleri `map`teki karşılıklarıyla değiştirir.
+fn remap(p: &mut Pat, n: LocalId, map: &[LocalId]) {
+    match &mut p.k {
+        PK::Bind(l, _) if *l >= n => *l = map[*l - n],
+        PK::Deref(q) => remap(q, n, map),
+        PK::Variant(_, v) | PK::Tuple(v) | PK::Or(v) => v.iter_mut().for_each(|q| remap(q, n, map)),
+        _ => {}
+    }
 }

@@ -62,20 +62,72 @@ impl Bits {
         ch
     }
     fn iter(&self) -> impl Iterator<Item = usize> + '_ {
-        self.0.iter().enumerate().flat_map(|(i, w)| (0..64).filter(move |b| w >> b & 1 == 1).map(move |b| i * 64 + b))
+        self.0.iter().enumerate().filter(|x| *x.1 != 0).flat_map(|(i, w)| {
+            let mut w = *w;
+            std::iter::from_fn(move || {
+                let b = w.trailing_zeros() as usize;
+                w &= w.wrapping_sub(1);
+                (b < 64).then_some(i * 64 + b)
+            })
+        })
     }
 }
 
-pub fn check_body(p: &Program, fid: FnId, env: &[(Ty, Bound)], body: &mut Body, reqs: &mut ClosureReqs) -> Vec<Diag> {
+/// Denetler; paylaşımlı ödüncün çakıştığı yerlerde ödünç alınanın o anki halini saklayıp
+/// yeniden denetler. Çözüm yine bu denetimden geçmek zorundadır.
+pub fn check_or_snapshot(p: &Program, fid: FnId, env: &[(Ty, Bound)], body: &mut Body, reqs: &mut ClosureReqs) -> Vec<Diag> {
+    let before = body.clone();
+    let mut c = Conflicts::default();
+    let first = check_body(p, fid, env, body, reqs, &mut c);
+    if first.is_empty() || p.strict || c.at.is_empty() {
+        return first;
+    }
+    let mut cur = before;
+    for _ in 0..8 {
+        if !crate::own::snapshot(p, env, &mut cur, &c.at) {
+            break;
+        }
+        c = Conflicts::default();
+        let mut b = cur.clone();
+        let ds = check_body(p, fid, env, &mut b, reqs, &mut c);
+        if ds.is_empty() {
+            *body = b;
+            return ds;
+        }
+        // Saklanan kopyanın kendisi de çakışıyorsa asıl hata daha açıklayıcıdır.
+        let own: Vec<Span> = c.locals.iter().filter(|l| **l >= body.locals.len()).map(|l| cur.locals[*l].span).collect();
+        if !own.is_empty() {
+            // Yalnızca çözülemeyen ödünçlerin hataları kalsın.
+            let about = |d: &Diag| own.iter().any(|s| d.span == *s || d.labels.iter().any(|l| l.0 == *s));
+            check_body(p, fid, env, body, reqs, &mut Conflicts::default());
+            let v: Vec<Diag> = first.iter().filter(|d| about(d)).cloned().collect();
+            return if v.is_empty() { first } else { v };
+        }
+        if c.at.is_empty() {
+            return ds;
+        }
+    }
+    check_body(p, fid, env, body, reqs, &mut Conflicts::default());
+    first
+}
+
+/// Çakışan paylaşımlı ödünçlerin alındığı deyimler ve hatalı ödünçlerin yerelleri.
+#[derive(Default)]
+pub struct Conflicts {
+    at: std::collections::BTreeSet<(Bb, usize)>,
+    locals: Vec<Local>,
+}
+
+pub fn check_body(p: &Program, fid: FnId, env: &[(Ty, Bound)], body: &mut Body, reqs: &mut ClosureReqs, conf: &mut Conflicts) -> Vec<Diag> {
     let reach = reachable(body);
     let mut ds = verify_init(body, &reach);
     ds.extend(verify_mut(p, env, body, &reach));
-    ds.extend(moves(p, env, body, &reach));
+    ds.extend(moves(p, env, body, &reach, None));
     // Taşıma hataları varken bölge hataları gürültü olur.
     if ds.is_empty() {
         let mut c = Cx {
             p, env, body, fid, reach, nreg: 0, cons: vec![], universal: vec![], known: HashSet::new(), locals: vec![], ds: vec![],
-            reqs, bound_region: None, scope_call: false,
+            reqs, conf, bound_region: None, scope_call: false,
         };
         c.run();
         ds = c.ds;
@@ -83,7 +135,7 @@ pub fn check_body(p: &Program, fid: FnId, env: &[(Ty, Bound)], body: &mut Body, 
     ds
 }
 
-fn reachable(b: &Body) -> Vec<bool> {
+pub fn reachable(b: &Body) -> Vec<bool> {
     let mut r = vec![false; b.blocks.len()];
     let mut w = vec![0];
     while let Some(x) = w.pop() {
@@ -94,7 +146,7 @@ fn reachable(b: &Body) -> Vec<bool> {
     r
 }
 
-fn operand_places(o: &Operand) -> Option<(&Place, bool)> {
+pub fn operand_places(o: &Operand) -> Option<(&Place, bool)> {
     match o {
         Operand::Copy(p) => Some((p, false)),
         Operand::Move(p) => Some((p, true)),
@@ -113,7 +165,7 @@ fn rvalue_operands(r: &Rvalue) -> Vec<&Operand> {
     }
 }
 
-fn stmt_operands(s: &StmtK) -> Vec<&Operand> {
+pub fn stmt_operands(s: &StmtK) -> Vec<&Operand> {
     match s {
         StmtK::Assign(_, r) => rvalue_operands(r),
         StmtK::Call { args, .. } | StmtK::CallValue { args, .. } => args.iter().collect(),
@@ -158,14 +210,14 @@ fn verify_mut(p: &Program, env: &[(Ty, Bound)], b: &Body, reach: &[bool]) -> Vec
             _ => false,
         } || stmt_dest(&s.k).is_some_and(bad);
         if hit && !ds.iter().any(|d| d.span == s.span) {
-            ds.push(Diag::error("E0207", s.span, "paylaşımlı referans (&) üzerinden değiştirilemez").help("`&mut` referans gerekiyor"));
+            ds.push(Diag::error("E0207", s.span, "paylaşımlı referans (&) üzerinden değiştirilemez").help("`~` referans gerekiyor"));
         }
     }
     ds
 }
 
 /// Yerin, ilk alan-dışı izdüşüme kadarki yolu.
-fn path(p: &Place) -> (Local, Vec<usize>) {
+pub fn path(p: &Place) -> (Local, Vec<usize>) {
     let mut v = vec![];
     for x in &p.proj {
         match x {
@@ -177,6 +229,9 @@ fn path(p: &Place) -> (Local, Vec<usize>) {
 }
 fn is_field_path(p: &Place) -> bool {
     p.proj.iter().all(|x| matches!(x, Proj::Field(_)))
+}
+pub fn field_prefix(a: &[usize], b: &[usize]) -> bool {
+    prefix(a, b)
 }
 fn prefix(a: &[usize], b: &[usize]) -> bool {
     a.len() <= b.len() && a == &b[..a.len()]
@@ -194,7 +249,7 @@ fn describe(b: &Body, p: &Program, pl: &Place) -> Option<String> {
     }
     for x in &pl.proj {
         if let Proj::Field(i) = x {
-            // `&mut [T]`in iç alanları kullanıcıya gösterilmez.
+            // `~[T]`in iç alanları kullanıcıya gösterilmez.
             if p.slice_of(&t).is_some() {
                 break;
             }
@@ -271,7 +326,14 @@ struct Site {
     span: Span,
 }
 
-fn moves(p: &Program, env: &[(Ty, Bound)], body: &mut Body, reach: &[bool]) -> Vec<Diag> {
+/// Sahibi sonradan yeniden kullanılan ya da hiç alınamayan taşımalar: (blok, deyim, yer).
+pub fn hit_moves(p: &Program, env: &[(Ty, Bound)], body: &mut Body, reach: &[bool]) -> Vec<(Bb, usize, Place)> {
+    let mut hits = vec![];
+    moves(p, env, body, reach, Some(&mut hits));
+    hits
+}
+
+fn moves(p: &Program, env: &[(Ty, Bound)], body: &mut Body, reach: &[bool], mut hits: Option<&mut Vec<(Bb, usize, Place)>>) -> Vec<Diag> {
     let mut ds = vec![];
     let mut sites: Vec<Site> = vec![];
     // (blok, deyim) -> o noktadaki taşımalar
@@ -286,12 +348,25 @@ fn moves(p: &Program, env: &[(Ty, Bound)], body: &mut Body, reach: &[bool]) -> V
                 }
             }
             for pl in mv {
-                if let (true, Some(d)) = (reach[bi], illegal_move(p, body, pl, s.span)) {
-                    ds.push(d);
+                if let (true, Some(d)) = (reach[bi], illegal_move(p, body, pl, s.span, hits.is_some())) {
+                    match &mut hits {
+                        Some(h) => h.push((bi, si, pl.clone())),
+                        None => ds.push(d),
+                    }
                 }
                 if is_field_path(pl) {
                     at.entry((bi, si)).or_default().push(sites.len());
                     sites.push(Site { path: path(pl), span: s.span });
+                }
+            }
+            for pl in crate::own::repeated(&s.k) {
+                match &mut hits {
+                    Some(h) if reach[bi] => h.push((bi, si, pl)),
+                    None if reach[bi] && is_field_path(&pl) => {
+                        let n = describe(body, p, &pl).unwrap_or_else(|| "geçici değer".into());
+                        ds.push(Diag::error("E0401", s.span, format!("'{n}' aynı ifadede iki kez taşınıyor")).help("`.clone()` kullanın ya da ödünç alın"));
+                    }
+                    _ => {}
                 }
             }
             if let StmtK::Consumed(pl) | StmtK::Take { fut: pl, .. } = &s.k {
@@ -312,28 +387,25 @@ fn moves(p: &Program, env: &[(Ty, Bound)], body: &mut Body, reach: &[bool]) -> V
             paths.push(s.path.clone());
         }
     }
-    let pid = |x: &(Local, Vec<usize>)| paths.iter().position(|y| y == x).unwrap();
+    let site_path: Vec<usize> = sites.iter().map(|s| paths.iter().position(|y| *y == s.path).unwrap()).collect();
+    // Yerelin taşıma noktaları ve yolları.
+    let mut of: HashMap<Local, (Vec<usize>, Vec<usize>)> = HashMap::new();
+    sites.iter().enumerate().for_each(|(i, s)| of.entry(s.path.0).or_default().0.push(i));
+    paths.iter().enumerate().for_each(|(i, q)| of.entry(q.0).or_default().1.push(i));
     let nb = body.blocks.len();
     let transfer = |s: &StmtK, key: (Bb, usize), may: &mut Bits, must: &mut Bits| {
         for i in at.get(&key).into_iter().flatten() {
             may.set(*i);
-            must.set(pid(&sites[*i].path));
+            must.set(site_path[*i]);
         }
         let kill = match s {
             StmtK::StorageDead(l) => Some((*l, vec![])),
             s => stmt_dest(s).filter(|d| is_field_path(d)).map(path),
         };
-        if let Some((l, f)) = kill {
-            for (i, st) in sites.iter().enumerate() {
-                if st.path.0 == l && prefix(&f, &st.path.1) {
-                    may.clear(i);
-                }
-            }
-            for (i, q) in paths.iter().enumerate() {
-                if q.0 == l && prefix(&f, &q.1) {
-                    must.clear(i);
-                }
-            }
+        if let Some(((l, f), (s, q))) = kill.and_then(|k| of.get(&k.0).map(|o| (k, o))) {
+            debug_assert!(s.iter().all(|i| sites[*i].path.0 == l));
+            s.iter().filter(|i| prefix(&f, &sites[**i].path.1)).for_each(|i| may.clear(*i));
+            q.iter().filter(|i| prefix(&f, &paths[**i].1)).for_each(|i| must.clear(*i));
         }
     };
     let mut full = Bits::new(paths.len());
@@ -373,6 +445,15 @@ fn moves(p: &Program, env: &[(Ty, Bound)], body: &mut Body, reach: &[bool]) -> V
                     if !(moved_whole && !(is_write && st.path.1.len() == f.len()) || partial) {
                         continue;
                     }
+                    if let Some(h) = &mut hits {
+                        let k = at.iter().find(|x| x.1.contains(&i)).unwrap().0;
+                        let pl = Place { local: l, proj: st.path.1.iter().map(|i| Proj::Field(*i)).collect() };
+                        let hit = (k.0, k.1, pl);
+                        if !h.contains(&hit) {
+                            h.push(hit);
+                        }
+                        continue;
+                    }
                     if !seen.insert((l, s.span)) {
                         return;
                     }
@@ -381,10 +462,10 @@ fn moves(p: &Program, env: &[(Ty, Bound)], body: &mut Body, reach: &[bool]) -> V
                     let t = place_ty(p, &body.locals, &Place { local: l, proj: st.path.1.iter().map(|i| Proj::Field(*i)).collect() });
                     let mut d = Diag::error("E0401", s.span, format!("taşınmış değer kullanılıyor: '{n}'"));
                     d = if st.span == s.span {
-                        d.help("değer döngünün önceki turunda taşındı; her turda `.clone()` kullanın ya da ödünç alın")
+                        d.help("değer döngünün önceki turunda taşındı ve kopyalanamıyor; `&` ile ödünç alın")
                     } else {
                         d.label(st.span, "sahiplik burada taşındı")
-                            .help(format!("'{}' Copy değil; ödünç almak için parametreyi `&` yapın ya da `.clone()` kullanın", p.show(&t)))
+                            .help(format!("'{}' kopyalanamayan bir kaynak; parametreyi `&` ile ödünç alın ya da `Shared` ile paylaşın", p.show(&t)))
                     };
                     ds.push(d);
                     return;
@@ -414,18 +495,21 @@ fn moves(p: &Program, env: &[(Ty, Bound)], body: &mut Body, reach: &[bool]) -> V
         }
         if let Term::If(Operand::Copy(_), ..) = &body.blocks[b].term {}
     }
+    if hits.is_some() {
+        return ds;
+    }
     for (b, s) in nops {
         body.blocks[b].stmts[s].k = StmtK::Nop;
     }
     ds
 }
 
-fn illegal_move(p: &Program, body: &Body, pl: &Place, s: Span) -> Option<Diag> {
+fn illegal_move(p: &Program, body: &Body, pl: &Place, s: Span, closures: bool) -> Option<Diag> {
     let mut t = body.locals[pl.local].ty.clone();
     for (i, x) in pl.proj.iter().enumerate() {
         match (x, &t) {
             (Proj::Deref, _) => {
-                if body.closure.is_some() && pl.local == 1 && i == 0 {
+                if body.closure.is_some() && pl.local == 1 && i == 0 && !closures {
                     // Yakalama analizi bunu zaten raporladı (E0226).
                     t = proj_ty(p, &t, x);
                     continue;
@@ -434,7 +518,7 @@ fn illegal_move(p: &Program, body: &Body, pl: &Place, s: Span) -> Option<Diag> {
                 let n = describe(body, p, pl).map(|n| format!("'{n}' ")).unwrap_or_default();
                 return Some(
                     Diag::error("E0402", s, format!("ödünç alınmış {n}değerin sahipliği alınamaz (tip: {})", p.show(&pt)))
-                        .help("`&` ile ödünç alın, `.clone()` ile kopyalayın ya da `mem.replace`/`Option.take` kullanın"),
+                        .help("bu tip kopyalanamaz: `&` ile ödünç alın ya da `mem.replace`/`Option.take` kullanın"),
                 );
             }
             (Proj::Index(_), _) => {
@@ -505,6 +589,7 @@ struct Cx<'a> {
     locals: Vec<RTy>,
     ds: Vec<Diag>,
     reqs: &'a mut ClosureReqs,
+    conf: &'a mut Conflicts,
     /// Ortamdaki trait sınırlarının (`I: Iterator[&T]`) adsız bölgesi.
     bound_region: Option<Rg>,
     /// `thread.scope(..)` çağrısının sınırları işleniyor.
@@ -1046,16 +1131,20 @@ impl Cx<'_> {
         for (l, t) in self.locals.iter().enumerate() {
             let mut rs = vec![];
             regions(t, false, &mut |r| rs.push(r));
-            for r in rs {
-                val[r].or(&live[l].resized(n));
+            if !rs.is_empty() {
+                let v = live[l].resized(n);
+                for r in rs {
+                    val[r].or(&v);
+                }
             }
         }
         let mut dep: Vec<Vec<Rg>> = vec![vec![]; self.nreg];
         for (a, b, _) in &self.cons {
             dep[*b].push(*a);
         }
-        let mut work: VecDeque<Rg> = (0..self.nreg).collect();
-        let mut queued = vec![true; self.nreg];
+        // Boş bölgeler kimseye bir şey katmaz.
+        let mut queued: Vec<bool> = val.iter().map(|v| v.0.iter().any(|w| *w != 0)).collect();
+        let mut work: VecDeque<Rg> = (0..self.nreg).filter(|r| queued[*r]).collect();
         while let Some(b) = work.pop_front() {
             queued[b] = false;
             let v = val[b].clone();
@@ -1195,22 +1284,27 @@ impl Cx<'_> {
         };
         let mut out: Vec<Bits> = (0..b.blocks.len()).map(|_| Bits::new(nl)).collect();
         let mut entry = out.clone();
+        // Bloğun etkisi bir kez hesaplanır: giriş = gen | (çıkış & keep).
+        let mut full = Bits::new(nl);
+        (0..nl).for_each(|l| full.set(l));
+        let effect = |bi: Bb, mut l: Bits| {
+            term_uses(&b.blocks[bi].term, &mut l);
+            b.blocks[bi].stmts.iter().rev().for_each(|s| step(&s.k, &mut l));
+            l
+        };
+        let effects: Vec<Option<(Bits, Bits)>> =
+            (0..b.blocks.len()).map(|x| self.reach[x].then(|| (effect(x, Bits::new(nl)), effect(x, full.clone())))).collect();
         let mut ch = true;
         while ch {
             ch = false;
             for bi in (0..b.blocks.len()).rev() {
-                if !self.reach[bi] {
-                    continue;
-                }
+                let Some((gen, keep)) = &effects[bi] else { continue };
                 for t in b.blocks[bi].term.succ() {
-                    let e = entry[t].clone();
-                    out[bi].or(&e);
+                    out[bi].or(&entry[t]);
                 }
                 let mut l = out[bi].clone();
-                term_uses(&b.blocks[bi].term, &mut l);
-                for s in b.blocks[bi].stmts.iter().rev() {
-                    step(&s.k, &mut l);
-                }
+                l.and(keep);
+                l.or(gen);
                 ch |= entry[bi].or(&l);
             }
         }
@@ -1360,13 +1454,20 @@ impl Cx<'_> {
         let n = b.blocks.len();
         let mut inn: Vec<Bits> = (0..n).map(|_| Bits::new(loans.len())).collect();
         let mut at: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut of: HashMap<Local, Vec<usize>> = HashMap::new();
         for (i, l) in loans.iter().enumerate() {
             at.entry(l.point).or_default().push(i);
+            of.entry(l.place.local).or_default().push(i);
         }
         let retain = |cur: &mut Bits, pt: usize| {
-            for (i, l) in loans.iter().enumerate() {
-                if cur.has(i) && !val[l.region].has(pt) {
-                    cur.clear(i);
+            for k in 0..cur.0.len() {
+                let mut w = cur.0[k];
+                while w != 0 {
+                    let i = k * 64 + w.trailing_zeros() as usize;
+                    w &= w - 1;
+                    if !val[loans[i].region].has(pt) {
+                        cur.clear(i);
+                    }
                 }
             }
         };
@@ -1376,11 +1477,7 @@ impl Cx<'_> {
                 s => stmt_dest(s).filter(|d| d.proj.is_empty()).map(|d| d.local),
             };
             if let Some(d) = dead {
-                for (i, l) in loans.iter().enumerate() {
-                    if l.place.local == d {
-                        cur.clear(i);
-                    }
-                }
+                of.get(&d).into_iter().flatten().for_each(|i| cur.clear(*i));
             }
             for i in at.get(&pt).into_iter().flatten() {
                 cur.set(*i);
@@ -1426,7 +1523,17 @@ impl Cx<'_> {
                         hit = Some(i);
                         break;
                     }
+                    if hit.is_some() {
+                        for i in cur.iter() {
+                            let l = &loans[i];
+                            if !l.mutable && a != Access::Read && conflicts(self.p, b, &l.place, &pl, a) {
+                                let bi = start.partition_point(|x| *x <= l.point) - 1;
+                                self.conf.at.insert((bi, l.point - start[bi]));
+                            }
+                        }
+                    }
                     if let Some(i) = hit {
+                        self.conf.locals.push(loans[i].place.local);
                         if seen.insert((i, s.span)) {
                             let d = self.conflict(&loans[i], &pl, a, s.span, (x, si), start);
                             self.ds.push(d);
@@ -1441,14 +1548,14 @@ impl Cx<'_> {
     fn conflict(&self, l: &Loan, pl: &Place, a: Access, s: Span, at: (Bb, usize), start: &[usize]) -> Diag {
         let n = describe(self.body, self.p, &l.place).or_else(|| describe(self.body, self.p, pl));
         let q = n.as_ref().map(|n| format!("'{n}'")).unwrap_or("geçici değer".into());
-        let kind = if l.mutable { "değiştirilebilir (&mut)" } else { "paylaşımlı (&)" };
+        let kind = if l.mutable { "değiştirilebilir (~)" } else { "paylaşımlı (&)" };
         let later = self.later_use(l, at, start);
         let mut d = match a {
             Access::Dead | Access::Drop if n.is_none() || matches!(a, Access::Dead) || later.is_none() => {
                 let d = Diag::error("E0404", l.span, format!("{q} yeterince uzun yaşamıyor"))
                     .label(s, if n.is_some() { "değer burada yok ediliyor, ama ödünç hâlâ kullanılıyor" } else { "geçici değer burada yok ediliyor" });
                 if n.is_none() {
-                    d.help("değeri önce bir değişkene bağlayın: `let x = ...`")
+                    d.help("değeri önce bir değişkene bağlayın: `x := ...`")
                 } else if later.is_none() {
                     d.help("yerel değere referans döndürülemez; değerin kendisini döndürün")
                 } else {
@@ -1465,7 +1572,7 @@ impl Cx<'_> {
                     StmtK::Assign(_, Rvalue::Ref(..)) | StmtK::CallValue { once: false, .. }
                 );
                 let m = if is_borrow {
-                    format!("{q} &mut ile ödünç alınamaz: zaten {kind} olarak ödünç alınmış")
+                    format!("{q} ~ ile ödünç alınamaz: zaten {kind} olarak ödünç alınmış")
                 } else {
                     format!("{q} taşınamaz: hâlâ ödünç alınmış durumda")
                 };

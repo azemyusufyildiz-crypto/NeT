@@ -1,0 +1,970 @@
+use ast
+use ast.*
+use derive
+use diag.(Diag, Span)
+use ek.*
+use lexer.lex
+use parser.parse_file
+use std.fs
+use std.mem
+use std.os
+use types.*
+
+// Tanım toplama: modülleri yükler, isimleri çözer, imzaları tiplere çevirir.
+
+/// Standart kütüphane modülleri; `prelude` ilk olmalı.
+pub const STD: List[String] = ["prelude", "mem", "fs", "math", "time", "net", "json", "thread", "task", "os", "random"]
+
+/// Standart kütüphane kaynağı: NET_HOME, yoksa çalışılan klasörün `std` klasörü.
+std_text(name: &String) -> String
+    homes := [os.env("NET_HOME").unwrap_or("."), ".", ".."]
+    for h in homes
+        if Ok(t) := fs.read("{h}/std/{name}.nt"): return t
+    panic("standart kütüphane bulunamadı: std/{name}.nt (NET_HOME ayarlayın)")
+
+/// Bir paketin kaynak kökü ve bağımlılıkları.
+pub type Package: Clone, Default
+    pub name: String
+    pub src: String
+    /// takma ad -> paket sırası
+    pub deps: Map[String, Int]
+
+pub type Loader
+    pub p: Program
+    pub packages: List[Package]
+    /// Editörde açık, henüz kaydedilmemiş dosyalar.
+    pub overlay: Map[String, String]
+    by_path: Map[String, Int]
+    mod_pkg: List[Int?]
+
+const RESERVED: List[String] = [
+    "Int", "I8", "I16", "I32", "I64", "Byte", "U8", "U16", "U32", "U64", "Float", "F32", "F64", "Bool", "Char", "Never", "Copy", "Owned",
+    "Send",
+]
+
+Loader
+    pub new(packages: List[Package], overlay: Map[String, String]) -> Self
+        Loader(p: Program.default(), packages:, overlay:, by_path: Map.new(), mod_pkg: [])
+
+    add_module(~self, key, file_path, text: String, pkg: Int?) -> Int
+        file := .p.sm.add(file_path, text)
+        lexed := lex(file, &.p.sm.files[file].text)
+        (items, errs) := parse_file(&lexed)
+        if lexed.errors.is_empty(): .p.diags.append(errs)
+        .p.diags.append(lexed.errors)
+        id := .p.modules.len()
+        .p.modules.push(Module(path: key.clone(), file:, scope: Map.new(), items:, is_std: pkg.is_none()))
+        .mod_pkg.push(pkg)
+        .by_path.insert(key, id)
+        id
+
+    load_std(~self, name: &String) -> Int?
+        key := "std.{name}"
+        if Some(i) := .by_path.get(&key): return Some(*i)
+        if not STD.contains(name): return None
+        id := .add_module(key, "<std>/{name}.nt", std_text(name), None)
+        .load_uses(id)
+        Some(id)
+
+    load_file(~self, pkg: Int, rel: &[String]) -> Int?
+        key := "{pkg}#{rel.join(".")}"
+        if Some(i) := .by_path.get(&key): return Some(*i)
+        var path = .packages[pkg].src.clone()
+        for r in rel: path += "/{r}"
+        path += ".nt"
+        text := .read(&path)?
+        id := .add_module(key, path, text, Some(pkg))
+        .load_uses(id)
+        Some(id)
+
+    read(self, path: &String) -> String?
+        if Some(t) := .overlay.get(path): return Some(t.clone())
+        fs.read(path).ok()
+
+    /// `use` yolunu en uzun modül önekine çözer; kalan parça öğe adıdır.
+    find_module(~self, from: Int, path: &[Ident]) -> Option[(Int, Int)]
+        names: List[String] = path.iter().map(i => i.name.clone()).collect()
+        if names[0] == "std"
+            return names.get(1).and_then(n => .load_std(n)).map(m => (m, 2))
+        pkg := .mod_pkg[from]?
+        (pkg, off) := when .packages[pkg].deps.get(names[0])
+            Some(d) -> (*d, 1)
+            None -> (pkg, 0)
+        for n in (off + 1..=names.len()).rev()
+            if Some(m) := .load_file(pkg, &names[off..n]): return Some((m, n))
+        if off == 1: return .load_file(pkg, &["lib"]).map(m => (m, 1))
+        None
+
+    load_uses(~self, id: Int)
+        for it in .p.modules[id].items.clone()
+            if Item.Use(u) := it
+                if .find_module(id, &u.path).is_none()
+                    for v in split_use(&u): .find_module(id, &v.path)
+
+    pub load(var self, root: &String) -> Program
+        .load_std("prelude")
+        for n in STD: .load_std(n)
+        abs := root.clone()
+        when .read(&abs)
+            Some(text) ->
+                key := "0#{kok_adi(root)}"
+                id := .add_module(key, abs.clone(), text, Some(0))
+                .load_uses(id)
+            None ->
+                .p.sm.add(abs.clone(), "")
+                file := .p.sm.files.len() - 1
+                .p.err(Diag.error("E0004", Span(file:, lo: 0, hi: 0), "dosya okunamadı: {abs}"))
+        .declare()
+        .uses()
+        .p.collect()
+        .p
+
+    define(~self, m: Int, id: &Ident, d: Def, is_pub: Bool)
+        if RESERVED.contains(id.name)
+            .p.err(Diag.error("E0102", id.span, "'{id.name}' yerleşik bir isimdir, yeniden tanımlanamaz"))
+            return
+        if .p.modules[m].scope.insert(id.name.clone(), (d, is_pub)).is_some()
+            .p.err(Diag.error("E0102", id.span, "'{id.name}' bu modülde zaten tanımlı"))
+
+    /// İlk geçiş: tüm öğelere kimlik verilir (imzalar sonra doldurulur).
+    declare(~self)
+        for m in 0..self.p.modules.len()
+            for it in .p.modules[m].items.clone()
+                when it
+                    Item.Fn(f) ->
+                        id := .p.push_fn(m, f.clone(), Container.None)
+                        .define(m, &f.name, Def.Fn(id), f.is_pub)
+                    Item.Test(t) ->
+                        id := .p.push_fn(m, t.decl.clone(), Container.None)
+                        if .mod_pkg[m] == Some(0)
+                            .p.tests.push((t.name.clone(), id))
+                    Item.Type(t) ->
+                        id := .p.adts.len()
+                        .p.adts.push(AdtInfo(
+                            name: t.name.name.clone(), module: m, generics: Generics.default(), is_enum: t.is_enum, variants: [],
+                            hidden: false, drop_impl: None, is_copy: t.derives.iter().any(d => d.name == "Copy"), span: t.name.span,
+                            doc: t.doc.clone()
+                        ))
+                        .define(m, &t.name, Def.Adt(id), t.is_pub)
+                    Item.Trait(t) ->
+                        id := .p.traits.len()
+                        .p.traits.push(TraitInfo(
+                            name: t.name.name.clone(), module: m, generics: Generics.default(), supers: [], methods: [],
+                            assoc: t.assoc.iter().map(a => a.name.name.clone()).collect(), assoc_bounds: [],
+                            span: t.name.span
+                        ))
+                        .define(m, &t.name, Def.Trait(id), t.is_pub)
+                    Item.Const(c) ->
+                        id := .p.consts.len()
+                        .p.consts.push(ConstInfo(module: m, decl: c.clone(), ty: None))
+                        .define(m, &c.name, Def.Const(id), c.is_pub)
+                    Item.Macro(c) ->
+                        id := .p.macros.len()
+                        .p.macros.push((m, c.clone()))
+                        .define(m, &c.name, Def.Macro(id), c.is_pub)
+                    Item.Impl(_) | Item.Use(_) -> ()
+        scope: List[(String, Def)] = .p.modules[0].scope.iter().map(((n, d)) => (n.clone(), d.0)).collect()
+        for (n, d) in scope.into_iter()
+            when d
+                Def.Adt(i) -> drop(.p.lang.adts.insert(n, i))
+                Def.Trait(i) -> drop(.p.lang.traits.insert(n, i))
+                Def.Fn(i) -> drop(.p.lang.fns.insert(n, i))
+                _ -> ()
+
+    uses(~self)
+        // `pub use` zincirleri için sabit noktaya kadar yinele.
+        var pending: List[(Int, Shared[UseDecl])] = []
+        for (m, md) in .p.modules.iter().enumerate()
+            for i in &md.items: if Item.Use(u) := i: pending.push((m, u.clone()))
+        loop
+            n := pending.len()
+            var rest = []
+            for (m, u) in pending.into_iter()
+                if not .one_use(m, &u, false): rest.push((m, u))
+            pending = rest
+            if pending.is_empty() or pending.len() == n: break
+        for (m, u) in pending: .one_use(m, &u, true)
+
+    one_use(~self, m: Int, u: &UseDecl, report: Bool) -> Bool
+        Some((target, used)) := .find_module(m, &u.path) else
+            // `use std.{fs, json}`: süslü parantezdekiler modül olabilir.
+            parts := split_use(u)
+            if not parts.is_empty() and (u.path[0].name == "std" or parts.iter().any(v => .find_module(m, &v.path).is_some()))
+                return parts.iter().fold(true, (ok, v) => .one_use(m, v, report) and ok)
+            if report
+                p: List[&String] = u.path.iter().map(i => &i.name).collect()
+                var d = Diag.error("E0101", u.span, "modül bulunamadı: {p.join(".")}")
+                if p[0] == "std": d = d.help("std modülleri: {STD.join(", ")}")
+                .p.err(d)
+            return false
+        rest := &u.path[used..u.path.len()]
+        lookup := (p: &Program, n: &Ident) -> Result[Def, Diag] => when p.modules[target].scope.get(&n.name)
+            Some((d, true)) -> Ok(*d)
+            Some(_) -> Err(Diag.error("E0103", n.span, "'{n.name}' özel; dışarıdan erişmek için 'pub' olmalı"))
+            None -> Err(Diag.error("E0101", n.span, "modülde '{n.name}' adlı bir tanım yok"))
+        var adds = []
+        when (&u.kind, rest.len())
+            (UseKind.Single(al), 0) ->
+                n := al.clone().unwrap_or_else(() => u.path.last().unwrap().clone())
+                adds.push((n, Def.Mod(target)))
+            (UseKind.Single(al), 1) -> when lookup(&.p, &rest[0])
+                Ok(d) -> adds.push((al.clone().unwrap_or_else(() => rest[0].clone()), d))
+                Err(e) ->
+                    if report: .p.err(e)
+                    return false
+            (UseKind.Items(v), 0) ->
+                for i in v
+                    when lookup(&.p, i)
+                        Ok(d) -> adds.push((i.clone(), d))
+                        Err(e) ->
+                            if report
+                                .p.err(e)
+                                continue
+                            return false
+            (UseKind.Glob, 0) ->
+                v: List[_] = .p.modules[target].scope.iter().filter(x => (x.1).1).map(((n, d)) => (n.clone(), d.0)).collect()
+                for (name, d) in v.into_iter()
+                    .p.modules[m].scope.get_or_insert(name, () => (d, u.is_pub))
+            _ ->
+                if report
+                    .p.err(Diag.error("E0101", rest[0].span, "modül bulunamadı: {rest[0].name}"))
+                return false
+        for (n, d) in adds
+            when .p.modules[m].scope.get(&n.name)
+                Some((old, _)) if *old == d -> ()
+                _ -> .define(m, &n, d, u.is_pub)
+        true
+
+/// `a.{x, y}` -> `a.x`, `a.y`
+split_use(u: &UseDecl) -> List[UseDecl]
+    UseKind.Items(v) := &u.kind else return []
+    v.iter()
+        .map(i =>
+            var path = u.path.clone()
+            path.push(i.clone())
+            UseDecl(path:, kind: UseKind.Single(None), is_pub: u.is_pub, span: i.span))
+        .collect()
+
+/// Dosya yolunun klasörsüz ve uzantısız adı.
+kok_adi(yol: &String) -> String
+    ad: String = when yol.split("/").last(): Some(x) -> x.to_string(), None -> return ""
+    when ad.find("."): Some(i) -> ad[0..i].to_string(), None -> ad
+
+no_infer() -> Ty? = None
+
+/// Tip çözümleme bağlamı.
+pub type Scope: Clone
+    pub module: Int
+    pub generics: List[String]
+    pub self_ty: Ty?
+    pub assoc: List[Assoc]
+
+Program
+    push_fn(~self, module: Int, decl: Shared[ast.FnDecl], container: Container) -> Int
+        .fns.push(FnInfo(
+            name: decl.name.name.clone(), module:, generics: Generics.default(), nparent: 0, params: [], self_kind: decl.self_kind,
+            ret: Ty.unit(), body_ret: Ty.unit(), from: None, is_async: decl.is_async, is_unsafe: decl.is_unsafe, is_pub: decl.is_pub,
+            ext: decl.ext.clone(), track: decl.attrs.iter().any(a => a == "track"), container:, span: decl.span, decl:, assoc: []
+        ))
+        .fns.len() - 1
+
+    pub lookup(self, m: Int, n: &String) -> Def?
+        .modules[m].scope.get(n).map(d => d.0).or_else(() => .modules[0].scope.get(n).filter(d => d.1).map(d => d.0))
+
+    /// `a.b.C` yolunu çözer.
+    pub lookup_path(~self, m: Int, path: &[String], span: Span) -> Def?
+        var cur = when .lookup(m, &path[0])
+            Some(d) -> d
+            None ->
+                .err(Diag.error("E0101", span, "tanımsız isim: '{path[0]}'"))
+                return None
+        for n in &path[1..path.len()]
+            Def.Mod(t) := cur else
+                .err(Diag.error("E0101", span, "'{n}' öncesindeki isim bir modül değil"))
+                return None
+            when .modules[t].scope.get(n).cloned()
+                Some((d, vis)) ->
+                    if not vis
+                        .err(Diag.error("E0103", span, "'{n}' özel; dışarıdan erişmek için 'pub' olmalı"))
+                    cur = d
+                None ->
+                    .err(Diag.error("E0101", span, "modülde '{n}' adlı bir tanım yok"))
+                    return None
+        Some(cur)
+
+    /// AST tipini çözer. `infer` verilirse `_` ve eksik argümanlar için kullanılır.
+    pub ty[F: Fn() -> Ty?](~self, sc: &Scope, t: &TypeExpr, infer: ~F) -> Ty = when &t.kind
+        TyK.Path(path, args) ->
+            if path.len() == 1
+                n := &path[0]
+                if Some(i) := sc.generics.rposition(g => g == n)
+                    return Ty.Param(i, n.clone())
+                prim := when n
+                    "Int" | "I64" -> Some(INT)
+                    "I8" -> Some(Ty.Int(IntK.I8))
+                    "I16" -> Some(Ty.Int(IntK.I16))
+                    "I32" -> Some(Ty.Int(IntK.I32))
+                    "Byte" | "U8" -> Some(Ty.Int(IntK.U8))
+                    "U16" -> Some(Ty.Int(IntK.U16))
+                    "U32" -> Some(Ty.Int(IntK.U32))
+                    "U64" -> Some(Ty.Int(IntK.U64))
+                    "Float" | "F64" -> Some(FLOAT)
+                    "F32" -> Some(Ty.Float(32))
+                    "Bool" -> Some(Ty.Bool)
+                    "Char" -> Some(Ty.Char)
+                    "Never" -> Some(Ty.Never)
+                    _ -> None
+                if Some(p) := prim
+                    if not args.is_empty()
+                        .err(Diag.error("E0104", t.span, "'{n}' tip argümanı almaz"))
+                    return p
+            if path.len() == 2
+                (n, a) := (&path[0], &path[1])
+                if sc.generics.contains(n): return .assoc_ty(sc, n, a, t.span)
+            args: List[Ty] = args.iter().map(a => .ty(sc, a, infer)).collect()
+            when .lookup_path(sc.module, path, t.span)
+                Some(Def.Adt(id)) ->
+                    want := .adt_arity(id)
+                    if args.len() == want: return Ty.Adt(id, args)
+                    if args.is_empty()
+                        v: Option[List[Ty]] = hepsi((0..want).map(_ => infer()))
+                        if Some(v) := v: return Ty.Adt(id, v)
+                    m := "'{.adts[id].name}' {want} tip argümanı bekliyor, {args.len()} verildi"
+                    .err(Diag.error("E0104", t.span, m))
+                    Ty.Error
+                Some(Def.Trait(i)) ->
+                    n := .traits[i].name.clone()
+                    .err(
+                        Diag.error("E0104", t.span, "'{n}' bir trait, tip değil")
+                            .help("dinamik değer için `dyn {n}`, generic için `[T: {n}]` kullanın"),
+                    )
+                    Ty.Error
+                Some(_) ->
+                    .err(Diag.error("E0104", t.span, "'{path.join(".")}' bir tip değil"))
+                    Ty.Error
+                None -> Ty.Error
+        TyK.SelfTy -> when &sc.self_ty
+            Some(t) -> t.clone()
+            None ->
+                .err(Diag.error("E0104", t.span, "'Self' yalnızca type, trait ve uygulama içinde kullanılabilir"))
+                Ty.Error
+        TyK.SelfAssoc(a) -> .assoc_ty(sc, &"Self", a, t.span)
+        TyK.Bind(n, _) ->
+            .err(Diag.error("E0104", n.span, "'{n.name} = ...' yalnızca trait argümanlarında yazılabilir"))
+            Ty.Error
+        TyK.Slice(_) ->
+            .err(
+                Diag.error("E0104", t.span, "'[T]' tek başına bir tip değil; dilim bir ödünçtür")
+                    .help("dilim için `&[T]` ya da `~[T]`, sahipli dizi için `List[T]` yazın"),
+            )
+            Ty.Error
+        TyK.Ref(m, x) if x.kind is TyK.Slice(_) ->
+            TyK.Slice(e) := &x.kind else panic("ulaşılamaz")
+            e := .ty(sc, e, infer)
+            .adt(if *m: "SliceMut" else "Slice", [e])
+        TyK.Ref(m, x) -> Ty.Ref(*m, Box.new(.ty(sc, x, infer)))
+        TyK.Ptr(x) -> Ty.Ptr(Box.new(.ty(sc, x, infer)))
+        TyK.Tuple(v) -> Ty.Tuple(v.iter().map(x => .ty(sc, x, infer)).collect())
+        TyK.Array(x, n) -> Ty.Array(Box.new(.ty(sc, x, infer)), *n)
+        TyK.Fn(p, r) ->
+            p := p.iter().map(x => .ty(sc, x, infer)).collect()
+            Ty.DynFn(p, Box.new(.ty(sc, r, infer)))
+        TyK.Dyn(x) -> when .trait_ref(sc, x, "", infer)
+            Some((id, a)) -> Ty.Dyn(id, a)
+            None -> Ty.Error
+        TyK.Infer -> infer().unwrap_or_else(() =>
+            .err(Diag.error("E0104", t.span, "'_' burada kullanılamaz; tipi açıkça yazın"))
+            Ty.Error)
+
+    adt_arity(self, id: Int) -> Int = .adts[id].generics.names.len()
+
+    /// `sahip.ad` ilişkili tipi.
+    assoc_ty(~self, sc: &Scope, owner, a: &String, span: Span) -> Ty
+        if Some(x) := sc.assoc.iter().find(x => x.owner == *owner and x.name == *a)
+            return x.ty.clone()
+        var d = Diag.error("E0104", span, "'{owner}' için '{a}' adlı bir ilişkili tip yok")
+        if owner != "Self"
+            d = d.help("sınırdaki trait '{a}' tipini bildirmeli: `[{owner}: Trait]`; tip alanlarında ayrı bir tip parametresi kullanın")
+        .err(d)
+        Ty.Error
+
+    /// Hata üretmeden trait adını çözer.
+    trait_quiet(self, m: Int, t: &TypeExpr) -> Int?
+        TyK.Path(path, _) := &t.kind else return None
+        var cur = .lookup(m, &path[0])?
+        for n in &path[1..path.len()]
+            Def.Mod(x) := cur else return None
+            cur = .modules[x].scope.get(n)?.0
+        if Def.Trait(i) := cur: Some(i) else None
+
+    /// Sınırlardaki trait'lerin ilişkili tipleri için gizli generic parametreler ekler:
+    /// `fn f[I: Kap](..) -> I.Oge`, içeride `fn f[I: Kap[$], $](..) -> $` olur.
+    hidden_params(~self, sc: ~Scope, gs: &[GenericParam])
+        for g in gs
+            owner := &g.name.name
+            for b in &g.bounds
+                BoundExpr.Trait(te) := b else continue
+                Some(tr) := .trait_quiet(sc.module, te) else continue
+                TyK.Path(_, targs) := &te.kind else continue
+                for a in .traits[tr].assoc.clone()
+                    bound := targs.iter().find_map(t => when &t.kind
+                        TyK.Bind(n, t) if n.name == a -> Some(t.clone())
+                        _ -> None)
+                    ty := when bound
+                        Some(t) -> .ty(sc, &t, ~no_infer)
+                        None ->
+                            var n: String = "{owner}.{a}"
+                            if sc.generics.contains(&n)
+                                n = "{owner}.{.traits[tr].name}.{a}"
+                            sc.generics.push(n.clone())
+                            Ty.Param(sc.generics.len() - 1, n)
+                    sc.assoc.push(Assoc(owner: owner.clone(), tr:, name: a.clone(), ty:))
+                // Üst trait'lerin ilişkili tiplerine de `I.Ad` ile ulaşılır.
+                own: List[Ty] = sc.assoc.iter().filter(x => x.owner == *owner and x.tr == tr).map(x => x.ty.clone()).collect()
+                plain := .traits[tr].generics.names.len() - 1 - own.len()
+                for (u, ua) in .traits[tr].supers.clone()
+                    names := .traits[u].assoc.clone()
+                    for (name, t) in names.iter().zip((&ua[ua.len() - names.len()..ua.len()]).iter())
+                        // Self ve açık argümanlara bağlı olanlar burada bilinemez.
+                        if t.any(~(t => (when t: Ty.Param(i, _) if *i <= plain -> true, _ -> false)))
+                            continue
+                        s: List[Ty] = List.filled(Ty.Error, plain + 1).into_iter().chain(own.iter().cloned().into_iter()).collect()
+                        sc.assoc.push(Assoc(owner: owner.clone(), tr: u, name: name.clone(), ty: t.subst(&s)))
+
+    /// `owner`: yazılmamış ilişkili tiplerin kapsamda aranacağı ad (`Self`, `I`); yoksa boş.
+    trait_ref[F: Fn() -> Ty?](~self, sc: &Scope, t: &TypeExpr, owner: &String, infer: ~F) -> Option[(Int, List[Ty])]
+        TyK.Path(path, args) := &t.kind else
+            .err(Diag.error("E0104", t.span, "trait adı bekleniyordu"))
+            return None
+        binds: List[&TypeExpr] = args.iter().filter(a => a.kind is TyK.Bind(..)).collect()
+        args: List[&TypeExpr] = args.iter().filter(a => not a.kind is TyK.Bind(..)).collect()
+        var args: List[Ty] = args.iter().map(a => .ty(sc, a, infer)).collect()
+        when .lookup_path(sc.module, path, t.span)?
+            Def.Trait(id) ->
+                want := .traits[id].generics.names.len() - 1 - .traits[id].assoc.len()
+                if args.len() != want
+                    m := "'{.traits[id].name}' trait'i {want} tip argümanı bekliyor, {args.len()} verildi"
+                    .err(Diag.error("E0104", t.span, m))
+                    return None
+                names := .traits[id].assoc.clone()
+                for b in &binds
+                    TyK.Bind(n, _) := &b.kind else continue
+                    if not names.contains(&n.name)
+                        m := "'{.traits[id].name}' trait'inde '{n.name}' adlı bir ilişkili tip yok"
+                        .err(Diag.error("E0104", n.span, m))
+                        return None
+                for a in names
+                    known := sc.assoc.iter().find(x => x.owner == *owner and x.tr == id and x.name == a).map(x => x.ty.clone())
+                    bound := binds.iter().find_map(b => when &b.kind
+                        TyK.Bind(n, t) if n.name == a -> Some(t)
+                        _ -> None)
+                    ty := when (known, bound)
+                        (Some(t), _) -> t
+                        (None, Some(t)) -> .ty(sc, t, infer)
+                        (None, None) -> when infer()
+                            Some(t) -> t
+                            None ->
+                                n := .traits[id].name.clone()
+                                .err(
+                                    Diag.error("E0104", t.span, "'{n}' trait'inin '{a}' ilişkili tipi belirtilmemiş")
+                                        .help("`{n}[{a} = Tip]` yazın"),
+                                )
+                                return None
+                    args.push(ty)
+                Some((id, args))
+            _ ->
+                .err(Diag.error("E0104", t.span, "'{path.join(".")}' bir trait değil"))
+                None
+
+    bounds(~self, sc: &Scope, gs: &[GenericParam]) -> List[(Ty, Bound)]
+        var out = []
+        for g in gs
+            i := sc.generics.rposition(n => *n == g.name.name).unwrap()
+            t := Ty.Param(i, g.name.name.clone())
+            .bounds_of(sc, &t, g, &g.name.name, ~out)
+        out
+
+    bounds_of(~self, sc: &Scope, t: &Ty, g: &GenericParam, owner: &String, out: ~List[(Ty, Bound)])
+        for b in &g.bounds
+            b := when b
+                BoundExpr.Fn(once, params, ret) -> Bound.Fn(*once, params.iter().map(p => .ty(sc, p, ~no_infer)).collect(), .ty(sc, ret, ~no_infer))
+                BoundExpr.Trait(te) ->
+                    if TyK.Path(p, a) := &te.kind
+                        if p.len() == 1 and a.is_empty()
+                            k := when p[0]
+                                "Copy" -> Some(Bound.Copy)
+                                "Owned" -> Some(Bound.Owned)
+                                "Send" -> Some(Bound.Send)
+                                "SendRef" -> Some(Bound.SendRef)
+                                _ -> None
+                            if Some(k) := k
+                                out.push((t.clone(), k))
+                                continue
+                    when .trait_ref(sc, te, owner, ~no_infer)
+                        Some((id, a)) -> Bound.Trait(id, a)
+                        None -> continue
+            out.push((t.clone(), b))
+
+    /// Üst trait'leri de sınır listesine ekler.
+    elaborate(self, var b: List[(Ty, Bound)]) -> List[(Ty, Bound)]
+        var i = 0
+        while i < b.len()
+            if (t, Bound.Trait(id, args)) := &b[i]
+                s: List[Ty] = [t.clone()].into_iter().chain(args.iter().cloned().into_iter()).collect()
+                var new: List[_] =
+                    .traits[*id].supers.iter().map(((u, a)) => (t.clone(), Bound.Trait(*u, a.iter().map(x => x.subst(&s)).collect()))).collect()
+                new.extend(.traits[*id].assoc_bounds.iter().map(((t, b)) => (t.subst(&s), subst_bound(b, &s))))
+                for n in new.into_iter()
+                    dup := b.iter().any(x =>
+                        x.0 == n.0 and
+                            when (&x.1, &n.1)
+                                (Bound.Trait(p, _), Bound.Trait(q, _)) -> p == q
+                                (Bound.Copy, Bound.Copy) | (Bound.Owned, Bound.Owned) | (Bound.Send, Bound.Send) | (Bound.SendRef, Bound.SendRef) -> true
+                                _ -> false)
+                    if not dup: b.push(n)
+            i += 1
+        b
+
+    collect(~self)
+        items: List[(Int, Item)] =
+            .modules.iter().enumerate().flat_map(((m, x)) => x.items.iter().map(move i => (m, i.clone()))).collect()
+        // 1) generic isimleri (arity) — tipler birbirine ileri referans verebilir.
+        for (m, it) in &items
+            when it
+                Item.Type(t) ->
+                    if Some((Def.Adt(id), _)) := .modules[*m].scope.get(&t.name.name).cloned()
+                        .adts[id].generics.names = t.generics.iter().map(g => g.name.name.clone()).collect()
+                Item.Trait(t) ->
+                    if Some((Def.Trait(id), _)) := .modules[*m].scope.get(&t.name.name).cloned()
+                        var n: List[String] = ["Self"]
+                        n.extend(t.generics.iter().map(g => g.name.name.clone()))
+                        for (i, a) in t.assoc.iter().enumerate()
+                            if t.assoc[0..i].iter().any(b => b.name.name == a.name.name)
+                                .err(Diag.error("E0102", a.name.span, "'{a.name.name}' ilişkili tipi iki kez tanımlanmış"))
+                            n.push("Self.{a.name.name}")
+                        .traits[id].generics.names = n
+                _ -> ()
+        // 2) alanlar ve üst trait'ler
+        for (m, it) in &items
+            when it
+                Item.Type(t) ->
+                    Some((Def.Adt(id), _)) := .modules[*m].scope.get(&t.name.name).cloned() else continue
+                    names := .adts[id].generics.names.clone()
+                    self_ty := Ty.Adt(id, .adts[id].generics.identity())
+                    sc := Scope(module: *m, generics: names, self_ty: Some(self_ty), assoc: [])
+                    // Struct sınırlarında ilişkili tipler serbest kalır.
+                    for g in &t.generics
+                        for b in &g.bounds
+                            if BoundExpr.Trait(te) := b
+                                if .trait_quiet(*m, te).is_some_and(t => not .traits[t].assoc.is_empty())
+                                    .trait_ref(&sc, te, "", ~(() => Some(Ty.Error)))
+                                    continue
+                            one := GenericParam(name: g.name.clone(), bounds: [b.clone()])
+                            v := .bounds(&sc, &[one])
+                            .adts[id].generics.bounds.append(v)
+                    var vs: List[VariantInfo] = []
+                    for (n, fs) in &t.variants
+                        if vs.iter().any(v => v.name == n.name)
+                            .err(Diag.error("E0102", n.span, "'{n.name}' varyantı iki kez tanımlanmış"))
+                        var fields: List[FieldInfo] = []
+                        for f in fs
+                            if fields.iter().any(g => g.name == f.name.name)
+                                .err(Diag.error("E0102", f.name.span, "'{f.name.name}' alanı iki kez tanımlanmış"))
+                            ty := .ty(&sc, &f.ty, ~no_infer)
+                            fields.push(FieldInfo(name: f.name.name.clone(), ty:, is_pub: f.is_pub))
+                        vs.push(VariantInfo(name: n.name.clone(), fields:))
+                    .adts[id].variants = vs
+                Item.Trait(t) ->
+                    Some((Def.Trait(id), _)) := .modules[*m].scope.get(&t.name.name).cloned() else continue
+                    names := .traits[id].generics.names.clone()
+                    sc := .trait_scope(*m, id)
+                    _ := names
+                    sup: List[_] = t.supers.iter().filter_map(s => .trait_ref(&sc, s, "", ~no_infer))
+                    .traits[id].supers = sup
+                    var ab = []
+                    for g in &t.assoc
+                        ty := .assoc_ty(&sc, &"Self", &g.name.name, g.name.span)
+                        .bounds_of(&sc, &ty, g, "", ~ab)
+                    .traits[id].assoc_bounds = ab
+                _ -> ()
+        .hidden_fixpoint()
+        .check_infinite()
+        // 3) trait metot imzaları
+        for (m, it) in &items
+            Item.Trait(t) := it else continue
+            Some((Def.Trait(id), _)) := .modules[*m].scope.get(&t.name.name).cloned() else continue
+            names := .traits[id].generics.names.clone()
+            sc := .trait_scope(*m, id)
+            var bounds = .bounds(&sc, &t.generics)
+            own := names[1..names.len()].iter().enumerate().map(((i, n)) => Ty.Param(i + 1, n.clone())).collect()
+            bounds.push((Ty.Param(0, "Self"), Bound.Trait(id, own)))
+            g := Generics(names:, bounds: .elaborate(bounds))
+            .traits[id].generics.bounds = g.bounds.clone()
+            for d in &t.methods
+                f := .push_fn(*m, d.clone(), Container.Trait(id))
+                .fns[f].is_pub = true
+                .sig(f, &sc, &g)
+                .traits[id].methods.push(f)
+                .trait_methods.get_or_insert(d.name.name.clone(), () => []).push((id, f))
+        // 4) fonksiyonlar, impl'ler, türetmeler
+        for id in 0..self.fns.len()
+            if .fns[id].container == Container.None
+                sc := Scope(module: .fns[id].module, generics: [], self_ty: None, assoc: [])
+                .sig(id, &sc, &Generics.default())
+        for (m, it) in &items
+            when it
+                Item.Impl(d) -> .collect_impl(*m, d)
+                Item.Type(t) ->
+                    for d in &t.derives
+                        if d.name != "Copy"
+                            if Some(im) := derive.derive(self, t, d)
+                                .collect_impl(*m, &im)
+                _ -> ()
+        .auto_clone(&items)
+        .check_coherence()
+        .check_impls()
+
+    /// Drop uygulamayan ve bütün alanları kopyalanabilen kullanıcı tipleri kendiliğinden Clone olur.
+    auto_clone(~self, items: &[(Int, Item)])
+        Some(tr) := .lang.traits.get("Clone").map(x => *x) else return
+        var has: Set[Int] = Set.new()
+        if Some(l) := .trait_impls.get(&tr)
+            for i in l
+                if Ty.Adt(a, _) := &.impls[*i].self_ty: has.insert(*a)
+        var v: List[Int] = []
+        for i in 0..self.adts.len()
+            a := &.adts[i]
+            if not .modules[a.module].is_std and a.drop_impl.is_none() and not has.contains(&i): v.push(i)
+        loop
+            var keep = []
+            for i in &v
+                a := &.adts[*i]
+                var env = a.generics.bounds.clone()
+                for t in a.generics.identity(): env.push((t, Bound.Trait(tr, [])))
+                if a.variants.iter().all(x => x.fields.iter().all(f => .cloneable(&f.ty, &env, &v))): keep.push(*i)
+            bitti := keep.len() == v.len()
+            v = keep
+            if bitti: break
+        for (m, it) in items
+            Item.Type(t) := it else continue
+            if v.iter().any(i => .adts[*i].module == *m and .adts[*i].name == t.name.name)
+                d := Ident(name: "Clone", span: t.name.span)
+                if Some(im) := derive.derive(self, t, &d): .collect_impl(*m, &im)
+
+    trait_scope(self, m, id: Int) -> Scope
+        t := &.traits[id]
+        names := t.generics.names.clone()
+        off := names.len() - t.assoc.len()
+        own := t.assoc.iter().enumerate().map(((i, a)) => Assoc(
+            owner: "Self", tr: id, name: a.clone(), ty: Ty.Param(off + i, names[off + i].clone())
+        ))
+        Scope(module: m, self_ty: Some(Ty.Param(0, "Self")), assoc: own.collect(), generics: names)
+
+    sig(~self, id: Int, sc: &Scope, parent: &Generics)
+        d := .fns[id].decl.clone()
+        var sc = sc.clone()
+        for g in &d.generics
+            if sc.generics.contains(&g.name.name)
+                .err(Diag.error("E0102", g.name.span, "'{g.name.name}' generic adı zaten kullanılıyor"))
+            sc.generics.push(g.name.name.clone())
+        .hidden_params(~sc, &d.generics)
+        var bounds = parent.bounds.clone()
+        bounds.append(.bounds(&sc, &d.generics))
+        g := Generics(names: sc.generics.clone(), bounds: .elaborate(bounds))
+        var params: List[(String, Ty)] = []
+        if Some(k) := d.self_kind
+            when &sc.self_ty
+                Some(t) -> params.push((
+                    "self",
+                    (when k
+                        SelfKind.Value -> t.clone()
+                        SelfKind.Ref -> Ty.rf(false, t.clone())
+                        SelfKind.Mut -> Ty.rf(true, t.clone())),
+                ))
+                None -> .err(Diag.error("E0105", d.span, "'self' parametresi yalnızca type, trait ve uygulama içindeki metotlarda olabilir"))
+        for p in &d.params
+            if params.iter().any(q => q.0 == p.name.name) and p.name.name != "_"
+                .err(Diag.error("E0102", p.name.span, "'{p.name.name}' parametresi iki kez tanımlanmış"))
+            t := .ty(&sc, &p.ty, ~no_infer)
+            params.push((p.name.name.clone(), t))
+        ret := d.ret.as_ref().map_or(Ty.unit(), r => .ty(&sc, r, ~no_infer))
+        .lend_params(id, &d, &g, ~params, &ret)
+        var from = None
+        if Some(fs) := &d.from
+            var v = []
+            for f in fs
+                if f.name == "Self" and d.self_kind.is_some()
+                    v.push(FromSrc.SelfInner)
+                else if Some(i) := params.iter().position(p => p.0 == f.name)
+                    v.push(FromSrc.Param(i))
+                else
+                    .err(Diag.error("E0105", f.span, "'from' cümlesindeki '{f.name}' bir parametre değil"))
+            from = Some(v)
+        if d.is_async
+            bad := params.iter().any(p => .has_refs(&p.1, ~(_ => false))) or .has_refs(&ret, ~(_ => false))
+            if bad
+                .err(
+                    Diag.error("E0106", d.span, "async fonksiyonlar ödünç alınmış parametre alamaz veya döndüremez")
+                        .help("değeri sahipliğiyle geçirin ya da `Shared[T]` ile paylaşın"),
+                )
+        is_intrinsic_ok := .modules[.fns[id].module].is_std
+        if d.ext == Some("intrinsic") and not is_intrinsic_ok
+            .err(Diag.error("E0105", d.span, "extern \"intrinsic\" yalnızca standart kütüphanede kullanılabilir"))
+        if d.ext.is_some() and d.body.is_some()
+            .err(Diag.error("E0105", d.span, "extern fonksiyonun gövdesi olamaz"))
+        if d.body.is_none() and d.ext.is_none() and not .fns[id].container is Container.Trait(_)
+            .err(Diag.error("E0105", d.span, "fonksiyon gövdesi eksik"))
+        is_c := d.ext == Some("C")
+        outer := if d.is_async: .adt("Future", [ret.clone()]) else ret.clone()
+        f := ~.fns[id]
+        f.nparent = parent.names.len()
+        f.generics = g
+        if d.is_async
+            for (i, n) in f.generics.names.iter().enumerate()
+                f.generics.bounds.push((Ty.Param(i, n.clone()), Bound.Owned))
+        f.params = params
+        f.assoc = sc.assoc
+        f.body_ret = ret
+        f.ret = outer
+        f.from = from
+        f.is_unsafe = f.is_unsafe or is_c
+
+    /// Referans döndüren ama kaynağı yazılmamış fonksiyon: `ilk(l: List[T]) -> &T` parametresini
+    /// `&` yazılmış gibi ödünç alır.
+    lend_params(self, id: Int, d: &FnDecl, g: &Generics, params: ~List[(String, Ty)], ret: &Ty)
+        f := &.fns[id]
+        own := when f.container
+            Container.None -> true
+            Container.Impl(i) -> .impls[i].trait_ref.is_none()
+            Container.Trait(_) -> false
+        refs := (t: &Ty) => .has_refs(t, ~(_ => false))
+        if .strict or d.is_async or not own or d.ext.is_some() or .modules[f.module].is_std or not refs(ret): return
+        if params.iter().any(p => refs(&p.1)): return
+        first := params.len() - d.params.len()
+        for (i, a) in d.params.iter().enumerate()
+            t := params[first + i].1.clone()
+            if not a.mutable and not .is_copy(&t, &g.bounds): params[first + i].1 = Ty.rf(false, t)
+
+    collect_impl(~self, m: Int, d: &ImplDecl)
+        var sc0 = Scope(module: m, generics: d.generics.iter().map(g => g.name.name.clone()).collect(), self_ty: None, assoc: [])
+        .hidden_params(~sc0, &d.generics)
+        self_ty := .ty(&sc0, &d.self_ty, ~no_infer)
+        if self_ty == Ty.Error: return
+        var sc = Scope(self_ty: Some(self_ty.clone()), ..sc0)
+        if not .impl_assoc(~sc, d): return
+        bounds := .bounds(&sc, &d.generics)
+        g := Generics(names: sc.generics.clone(), bounds: .elaborate(bounds))
+        // `unsafe impl Send for X {}`
+        var trait_ref = None
+        if Some(t) := &d.trait_
+            if TyK.Path(p, _) := &t.kind
+                if p.len() == 1 and p[0] == "Send"
+                    if not d.is_unsafe
+                        .err(Diag.error("E0107", d.span, "Send'i elle uygulamak `unsafe Tip: Send` gerektirir"))
+                    Some(marker) := .lang.traits.get("SendMarker").cloned() else return
+                    id := .impls.len()
+                    .impls.push(ImplInfo(
+                        generics: g, self_ty:, trait_ref: Some((marker, [])), methods: Map.new(), module: m, span: d.span
+                    ))
+                    .trait_impls.get_or_insert(marker, () => []).push(id)
+                    return
+            when .trait_ref(&sc, t, "Self", ~no_infer)
+                Some(r) -> trait_ref = Some(r)
+                None -> return
+        is_std := .modules[m].is_std
+        local := (p: &Program, om: Int) => is_std or p.modules[om].is_std == p.modules[m].is_std
+        when &trait_ref
+            None ->
+                ok := when &self_ty
+                    Ty.Adt(i, _) -> local(self, .adts[*i].module)
+                    Ty.Param(..) -> false
+                    _ -> is_std
+                if not ok
+                    t := .show(&self_ty)
+                    .err(
+                        Diag.error("E0108", d.span, "'{t}' bu pakette tanımlı değil; ona doğrudan metot eklenemez")
+                            .help("bir trait tanımlayıp o tip için uygulayın"),
+                    )
+                    return
+            Some((tr, _)) ->
+                own := when &self_ty
+                    Ty.Adt(i, _) -> local(self, .adts[*i].module)
+                    _ -> is_std
+                if not own and not local(self, .traits[*tr].module)
+                    .err(Diag.error("E0108", d.span, "ne trait ne de tip bu pakette tanımlı; bu uygulama başka paketlerle çakışabilir"))
+                    return
+        id := .impls.len()
+        .impls.push(ImplInfo(
+            generics: g.clone(), self_ty: self_ty.clone(), trait_ref: trait_ref.clone(), methods: Map.new(), module: m, span: d.span
+        ))
+        if Some((t, _)) := &trait_ref
+            .trait_impls.get_or_insert(*t, () => []).push(id)
+            if .lang.traits.get("Drop") == Some(t)
+                when &self_ty
+                    Ty.Adt(a, args) ->
+                        generic := args.iter().enumerate().all(((i, t)) => (when t: Ty.Param(j, _) if *j == i -> true, _ -> false))
+                        if not generic or not g.bounds.is_empty()
+                            .err(Diag.error("E0109", d.span, "Drop, tipin tüm örnekleri için sınırsız uygulanmalı"))
+                        if .adts[*a].is_copy
+                            .err(Diag.error("E0109", d.span, "Copy olan bir tip Drop uygulayamaz"))
+                        .adts[*a].drop_impl = Some(id)
+                    _ -> .err(Diag.error("E0109", d.span, "Drop yalnızca `type` ile tanımlanan tiplere uygulanabilir"))
+        for md in &d.methods
+            f := .push_fn(m, md.clone(), Container.Impl(id))
+            if trait_ref.is_some(): .fns[f].is_pub = true
+            .sig(f, &sc, &g)
+            if .impls[id].methods.insert(md.name.name.clone(), f).is_some()
+                .err(Diag.error("E0102", md.span, "'{md.name.name}' metodu iki kez tanımlanmış"))
+            if trait_ref.is_none()
+                .inherent.get_or_insert(md.name.name.clone(), () => []).push((id, f))
+
+    /// `type Ad = T` tanımlarını kapsama ekler; trait'in istedikleriyle karşılaştırır.
+    impl_assoc(~self, sc: ~Scope, d: &ImplDecl) -> Bool
+        tr := d.trait_.as_ref().and_then(t => .trait_quiet(sc.module, t))
+        want := tr.map_or([], t => .traits[t].assoc.clone())
+        var ok = true
+        for (i, (n, t)) in d.assoc.iter().enumerate()
+            msg := if d.assoc[0..i].iter().any(x => x.0.name == n.name)
+                "'{n.name}' ilişkili tipi iki kez tanımlanmış"
+            else if tr.is_none() and d.trait_.is_none()
+                "ilişkili tip yalnızca trait uygulamasında tanımlanabilir"
+            else if tr.is_some() and not want.contains(&n.name)
+                "'{n.name}' ilişkili tipi '{.traits[tr.unwrap()].name}' trait'inde yok"
+            else
+                ty := .ty(sc, t, ~no_infer)
+                if Some(tr) := tr
+                    sc.assoc.push(Assoc(owner: "Self", tr:, name: n.name.clone(), ty:))
+                continue
+            .err(Diag.error("E0112", n.span, msg))
+            ok = false
+        miss: List[&String] = want.iter().filter(w => not d.assoc.iter().any(x => x.0.name == **w)).map(w => w).collect()
+        if (Some(tr), false) := (tr, miss.is_empty())
+            m := "'{.traits[tr].name}' trait'inin eksik ilişkili tipleri: {miss.join(", ")}"
+            .err(Diag.error("E0112", d.span, m).help("`type {miss[0]} = ...` ekleyin"))
+            ok = false
+        ok
+
+    hidden_fixpoint(~self)
+        loop
+            var ch = false
+            for i in 0..self.adts.len()
+                if not .adts[i].hidden and
+                    .adts[i].variants.iter().flat_map(v => v.fields.iter()).any(f => .has_refs(&f.ty, ~(_ => false)))
+                        .adts[i].hidden = true
+                        ch = true
+            if not ch: return
+
+    /// Dolaylılık olmadan kendini içeren tipler sonsuz boyutludur.
+    check_infinite(~self)
+        for i in 0..self.adts.len()
+            bad := .adts[i].variants.iter().flat_map(v => v.fields.iter()).any(f => visit(self, &f.ty, i, ~[]))
+            if bad
+                a := &.adts[i]
+                d := Diag.error("E0110", a.span, "'{a.name}' tipi kendini doğrudan içeriyor (sonsuz boyut)")
+                    .help("araya dolaylılık koyun: `Box[T]` veya `List[T]`")
+                .err(d)
+                .adts[i].variants.clear()
+
+    check_coherence(~self)
+        var errs = []
+        for (tr, ids) in &.trait_impls
+            for (k, a) in ids.iter().enumerate()
+                for b in &ids[k + 1..ids.len()]
+                    if overlap(&.impls[*a].self_ty, &.impls[*b].self_ty)
+                        t := .show(&.impls[*b].self_ty)
+                        errs.push(
+                            Diag.error("E0111", .impls[*b].span, "'{.traits[*tr].name}' trait'i '{t}' için birden çok kez uygulanmış")
+                                .label(.impls[*a].span, "ilk uygulama burada"),
+                        )
+        for (n, v) in &.inherent
+            for (k, a) in v.iter().enumerate()
+                for b in &v[k + 1..v.len()]
+                    if overlap(&.impls[a.0].self_ty, &.impls[b.0].self_ty)
+                        errs.push(
+                            Diag.error("E0111", .fns[b.1].span, "'{n}' metodu bu tip için birden çok kez tanımlanmış")
+                                .label(.fns[a.1].span, "ilk tanım burada"),
+                        )
+        .diags.append(errs)
+
+    /// impl metotlarının trait imzalarıyla uyumu.
+    check_impls(~self)
+        var errs = []
+        for im in &.impls
+            Some((tr, targs)) := &im.trait_ref else continue
+            t := &.traits[*tr]
+            for (n, f) in &im.methods
+                if not t.methods.iter().any(m => .fns[*m].name == *n)
+                    errs.push(Diag.error("E0112", .fns[*f].span, "'{n}' metodu '{t.name}' trait'inde yok"))
+            var missing = []
+            for m in &t.methods
+                tm := &.fns[*m]
+                Some(f) := im.methods.get(&tm.name) else
+                    if tm.decl.body.is_none(): missing.push(tm.name.clone())
+                    continue
+                f := &.fns[*f]
+                n_impl := im.generics.names.len()
+                var s = [im.self_ty.clone()]
+                s.append(targs.iter().cloned())
+                own := f.generics.names.len() - f.nparent
+                s.extend((0..tm.generics.names.len() - tm.nparent).map(i =>
+                    Ty.Param(n_impl + i, f.generics.names.get(n_impl + i).cloned().unwrap_or_else(() => "_"))))
+                want: List[Ty] = tm.params.iter().map(p => p.1.subst(&s)).collect()
+                got: List[Ty] = f.params.iter().map(p => p.1.clone()).collect()
+                wr := tm.ret.subst(&s)
+                if own != tm.generics.names.len() - tm.nparent or
+                    want != got or
+                    wr != f.ret or
+                    f.self_kind != tm.self_kind or
+                    (f.is_unsafe and not tm.is_unsafe)
+                        l := (v: &[Ty]) => v.iter().map(t => .show(t)).collect().join(", ")
+                        errs.push(
+                            Diag.error("E0112", f.span, "'{tm.name}' imzası '{t.name}' trait'indekiyle uyuşmuyor")
+                                .label(tm.span, "beklenen: ({l(&want)}) -> {.show(&wr)}"),
+                        )
+                // impl, trait'in istemediği bir sınır ekleyemez.
+                mb: List[_] = f.generics.bounds.iter().filter(((t, _)) => (when t: Ty.Param(i, _) if *i >= n_impl -> true, _ -> false)).collect()
+                tb: List[String] = tm.generics.bounds.iter().map(((t, b)) =>
+                    "{.show(&t.subst(&s))}:{.show_bound(&subst_bound(b, &s))}").collect()
+                for (t, b) in mb
+                    if not tb.contains(&"{.show(t)}:{.show_bound(b)}")
+                        errs.push(Diag.error("E0112", f.span, "'{tm.name}' metodu trait'te olmayan bir sınır ekliyor: {.show(t)}: {.show_bound(b)}"))
+            if not missing.is_empty()
+                errs.push(Diag.error("E0112", im.span, "'{t.name}' trait'inin eksik metotları: {missing.join(", ")}"))
+        // Copy bildiren tiplerin alanları Copy olmalı.
+        for a in &.adts
+            if a.is_copy
+                env: List[_] = a.generics.identity().into_iter().map(t => (t, Bound.Copy)).collect()
+                for f in a.variants.iter().flat_map(v => v.fields.iter())
+                    if not .is_copy(&f.ty, &env)
+                        errs.push(Diag.error("E0113", a.span, "'{a.name}' Copy olamaz: '{f.name}' alanının tipi ({.show(&f.ty)}) Copy değil"))
+        .diags.append(errs)
+
+/// `t`, dolaylılık olmadan `target` tipini içeriyor mu?
+visit(p: &Program, t: &Ty, target: Int, seen: ~List[Int]) -> Bool = when t
+    Ty.Tuple(v) -> v.iter().any(t => visit(p, t, target, seen))
+    Ty.Array(t, _) -> visit(p, t, target, seen)
+    Ty.Adt(i, args) ->
+        if *i == target: return true
+        if seen.contains(i): return false
+        seen.push(*i)
+        p.adts[*i].variants.iter().flat_map(v => v.fields.iter()).any(f => visit(p, &f.ty.subst(args), target, seen))
+    _ -> false
+
+pub subst_bound(b: &Bound, s: &[Ty]) -> Bound = when b
+    Bound.Trait(t, a) -> Bound.Trait(*t, a.iter().map(x => x.subst(s)).collect())
+    Bound.Fn(once, params, ret) ->
+        Bound.Fn(*once, params.iter().map(x => x.subst(s)).collect(), ret.subst(s))
+    b -> b.clone()
+
+/// İki impl başlığı aynı tipe uyabilir mi? (parametreler joker sayılır)
+overlap(a, b: &Ty) -> Bool
+    all := (x: &[Ty], y: &[Ty]) => x.len() == y.len() and x.iter().zip(y.iter()).all(((a, b)) => overlap(a, b))
+    when (a, b)
+        (Ty.Param(..), _) | (_, Ty.Param(..)) -> true
+        (Ty.Tuple(x), Ty.Tuple(y)) -> all(x, y)
+        (Ty.Adt(i, x), Ty.Adt(j, y)) | (Ty.Dyn(i, x), Ty.Dyn(j, y)) -> i == j and all(x, y)
+        (Ty.Ref(m, x), Ty.Ref(n, y)) -> m == n and overlap(x, y)
+        (Ty.Ptr(x), Ty.Ptr(y)) -> overlap(x, y)
+        (Ty.Array(x, n), Ty.Array(y, m)) -> n == m and overlap(x, y)
+        (Ty.DynFn(x, r), Ty.DynFn(y, q)) -> all(x, y) and overlap(r, q)
+        _ -> a == b

@@ -1,64 +1,65 @@
-struct Point with Copy, Show, Eq { x: Int, y: Int }
-enum Shape with Show, Clone { Circle(Float), Rect(w: Float, h: Float), Empty }
-trait Area { fn area(&self) -> Float fn twice(&self) -> Float { self.area() * 2 } }
-impl Area for Shape {
-    fn area(&self) -> Float {
-        match self {
-            Circle(r) => 3.14 * r * r
-            Rect(w, h) => w * h
-            Empty => 0
-        }
-    }
-}
-struct Noisy { name: String }
-impl Drop for Noisy { fn drop(&mut self) { print("drop {self.name}") } }
-fn longest(a: &String, b: &String) -> &String { if a.len() > b.len() { a } else { b } }
-fn parse(s: &String) -> Int! {
-    let n = s.trim().to_int().ok_or("sayı değil: {s}")?
-    if n < 0 { return fail("negatif") }
+type Point(x, y: Int): Copy, Show, Eq
+type Shape: Show, Clone = Circle(Float) | Rect(w: Float, h: Float) | Empty
+trait Area
+    area(self) -> Float
+    twice(self) -> Float = .area() * 2
+Shape: Area
+    area(self) -> Float = when self
+        Circle(r) -> 3.14 * r * r
+        Rect(w, h) -> w * h
+        Empty -> 0
+type Noisy(name: String)
+Noisy: Drop
+    drop(~self) = print("drop {.name}")
+longest(a, b: &String) -> &String = if a.len() > b.len(): a else b
+parse(s: &String) -> Int!
+    n := s.trim().to_int().ok_or("sayı değil: {s}")?
+    if n < 0: return fail("negatif")
     Ok(n)
-}
-fn apply(f: Fn(Int) -> Int, n: Int) -> Int { f(n) }
-macro square(x) { x * x }
-fn main() {
-    let p = Point { x: 3, y: -4 }
+apply(f: Fn(Int) -> Int, n: Int) -> Int = f(n)
+macro square(x) = x * x
+main()
+    p := Point(x: 3, y: -4)
     print(p)
-    print(p == Point { x: 3, y: -4 })
-    let shapes = [Shape.Circle(1.5), Shape.Rect(2.0, 3.5), Shape.Empty]
-    for s in shapes { print("{s} alan={s.area():.2} {s.twice()}") }
+    print(p == Point(x: 3, y: -4))
+    shapes := [Shape.Circle(1.5), Shape.Rect(2.0, 3.5), Shape.Empty]
+    for s in shapes: print("{s} alan={s.area():.2} {s.twice()}")
     var total = 0
-    for i in 1..=10 { if i % 2 == 0 { continue }; total += i }
+    for i in 1..=10
+        if i % 2 == 0: continue
+        total += i
     print(total)
     var words = "elma armut kiraz çilek".split(" ")
     words.sort()
     print(words)
-    let lens = words.iter().map(|w| w.char_count()).collect()
+    lens := words.iter().map(w => w.char_count()).collect()
     print("{lens} toplam {lens.iter().sum()} max {lens.iter().max()}")
     print(longest("kısa", "daha uzun"))
     print(parse(" 42 "))
     print(parse("abc"))
     print(parse("-5"))
     var m = Map.new()
-    for w in words { *m.get_or_insert(w.len(), || 0) += 1 }
+    for w in words: *m.get_or_insert(w.len(), () => 0) += 1
     m.insert(100, 7)
     print(m)
-    for (k, v) in m { write("{k}={v} ") }
+    for (k, v) in m: write("{k}={v} ")
     print("")
-    let a = Noisy { name: "a" }
-    let b = Noisy { name: "b" }
-    if total > 5 { drop(a) }
-    let k = 10
-    let add = |x| x + k
+    a := Noisy(name: "a")
+    b := Noisy(name: "b")
+    if total > 5: drop(a)
+    k := 10
+    add := x => x + k
     print(add(5))
-    print(apply(move |x| x * k, 7))
+    print(apply(move x => x * k, 7))
     print(square!(k + 1))
-    let list: List[dyn Area] = [Shape.Circle(1.0), Shape.Rect(1.0, 1.0)]
-    print(list.iter().map(|s| s.area()).sum())
-    let big = List.filled(0, 1000).iter().enumerate().map(|(i, _)| i * i).filter(|x| x % 3 == 0).take(5).collect()
+    list: List[dyn Area] = [Shape.Circle(1.0), Shape.Rect(1.0, 1.0)]
+    print(list.iter().map(s => s.area()).sum())
+    big := List.filled(0, 1000).iter().enumerate().map(((i, _)) => i * i).filter(x => x % 3 == 0).take(5).collect()
     print(big)
-    print("{255:>6}|{"x":<4}|{"orta":^10}|{7:0>3}|{1.0/3.0:.3}")
+    print("{255:>6}|{"x":<4}|{"orta":^10}|{7:0>3}|{1.0 / 3.0:.3}")
     print("{b.name} son")
     var o = Some(3)
-    while let Some(n) = o { print(n); o = if n > 0 { Some(n - 1) } else { None } }
+    while Some(n) := o
+        print(n)
+        o = if n > 0: Some(n - 1) else None
     print(("a", 1, 2.5, 'ç'))
-}

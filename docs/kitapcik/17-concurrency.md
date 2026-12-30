@@ -7,11 +7,10 @@ NeT'te veri yarışı içeren güvenli kod derlenmez. Kurallar 11. bölümdekile
 ```net
 use std.thread
 
-fn main() {
-    let sayilar = [1, 2, 3, 4]
-    let is = thread.spawn(move || sayilar.iter().sum())
+main()
+    sayilar := [1, 2, 3, 4]
+    is := thread.spawn(move () => sayilar.iter().sum())
     print(is.join())
-}
 ```
 ```çıktı
 10
@@ -22,10 +21,9 @@ fn main() {
 ```net-hata E0203
 use std.thread
 
-fn main() {
-    let l = [1]
-    thread.spawn(|| l.len()).join()
-}
+main()
+    l := [1]
+    thread.spawn(() => l.len()).join()
 ```
 
 ## Kapsam: ödünç alan iş parçacıkları
@@ -35,21 +33,18 @@ fn main() {
 ```net
 use std.thread
 
-fn main() {
+main()
     var l = [5, 3, 8, 1, 9, 2]
-    let ek = 10
-    thread.scope(|s| {
-        let (a, b) = (&mut l[0..6]).split_at_mut(3)
-        s.spawn(|| a.sort())
-        s.spawn(|| { for x in b { *x += ek } })
-    })
+    ek := 10
+    thread.scope(s =>
+        (a, b) := (~l[0..6]).split_at_mut(3)
+        s.spawn(() => a.sort())
+        s.spawn(() => for x in b: *x += ek))
     print(l)
-    let toplam = thread.scope(|s| {
-        let t = s.spawn(|| l.iter().sum())
-        t.join()
-    })
+    toplam := thread.scope(s =>
+        t := s.spawn(() => l.iter().sum())
+        t.join())
     print(toplam)
-}
 ```
 ```çıktı
 [3, 5, 8, 11, 19, 12]
@@ -61,13 +56,11 @@ fn main() {
 ```net-hata E0403
 use std.thread
 
-fn main() {
+main()
     var n = 0
-    thread.scope(|s| {
-        s.spawn(|| { n += 1 })
-        s.spawn(|| { n += 1 })
-    })
-}
+    thread.scope(s =>
+        s.spawn(() => n += 1)
+        s.spawn(() => n += 1))
 ```
 
 - Kapsam kapanışının **içinde** tanımlanan değişken ödünç verilemez, çünkü kapsamdan önce yok olur. Değişkeni dışarıda tanımlayın ya da `move` ile verin.
@@ -79,16 +72,15 @@ fn main() {
 ```net
 use std.thread
 
-fn asal(n: Int) -> Bool { n > 1 and (2..n).take_while(|i| i * i <= n).all(|i| n % i != 0) }
+asal(n: Int) -> Bool = n > 1 and (2..n).take_while(i => i * i <= n).all(i => n % i != 0)
 
-fn main() {
-    print((0..10000).par_iter().filter(|x| asal(*x)).count())
+main()
+    print((0..10000).par_iter().filter(x => asal(*x)).count())
     var l = [4, 1, 3]
-    l.par_each_mut(|x| { *x *= 2 })
+    l.par_each_mut(x => *x *= 2)
     l.par_sort()
     print(l)
-    print(l.par_iter().map(|x| "{x}").collect())
-}
+    print(l.par_iter().map(x => "{x}").collect())
 ```
 ```çıktı
 1229
@@ -104,16 +96,14 @@ fn main() {
 use std.thread
 use std.thread.Mutex
 
-fn main() {
-    let toplam = Shared.new(Mutex.new(0))
+main()
+    toplam := Shared.new(Mutex.new(0))
     var isler = []
-    for i in 1..=4 {
-        let toplam = toplam.clone()
-        isler.push(thread.spawn(move || { *toplam.lock() += i }))
-    }
-    for i in isler.into_iter() { i.join() }
+    for i in 1..=4
+        toplam := toplam.clone()
+        isler.push(thread.spawn(move () => *toplam.lock() += i))
+    for i in isler.into_iter(): i.join()
     print(*toplam.lock())
-}
 ```
 ```çıktı
 10
@@ -128,17 +118,15 @@ Basit sayaçlar için kilitsiz `thread.Atomic` vardır.
 ```net
 use std.thread
 
-fn main() {
-    let (gonder, al) = thread.channel()
-    for i in 0..3 {
-        let gonder = gonder.clone()
-        thread.spawn(move || gonder.send(i * i))
-    }
-    drop(gonder)            // tüm göndericiler kapanınca döngü biter
+main()
+    (gonder, al) := thread.channel()
+    for i in 0..3
+        gonder := gonder.clone()
+        thread.spawn(move () => gonder.send(i * i))
+    drop(gonder)  // tüm göndericiler kapanınca döngü biter
     var gelen = al.collect()
     gelen.sort()
     print(gelen)
-}
 ```
 ```çıktı
 [0, 1, 4]
@@ -151,17 +139,15 @@ fn main() {
 ```net
 use std.task
 
-async fn hazirla(ad: String, sure: Int) -> String {
+async hazirla(ad: String, sure: Int) -> String
     await task.sleep(sure)
     print("{ad} hazır")
     ad
-}
 
-async fn main() {
-    let l = await task.all([hazirla("çay", 40), hazirla("su", 5)])
+async main()
+    l := await task.all([hazirla("çay", 40), hazirla("su", 5)])
     print(l)
     print(await task.timeout(5, hazirla("yemek", 5000)))
-}
 ```
 ```çıktı
 su hazır
@@ -170,44 +156,40 @@ su hazır
 None
 ```
 
-- `async fn` çağrısı bir `Future` döndürür, `await` edilene kadar çalışmaz.
+- `async` fonksiyon çağrısı bir `Future` döndürür, `await` edilene kadar çalışmaz.
 - Normal fonksiyondan başlatmak için `task.run(...)` kullanın.
 - `task.all` ve `task.both` birlikte yürütür. `task.timeout` süre dolunca görevi iptal eder ve yerel değişkenlerini temizler.
 - `async` fonksiyonlar referans parametre alamaz, değeri ya da `Shared` verin.
 - `task.spawn(gorev)` görevi arka planda başlatır, `await t.join()` sonucunu verir. Ana görev bitince kalan görevler iptal edilir.
-- `await task.blocking(|| ...)` engelleyen işi (dosya okuma, uzun hesap) ayrı iş parçacığında yapar.
+- `await task.blocking(() => ...)` engelleyen işi (dosya okuma, uzun hesap) ayrı iş parçacığında yapar.
 
 ### Async ağ
 
 `net.AsyncListener` ve `net.AsyncConnection` binlerce bağlantıyı tek iş parçacığında bekleyebilir:
 
 ```net
-use std.{net, task}
-use std.net.{AsyncConnection, AsyncListener}
+use std.(net, task)
+use std.net.(AsyncConnection, AsyncListener)
 
-async fn yanki(c: AsyncConnection) -> ()! {
-    while let Some(satir) = await c.read_line()? { await c.write("{satir}!\n")? }
+async yanki(c: AsyncConnection) -> ()!
+    while Some(satir) := await c.read_line()?: await c.write("{satir}!\n")?
     Ok(())
-}
 
-async fn dinle(l: AsyncListener) -> ()! {
-    loop { task.spawn(yanki(await l.accept()?)) }
-}
+async dinle(l: AsyncListener) -> ()!
+    loop: task.spawn(yanki(await l.accept()?))
 
-async fn sor(port: Int, soz: String) -> String! {
-    let c = await AsyncConnection.open("127.0.0.1", port)?
+async sor(port: Int, soz: String) -> String!
+    c := await AsyncConnection.open("127.0.0.1", port)?
     await c.write("{soz}\n")?
     Ok(await c.read_line()?.unwrap_or("yanıt yok"))
-}
 
-async fn main() -> ()! {
-    let l = AsyncListener.bind("127.0.0.1", 0)?
-    let port = l.port()?
+async main() -> ()!
+    l := AsyncListener.bind("127.0.0.1", 0)?
+    port := l.port()?
     task.spawn(dinle(l))
-    let yanitlar = await task.all([sor(port, "selam"), sor(port, "merhaba")])
-    for y in yanitlar.into_iter() { print(y?) }
+    yanitlar := await task.all([sor(port, "selam"), sor(port, "merhaba")])
+    for y in yanitlar.into_iter(): print(y?)
     Ok(())
-}
 ```
 ```çıktı
 selam!

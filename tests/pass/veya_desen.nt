@@ -1,0 +1,48 @@
+// `|` ile birleştirilen desenlerde değişken bağlama.
+
+type Iz(ad: String)
+Iz: Drop
+    drop(~self) = print("- {.ad}")
+
+type Sekil: Clone, Show
+    Kare(Int)
+    Dik(Int, Int)
+    Ad(String)
+    Takma(Int, String)
+    Bos
+
+olcu(s: &Sekil) -> Int = when s
+    Kare(a) | Dik(a, _) if *a > 100 -> 100
+    Kare(a) | Dik(a, _) | Takma(a, _) -> *a
+    Ad(_) | Bos -> 0
+
+isim(s: Sekil) -> String = when s
+    Ad(n) | Takma(_, n) -> n
+    _ -> "yok"
+
+type Kutu = A(Iz, Iz) | B(Iz) | C
+
+birak(k: Kutu) = when k
+    A(x, _) | B(x) -> print("var {x.ad}")
+    C -> print("boş")
+
+artir(s: ~Sekil) = if Kare(a) | Dik(_, a) | Takma(a, _) := s: *a += 1
+
+cift(p: (Int?, Int?)) -> Int
+    ((Some(x), _) | (None, Some(x))) := p else return -1
+    x
+
+ic(x: Result[(Int, Int), Int]) -> Int = when x
+    Ok((0, n) | (n, 0)) | Err(n) -> n
+    Ok((a, b)) -> a * b
+
+main()
+    for s in [Sekil.Kare(3), Sekil.Kare(300), Sekil.Dik(4, 5), Sekil.Ad("x"), Sekil.Takma(7, "t"), Sekil.Bos]
+        var t = s.clone()
+        artir(~t)
+        print("{olcu(&s)} {t} {isim(s.clone())}")
+    birak(Kutu.A(Iz(ad: "bir"), Iz(ad: "iki")))
+    birak(Kutu.B(Iz(ad: "üç")))
+    birak(Kutu.C)
+    print("{cift((Some(1), Some(2)))} {cift((None, Some(2)))} {cift((None, None))}")
+    print("{ic(Ok((0, 5)))} {ic(Ok((6, 0)))} {ic(Err(7))} {ic(Ok((2, 4)))}")

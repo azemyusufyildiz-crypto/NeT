@@ -8,402 +8,402 @@ Bu bölüm standart kütüphane kaynağından üretilmiştir (`docs/uret.sh`). `
 
 Metne dönüştürme. `print` ve metin içi `{x}` bunu kullanır.
 
-- `fn show(&self, out: &mut String)`
-- `fn debug(&self, out: &mut String)` — Koleksiyon içinde gösterim (metinler tırnaklı yazılır).
+- `show(self, out: ~String)`
+- `debug(self, out: ~String)` — Koleksiyon içinde gösterim (metinler tırnaklı yazılır).
 
 ### trait `Eq`
 
-- `fn eq(&self, other: &Self) -> Bool`
+- `eq(self, other: &Self) -> Bool`
 
 ### trait `Ord`
 
 Sıralama: negatif küçük, sıfır eşit, pozitif büyük.
 
-- `fn cmp(&self, other: &Self) -> Int`
+- `cmp(self, other: &Self) -> Int`
 
 ### trait `Clone`
 
-- `fn clone(&self) -> Self`
+- `clone(self) -> Self`
 
 ### trait `Hash`
 
-- `fn hash(&self) -> U64`
+- `hash(self) -> U64`
 
 ### trait `Default`
 
-- `fn default() -> Self`
+- `default() -> Self`
 
 ### trait `Drop`
 
 Değer kapsamdan çıkarken çağrılır.
 
-- `fn drop(&mut self)`
+- `drop(~self)`
 
 ### trait `Add`
 
-- `fn add(&self, other: &Self) -> Self`
+- `add(self, other: &Self) -> Self`
 
 ### trait `Sub`
 
-- `fn sub(&self, other: &Self) -> Self`
+- `sub(self, other: &Self) -> Self`
 
 ### trait `Mul`
 
-- `fn mul(&self, other: &Self) -> Self`
+- `mul(self, other: &Self) -> Self`
 
 ### trait `Div`
 
-- `fn div(&self, other: &Self) -> Self`
+- `div(self, other: &Self) -> Self`
 
 ### trait `Rem`
 
-- `fn rem(&self, other: &Self) -> Self`
+- `rem(self, other: &Self) -> Self`
 
 ### trait `Neg`
 
-- `fn neg(&self) -> Self`
+- `neg(self) -> Self`
 
 ### trait `Deref[T]`
 
-- `fn deref(&self) -> &T`
+- `deref(self) -> &T`
 
 ### trait `DerefMut[T]`
 
-- `fn deref_mut(&mut self) -> &mut T`
+- `deref_mut(~self) -> ~T`
 
 ### trait `Index[K, V]`
 
-- `fn index(&self, key: K) -> &V from self`
+- `index(self, key: K) -> &V from self`
 
 ### trait `IndexMut[K, V]`
 
-- `fn index_mut(&mut self, key: K) -> &mut V from self`
+- `index_mut(~self, key: K) -> ~V from self`
 
-### enum `Option[T]`
+### type `Option[T]`
 
 Olmayabilecek bir değer. `T?` olarak yazılır.
 
 Varyantlar: `None`, `Some(T)`
 
-- `fn is_some(&self) -> Bool`
-- `fn is_none(&self) -> Bool`
-- `fn unwrap(self) -> T` — İçteki değeri verir; None ise panikler.
-- `fn expect(self, message: &String) -> T`
-- `fn unwrap_or(self, other: T) -> T`
-- `fn unwrap_or_else[F: FnOnce() -> T](self, f: F) -> T`
-- `fn map[U, F: FnOnce(T) -> U](self, f: F) -> U?`
-- `fn and_then[U, F: FnOnce(T) -> U?](self, f: F) -> U?`
-- `fn otherwise(self, other: T?) -> T?`
-- `fn filter[F: FnOnce(&T) -> Bool](self, f: F) -> T?`
-- `fn ok_or(self, message: &String) -> Result[T, Error]` — None'ı verilen iletiyle hataya çevirir.
-- `fn as_ref(&self) -> &T?` — İçerideki değere ödünç erişim.
-- `fn as_mut(&mut self) -> &mut T?`
-- `fn take(&mut self) -> T?` — Değeri alır, yerine None bırakır.
-- `fn cloned(self) -> T?`
+- `is_some(self) -> Bool`
+- `is_none(self) -> Bool`
+- `unwrap(move self) -> T` — İçteki değeri verir; None ise panikler.
+- `expect(move self, message: &String) -> T`
+- `unwrap_or(move self, other: T) -> T`
+- `unwrap_or_else[F: FnOnce() -> T](move self, f: F) -> T`
+- `map[U, F: FnOnce(T) -> U](move self, f: F) -> U?`
+- `and_then[U, F: FnOnce(T) -> U?](move self, f: F) -> U?`
+- `otherwise(move self, other: T?) -> T?`
+- `filter[F: FnOnce(&T) -> Bool](move self, f: F) -> T?`
+- `ok_or(move self, message: &String) -> Result[T, Error]` — None'ı verilen iletiyle hataya çevirir.
+- `as_ref(self) -> &T?` — İçerideki değere ödünç erişim.
+- `as_mut(~self) -> ~T?`
+- `take(~self) -> T?` — Değeri alır, yerine None bırakır.
+- `cloned(move self) -> T?`
 
 Uyguladığı trait'ler: Clone, Default, Eq, Hash, Ord, Show, ToJson
 
-### enum `Result[T, E]`
+### type `Result[T, E]`
 
 Başarı ya da hata. `T!`, `Result[T, Error]` demektir.
 
 Varyantlar: `Ok(T)`, `Err(E)`
 
-- `fn is_ok(&self) -> Bool`
-- `fn is_err(&self) -> Bool`
-- `fn ok(self) -> T?`
-- `fn err(self) -> E?`
-- `fn unwrap_or(self, other: T) -> T`
-- `fn map[U, F: FnOnce(T) -> U](self, f: F) -> Result[U, E]`
-- `fn map_err[G, F: FnOnce(E) -> G](self, f: F) -> Result[T, G]`
-- `fn and_then[U, F: FnOnce(T) -> Result[U, E]](self, f: F) -> Result[U, E]`
-- `fn unwrap(self) -> T` — İçteki değeri verir; hata ise iletisiyle panikler.
-- `fn expect(self, message: &String) -> T`
-- `fn context(self, message: &String) -> Result[T, Error]` — Hatanın önüne açıklama ekler.
+- `is_ok(self) -> Bool`
+- `is_err(self) -> Bool`
+- `ok(move self) -> T?`
+- `err(move self) -> E?`
+- `unwrap_or(move self, other: T) -> T`
+- `map[U, F: FnOnce(T) -> U](move self, f: F) -> Result[U, E]`
+- `map_err[G, F: FnOnce(E) -> G](move self, f: F) -> Result[T, G]`
+- `and_then[U, F: FnOnce(T) -> Result[U, E]](move self, f: F) -> Result[U, E]`
+- `unwrap(move self) -> T` — İçteki değeri verir; hata ise iletisiyle panikler.
+- `expect(move self, message: &String) -> T`
+- `context(move self, message: &String) -> Result[T, Error]` — Hatanın önüne açıklama ekler.
 
 Uyguladığı trait'ler: Clone, Eq, Show
 
-### struct `Error`
+### type `Error`
 
 Genel amaçlı hata tipi: bir ileti taşır.
 
 Alanlar: `message: String`
 
-- `fn new(message: &String) -> Error`
+- `new(message: &String) -> Error`
 
 Uyguladığı trait'ler: Clone, Eq, Show
 
-### struct `String`
+### type `String`
 
 UTF-8 metin. Sabitler bellek ayırmaz (cap = 0); ilk değişiklikte kopyalanır.
 
-- `fn new() -> String`
-- `fn with_capacity(n: Int) -> String`
-- `fn len(&self) -> Int` — Bayt cinsinden uzunluk. Karakter sayısı için `char_count`.
-- `fn is_empty(&self) -> Bool`
-- `fn char_count(&self) -> Int`
-- `fn push(&mut self, other: &String)` — Sonuna metin ekler.
-- `fn push_char(&mut self, c: Char)`
-- `fn clear(&mut self)`
-- `fn as_ptr(&self) -> *Byte` — Ham baytların adresi (FFI için); metin yaşadığı sürece geçerlidir.
-- `fn byte_at(&self, i: Int) -> Byte?` — Bayt; sınır dışındaysa None.
-- `fn bytes(&self) -> List[Byte]`
-- `fn from_bytes(b: &List[Byte]) -> Result[String, Error]` — Baytlardan metin; geçerli UTF-8 değilse hata.
-- `fn slice(&self, start: Int, end: Int) -> String` — [start, end) bayt aralığının kopyası.
-- `fn as_view(&self) -> StringView` — Tümünün kopyasız görünümü.
-- `fn chars(&self) -> Chars`
-- `fn iter(&self) -> Chars`
-- `fn find(&self, p: &String) -> Int?` — İlk geçtiği yerin bayt konumu.
-- `fn find_from(&self, p: &String, start: Int) -> Int?`
-- `fn contains(&self, p: &String) -> Bool`
-- `fn starts_with(&self, p: &String) -> Bool`
-- `fn ends_with(&self, p: &String) -> Bool`
-- `fn replace(&self, from: &String, to: &String) -> String`
-- `fn split(&self, sep: &String) -> List[String]` — Ayraçla böler. Boş ayraç karakterlere böler.
-- `fn split_once(&self, sep: &String) -> (String, String)?` — İlk ayraçtan ikiye böler.
-- `fn lines(&self) -> List[String]`
-- `fn words(&self) -> List[String]` — Boşluklarla ayrılmış sözcükler.
-- `fn trim(&self) -> String`
-- `fn trim_start(&self) -> String`
-- `fn trim_end(&self) -> String`
-- `fn trim_view(&self) -> StringView`
-- `fn split_views(&self, sep: &String) -> SplitViews`
-- `fn line_views(&self) -> LineViews`
-- `fn word_views(&self) -> WordViews`
-- `fn to_upper(&self) -> String`
-- `fn to_lower(&self) -> String`
-- `fn repeat(&self, n: Int) -> String`
-- `fn reversed(&self) -> String`
-- `fn to_int(&self) -> Int?` — Onluk tamsayı; geçersizse ya da taşarsa None.
-- `fn to_float(&self) -> Float?`
+- `new() -> String`
+- `with_capacity(n: Int) -> String`
+- `len(self) -> Int` — Bayt cinsinden uzunluk. Karakter sayısı için `char_count`.
+- `is_empty(self) -> Bool`
+- `char_count(self) -> Int`
+- `push(~self, other: &String)` — Sonuna metin ekler.
+- `push_char(~self, c: Char)`
+- `clear(~self)`
+- `as_ptr(self) -> *Byte` — Ham baytların adresi (FFI için); metin yaşadığı sürece geçerlidir.
+- `byte_at(self, i: Int) -> Byte?` — Bayt; sınır dışındaysa None.
+- `bytes(self) -> List[Byte]`
+- `from_bytes(b: &List[Byte]) -> Result[String, Error]` — Baytlardan metin; geçerli UTF-8 değilse hata.
+- `slice(self, start: Int, end: Int) -> String` — [start, end) bayt aralığının kopyası.
+- `as_view(self) -> StringView` — Tümünün kopyasız görünümü.
+- `chars(self) -> Chars`
+- `iter(self) -> Chars`
+- `find(self, p: &String) -> Int?` — İlk geçtiği yerin bayt konumu.
+- `find_from(self, p: &String, start: Int) -> Int?`
+- `contains(self, p: &String) -> Bool`
+- `starts_with(self, p: &String) -> Bool`
+- `ends_with(self, p: &String) -> Bool`
+- `replace(self, from: &String, to: &String) -> String`
+- `split(self, sep: &String) -> List[String]` — Ayraçla böler. Boş ayraç karakterlere böler.
+- `split_once(self, sep: &String) -> (String, String)?` — İlk ayraçtan ikiye böler.
+- `lines(self) -> List[String]`
+- `words(self) -> List[String]` — Boşluklarla ayrılmış sözcükler.
+- `trim(self) -> String`
+- `trim_start(self) -> String`
+- `trim_end(self) -> String`
+- `trim_view(self) -> StringView`
+- `split_views(self, sep: &String) -> SplitViews`
+- `line_views(self) -> LineViews`
+- `word_views(self) -> WordViews`
+- `to_upper(self) -> String`
+- `to_lower(self) -> String`
+- `repeat(self, n: Int) -> String`
+- `reversed(self) -> String`
+- `to_int(self) -> Int?` — Onluk tamsayı; geçersizse ya da taşarsa None.
+- `to_float(self) -> Float?`
 
 Uyguladığı trait'ler: Add, Clone, Default, Drop, Eq, Hash, Ord, Show, ToJson
 
-### struct `StringView`
+### type `StringView`
 
 Bir metnin kopyasız parçası: `s[a..b]`, `s.trim_view()`. `&String` beklenen her yerde kullanılabilir; saklamak için `to_string()`. İlk üç alanın yerleşimi `String` ile aynı olmalıdır.
 
-- `fn to_string(self) -> String` — Sahipli kopya.
-- `fn as_view(self) -> StringView`
-- `fn trim_view(self) -> StringView`
-- `fn split_views(self, sep: &String) -> SplitViews from self` — Ayraçla böler. Boş ayraç karakterlere böler.
-- `fn line_views(self) -> LineViews`
-- `fn word_views(self) -> WordViews` — Boşluklarla ayrılmış sözcükler.
+- `to_string(move self) -> String` — Sahipli kopya.
+- `as_view(move self) -> StringView`
+- `trim_view(move self) -> StringView`
+- `split_views(move self, sep: &String) -> SplitViews from self` — Ayraçla böler. Boş ayraç karakterlere böler.
+- `line_views(move self) -> LineViews`
+- `word_views(move self) -> WordViews` — Boşluklarla ayrılmış sözcükler.
 
 Uyguladığı trait'ler: Deref, Eq, Hash, Ord, Show
 
-### struct `SplitViews`
+### type `SplitViews`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `LineViews`
+### type `LineViews`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `WordViews`
+### type `WordViews`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `Chars`
+### type `Chars`
 
 Metnin karakterleri üzerinde yineleyici.
 
-- `fn position(&self) -> Int`
+- `position(self) -> Int`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `List[T]`
+### type `List[T]`
 
 Heap'te büyüyebilen dizi.
 
-- `fn new() -> List[T]`
-- `fn with_capacity(n: Int) -> List[T]`
-- `fn len(&self) -> Int`
-- `fn is_empty(&self) -> Bool`
-- `fn capacity(&self) -> Int`
-- `fn reserve(&mut self, extra: Int)`
-- `fn push(&mut self, value: T)`
-- `fn pop(&mut self) -> T?` — Son elemanı çıkarır.
-- `fn get(&self, i: Int) -> &T?`
-- `fn get_mut(&mut self, i: Int) -> &mut T?`
-- `fn first(&self) -> &T?`
-- `fn last(&self) -> &T?`
-- `fn insert(&mut self, i: Int, value: T)`
-- `fn remove(&mut self, i: Int) -> T`
-- `fn swap_remove(&mut self, i: Int) -> T` — Son elemanı araya koyarak O(1) siler; sıra bozulur.
-- `fn swap(&mut self, i: Int, j: Int)`
-- `fn truncate(&mut self, n: Int)`
-- `fn clear(&mut self)`
-- `fn reverse(&mut self)`
-- `fn append(&mut self, other: List[T])` — Diğer listenin elemanlarını sona taşır.
-- `fn retain[F: Fn(&T) -> Bool](&mut self, f: F)` — Koşulu sağlamayanları siler.
-- `fn iter(&self) -> ListIter[T]`
-- `fn iter_mut(&mut self) -> ListIterMut[T]`
-- `fn into_iter(self) -> ListInto[T]` — Listeyi tüketir, elemanları sahipliğiyle verir.
-- `fn as_slice(&self) -> &[T]` — Tüm liste üzerinde dilim. `&[T]` beklenen yerde kendiliğinden alınır.
-- `fn as_slice_mut(&mut self) -> &mut [T]`
-- `fn sort_by[F: Fn(&T, &T) -> Int](&mut self, f: F)` — Kararlı sıralama (birleştirmeli); `f` negatifse a önce gelir.
-- `fn sort_by_key[K: Ord, F: Fn(&T) -> K](&mut self, f: F)` — Verilen anahtara göre küçükten büyüğe sıralar.
-- `fn sort(&mut self)`
-- `fn binary_search(&self, x: &T) -> Int?` — Sıralı listede arama.
-- `fn contains(&self, x: &T) -> Bool`
-- `fn index_of(&self, x: &T) -> Int?`
-- `fn filled(value: T, n: Int) -> List[T]` — Aynı değerden n tane.
-- `fn slice(&self, start: Int, end: Int) -> List[T]` — [start, end) aralığının kopyası.
-- `fn join(&self, sep: &String) -> String` — Elemanları araya `sep` koyarak birleştirir.
-- `fn par_iter(&self) -> ParSlice[T]`
-- `fn par_each_mut[F: Fn(&mut T) -> () + Copy + SendRef](&mut self, f: F)`
-- `fn par_sort_by[F: Fn(&T, &T) -> Int + Copy + SendRef](&mut self, f: F)`
-- `fn par_sort(&mut self)`
+- `new() -> List[T]`
+- `with_capacity(n: Int) -> List[T]`
+- `len(self) -> Int`
+- `is_empty(self) -> Bool`
+- `capacity(self) -> Int`
+- `reserve(~self, extra: Int)`
+- `push(~self, value: T)`
+- `pop(~self) -> T?` — Son elemanı çıkarır.
+- `get(self, i: Int) -> &T?`
+- `get_mut(~self, i: Int) -> ~T?`
+- `first(self) -> &T?`
+- `last(self) -> &T?`
+- `insert(~self, i: Int, value: T)`
+- `remove(~self, i: Int) -> T`
+- `swap_remove(~self, i: Int) -> T` — Son elemanı araya koyarak O(1) siler; sıra bozulur.
+- `swap(~self, i: Int, j: Int)`
+- `truncate(~self, n: Int)`
+- `clear(~self)`
+- `reverse(~self)`
+- `append(~self, other: List[T])` — Diğer listenin elemanlarını sona taşır.
+- `retain[F: Fn(&T) -> Bool](~self, f: F)` — Koşulu sağlamayanları siler.
+- `iter(self) -> ListIter[T]`
+- `iter_mut(~self) -> ListIterMut[T]`
+- `into_iter(move self) -> ListInto[T]` — Listeyi tüketir, elemanları sahipliğiyle verir.
+- `as_slice(self) -> &[T]` — Tüm liste üzerinde dilim. `&[T]` beklenen yerde kendiliğinden alınır.
+- `as_slice_mut(~self) -> ~[T]`
+- `sort_by[F: Fn(&T, &T) -> Int](~self, f: F)` — Kararlı sıralama (birleştirmeli); `f` negatifse a önce gelir.
+- `sort_by_key[K: Ord, F: Fn(&T) -> K](~self, f: F)` — Verilen anahtara göre küçükten büyüğe sıralar.
+- `sort(~self)`
+- `binary_search(self, x: &T) -> Int?` — Sıralı listede arama.
+- `contains(self, x: &T) -> Bool`
+- `index_of(self, x: &T) -> Int?`
+- `filled(value: T, n: Int) -> List[T]` — Aynı değerden n tane.
+- `slice(self, start: Int, end: Int) -> List[T]` — [start, end) aralığının kopyası.
+- `join(self, sep: &String) -> String` — Elemanları araya `sep` koyarak birleştirir.
+- `par_iter(self) -> ParSlice[T]`
+- `par_each_mut[F: Fn(~T) -> () + Copy + SendRef](~self, f: F)`
+- `par_sort_by[F: Fn(&T, &T) -> Int + Copy + SendRef](~self, f: F)`
+- `par_sort(~self)`
 
 Uyguladığı trait'ler: Clone, Default, Drop, Eq, Hash, Index, IndexMut, Ord, Show, ToJson
 
-### struct `ListIter[T]`
+### type `ListIter[T]`
 
-- `fn rev(self) -> ListRev[T]` — Sondan başa yineler.
-
-Uyguladığı trait'ler: Iterator
-
-### struct `ListRev[T]`
+- `rev(move self) -> ListRev[T]` — Sondan başa yineler.
 
 Uyguladığı trait'ler: Iterator
 
-### struct `ListIterMut[T]`
+### type `ListRev[T]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `ListInto[T]`
+### type `ListIterMut[T]`
+
+Uyguladığı trait'ler: Iterator
+
+### type `ListInto[T]`
 
 Uyguladığı trait'ler: Drop, Iterator
 
-### struct `Slice[T]`
+### type `Slice[T]`
 
 Ardışık elemanlara ödünç bakış: `&[T]`. Kopyalamaz; `l[a..b]` ile alınır.
 
-- `fn len(self) -> Int`
-- `fn is_empty(self) -> Bool`
-- `fn view(self, start: Int, end: Int) -> &[T]` — [start, end) aralığı; `s[start..end]` ile aynıdır.
-- `fn get(self, i: Int) -> &T?`
-- `fn first(self) -> &T?`
-- `fn last(self) -> &T?`
-- `fn iter(self) -> SliceIter[T]`
-- `fn split_at(self, i: Int) -> (&[T], &[T])` — İkiye böler: [0, i) ve [i, len).
-- `fn chunks(self, n: Int) -> SliceChunks[T]` — Art arda n'lik parçalar; sonuncusu kısa olabilir.
-- `fn windows(self, n: Int) -> SliceWindows[T]` — Birer kayan n'lik pencereler.
-- `fn to_list(self) -> List[T]` — Elemanları kopyalayarak sahipli liste kurar.
-- `fn contains(self, x: &T) -> Bool`
-- `fn index_of(self, x: &T) -> Int?`
-- `fn starts_with(self, p: &[T]) -> Bool`
-- `fn binary_search(self, x: &T) -> Int?` — Sıralı dilimde arama.
-- `fn join(self, sep: &String) -> String`
-- `fn par_iter(self) -> ParSlice[T]`
+- `len(move self) -> Int`
+- `is_empty(move self) -> Bool`
+- `view(move self, start: Int, end: Int) -> &[T]` — [start, end) aralığı; `s[start..end]` ile aynıdır.
+- `get(move self, i: Int) -> &T?`
+- `first(move self) -> &T?`
+- `last(move self) -> &T?`
+- `iter(move self) -> SliceIter[T]`
+- `split_at(move self, i: Int) -> (&[T], &[T])` — İkiye böler: [0, i) ve [i, len).
+- `chunks(move self, n: Int) -> SliceChunks[T]` — Art arda n'lik parçalar; sonuncusu kısa olabilir.
+- `windows(move self, n: Int) -> SliceWindows[T]` — Birer kayan n'lik pencereler.
+- `to_list(move self) -> List[T]` — Elemanları kopyalayarak sahipli liste kurar.
+- `contains(move self, x: &T) -> Bool`
+- `index_of(move self, x: &T) -> Int?`
+- `starts_with(move self, p: &[T]) -> Bool`
+- `binary_search(move self, x: &T) -> Int?` — Sıralı dilimde arama.
+- `join(move self, sep: &String) -> String`
+- `par_iter(move self) -> ParSlice[T]`
 
 Uyguladığı trait'ler: Clone, Eq, Show
 
-### struct `SliceMut[T]`
+### type `SliceMut[T]`
 
-Değiştirilebilir bakış: `&mut [T]`. `&mut l[a..b]` ile alınır.
+Değiştirilebilir bakış: `~[T]`. `~l[a..b]` ile alınır.
 
-- `fn as_slice(&self) -> &[T]` — Salt okunur bakış; `&[T]` beklenen yerde kendiliğinden alınır.
-- `fn freeze(self) -> &[T]` — Değiştirme hakkını bırakıp salt okunur dilime çevirir.
-- `fn view_mut(self, start: Int, end: Int) -> &mut [T]`
-- `fn get_mut(self, i: Int) -> &mut T?`
-- `fn iter_mut(self) -> SliceIterMut[T]`
-- `fn split_at_mut(self, i: Int) -> (&mut [T], &mut [T])` — Örtüşmeyen iki parça: [0, i) ve [i, len).
-- `fn swap(self, i: Int, j: Int)`
-- `fn reverse(self)`
-- `fn sort_by[F: Fn(&T, &T) -> Int](self, f: F)` — Kararlı sıralama (birleştirmeli); `f` negatifse a önce gelir.
-- `fn sort_by_key[K: Ord, F: Fn(&T) -> K](self, f: F)` — Verilen anahtara göre küçükten büyüğe sıralar.
-- `fn sort(self)`
-- `fn fill(self, value: &T)`
-- `fn par_each_mut[F: Fn(&mut T) -> () + Copy + SendRef](self, f: F)` — Her elemanı paralel olarak yerinde değiştirir.
-- `fn par_sort_by[F: Fn(&T, &T) -> Int + Copy + SendRef](self, f: F)` — Kararlı paralel sıralama.
-- `fn par_sort(self)`
+- `as_slice(self) -> &[T]` — Salt okunur bakış; `&[T]` beklenen yerde kendiliğinden alınır.
+- `freeze(move self) -> &[T]` — Değiştirme hakkını bırakıp salt okunur dilime çevirir.
+- `view_mut(move self, start: Int, end: Int) -> ~[T]`
+- `get_mut(move self, i: Int) -> ~T?`
+- `iter_mut(move self) -> SliceIterMut[T]`
+- `split_at_mut(move self, i: Int) -> (~[T], ~[T])` — Örtüşmeyen iki parça: [0, i) ve [i, len).
+- `swap(move self, i: Int, j: Int)`
+- `reverse(move self)`
+- `sort_by[F: Fn(&T, &T) -> Int](move self, f: F)` — Kararlı sıralama (birleştirmeli); `f` negatifse a önce gelir.
+- `sort_by_key[K: Ord, F: Fn(&T) -> K](move self, f: F)` — Verilen anahtara göre küçükten büyüğe sıralar.
+- `sort(move self)`
+- `fill(move self, value: &T)`
+- `par_each_mut[F: Fn(~T) -> () + Copy + SendRef](move self, f: F)` — Her elemanı paralel olarak yerinde değiştirir.
+- `par_sort_by[F: Fn(&T, &T) -> Int + Copy + SendRef](move self, f: F)` — Kararlı paralel sıralama.
+- `par_sort(move self)`
 
 Uyguladığı trait'ler: Show
 
-### struct `SliceIter[T]`
+### type `SliceIter[T]`
 
-- `fn rev(self) -> SliceRev[T]` — Sondan başa yineler.
-
-Uyguladığı trait'ler: Iterator
-
-### struct `SliceRev[T]`
+- `rev(move self) -> SliceRev[T]` — Sondan başa yineler.
 
 Uyguladığı trait'ler: Iterator
 
-### struct `SliceIterMut[T]`
+### type `SliceRev[T]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `SliceChunks[T]`
+### type `SliceIterMut[T]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `SliceWindows[T]`
+### type `SliceChunks[T]`
+
+Uyguladığı trait'ler: Iterator
+
+### type `SliceWindows[T]`
 
 Uyguladığı trait'ler: Iterator
 
 ### trait `Iterator[T]`
 
-- `fn next(&mut self) -> T?` — Sıradaki eleman; bitince None.
-- `fn map[U, F: Fn(T) -> U](self, f: F) -> Mapped[Self, F]`
-- `fn filter[F: Fn(&T) -> Bool](self, f: F) -> Filtered[Self, F]`
-- `fn flat_map[U, J: Iterator[U], F: Fn(T) -> J](self, f: F) -> FlatMapped[Self, J, F]` — Her elemanı yineleyiciye çevirip art arda ekler.
-- `fn enumerate(self) -> Enumerated[Self]`
-- `fn zip[U, J: Iterator[U]](self, other: J) -> Zipped[Self, J]`
-- `fn chain[J: Iterator[T]](self, other: J) -> Chained[Self, J]`
-- `fn take(self, n: Int) -> Taken[Self]`
-- `fn skip(self, n: Int) -> Skipped[Self]`
-- `fn take_while[F: Fn(&T) -> Bool](self, f: F) -> TakenWhile[Self, F]`
-- `fn step_by(self, n: Int) -> Stepped[Self]`
-- `fn fold[A, F: Fn(A, T) -> A](self, init: A, f: F) -> A`
-- `fn for_each[F: Fn(T) -> ()](self, f: F)`
-- `fn count(self) -> Int`
-- `fn any[F: Fn(T) -> Bool](self, f: F) -> Bool`
-- `fn all[F: Fn(T) -> Bool](self, f: F) -> Bool`
-- `fn find[F: Fn(&T) -> Bool](self, f: F) -> T?`
-- `fn position[F: Fn(T) -> Bool](self, f: F) -> Int?`
-- `fn last(self) -> T?`
-- `fn collect(self) -> List[T]` — Tüm elemanları listeye toplar.
+- `next(~self) -> T?` — Sıradaki eleman; bitince None.
+- `map[U, F: Fn(T) -> U](move self, f: F) -> Mapped[Self, F]`
+- `filter[F: Fn(&T) -> Bool](move self, f: F) -> Filtered[Self, F]`
+- `flat_map[U, J: Iterator[U], F: Fn(T) -> J](move self, f: F) -> FlatMapped[Self, J, F]` — Her elemanı yineleyiciye çevirip art arda ekler.
+- `enumerate(move self) -> Enumerated[Self]`
+- `zip[U, J: Iterator[U]](move self, other: J) -> Zipped[Self, J]`
+- `chain[J: Iterator[T]](move self, other: J) -> Chained[Self, J]`
+- `take(move self, n: Int) -> Taken[Self]`
+- `skip(move self, n: Int) -> Skipped[Self]`
+- `take_while[F: Fn(&T) -> Bool](move self, f: F) -> TakenWhile[Self, F]`
+- `step_by(move self, n: Int) -> Stepped[Self]`
+- `fold[A, F: Fn(A, T) -> A](move self, init: A, f: F) -> A`
+- `for_each[F: Fn(T) -> ()](move self, f: F)`
+- `count(move self) -> Int`
+- `any[F: Fn(T) -> Bool](move self, f: F) -> Bool`
+- `all[F: Fn(T) -> Bool](move self, f: F) -> Bool`
+- `find[F: Fn(&T) -> Bool](move self, f: F) -> T?`
+- `position[F: Fn(T) -> Bool](move self, f: F) -> Int?`
+- `last(move self) -> T?`
+- `collect(move self) -> List[T]` — Tüm elemanları listeye toplar.
 
-### struct `Mapped[I, F]`
-
-Uyguladığı trait'ler: Iterator
-
-### struct `Filtered[I, F]`
+### type `Mapped[I, F]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `FlatMapped[I, J, F]`
+### type `Filtered[I, F]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `Enumerated[I]`
+### type `FlatMapped[I, J, F]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `Zipped[I, J]`
+### type `Enumerated[I]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `Chained[I, J]`
+### type `Zipped[I, J]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `Taken[I]`
+### type `Chained[I, J]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `Skipped[I]`
+### type `Taken[I]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `TakenWhile[I, F]`
+### type `Skipped[I]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `Stepped[I]`
+### type `TakenWhile[I, F]`
+
+Uyguladığı trait'ler: Iterator
+
+### type `Stepped[I]`
 
 Uyguladığı trait'ler: Iterator
 
@@ -411,139 +411,139 @@ Uyguladığı trait'ler: Iterator
 
 `sum` için: elemanın toplam tipine nasıl eklendiği.
 
-- `fn zero() -> N`
-- `fn add_to(self, acc: N) -> N`
+- `zero() -> N`
+- `add_to(move self, acc: N) -> N`
 
 ### trait `SumIter[N]`
 
-- `fn sum(self) -> N`
+- `sum(move self) -> N`
 
 ### trait `OrdIter[T]`
 
-- `fn min(self) -> T?`
-- `fn max(self) -> T?`
-- `fn sorted(self) -> List[T]`
+- `min(move self) -> T?`
+- `max(move self) -> T?`
+- `sorted(move self) -> List[T]`
 
 ### trait `ShowIter`
 
-- `fn join(self, sep: &String) -> String`
-- `fn collect_string(self) -> String` — Ayraçsız birleştirme.
+- `join(move self, sep: &String) -> String`
+- `collect_string(move self) -> String` — Ayraçsız birleştirme.
 
 ### trait `SetIter[T]`
 
-- `fn to_set(self) -> Set[T]`
+- `to_set(move self) -> Set[T]`
 
 ### trait `MapIter[K, V]`
 
-- `fn to_map(self) -> Map[K, V]`
+- `to_map(move self) -> Map[K, V]`
 
-### struct `Range`
+### type `Range`
 
 `a..b`: b hariç.
 
 Alanlar: `start: Int`, `end: Int`
 
-- `fn contains(&self, x: Int) -> Bool`
-- `fn rev(self) -> RangeRev`
-- `fn par_iter(self) -> ParRange`
+- `contains(self, x: Int) -> Bool`
+- `rev(move self) -> RangeRev`
+- `par_iter(move self) -> ParRange`
 
 Uyguladığı trait'ler: Clone, Eq, Iterator
 
-### struct `RangeInclusive`
+### type `RangeInclusive`
 
 `a..=b`: b dahil.
 
 Alanlar: `start: Int`, `end: Int`
 
-- `fn contains(&self, x: Int) -> Bool`
-- `fn rev(self) -> RangeRev`
-- `fn par_iter(self) -> ParRange`
+- `contains(self, x: Int) -> Bool`
+- `rev(move self) -> RangeRev`
+- `par_iter(move self) -> ParRange`
 
 Uyguladığı trait'ler: Clone, Iterator
 
-### struct `RangeRev`
+### type `RangeRev`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `Map[K, V]`
+### type `Map[K, V]`
 
 Karma tablo. Yineleme sırası eklenme sırasıdır (silme sırayı bozabilir).
 
-- `fn new() -> Map[K, V]` — Tohum rastgeledir: dışarıdan gelen anahtarlarla bilerek çakışma üretmek zorlaşır.
-- `fn len(&self) -> Int`
-- `fn is_empty(&self) -> Bool`
-- `fn iter(&self) -> MapIterator[K, V]`
-- `fn iter_mut(&mut self) -> MapIterMut[K, V]`
-- `fn into_iter(self) -> MapInto[K, V]`
-- `fn keys(&self) -> MapKeys[K, V]`
-- `fn values(&self) -> MapValues[K, V]`
-- `fn clear(&mut self)`
-- `fn insert(&mut self, key: K, value: V) -> V?` — Ekler ya da günceller; önceki değeri döndürür.
-- `fn get(&self, key: &K) -> &V? from self`
-- `fn get_mut(&mut self, key: &K) -> &mut V? from self`
-- `fn contains(&self, key: &K) -> Bool`
-- `fn remove(&mut self, key: &K) -> V?`
-- `fn get_or_insert[F: FnOnce() -> V](&mut self, key: K, f: F) -> &mut V from self` — Anahtar yoksa `f()` ekler; değere değiştirilebilir erişim verir.
+- `new() -> Map[K, V]` — Tohum rastgeledir: dışarıdan gelen anahtarlarla bilerek çakışma üretmek zorlaşır.
+- `len(self) -> Int`
+- `is_empty(self) -> Bool`
+- `iter(self) -> MapIterator[K, V]`
+- `iter_mut(~self) -> MapIterMut[K, V]`
+- `into_iter(move self) -> MapInto[K, V]`
+- `keys(self) -> MapKeys[K, V]`
+- `values(self) -> MapValues[K, V]`
+- `clear(~self)`
+- `insert(~self, key: K, value: V) -> V?` — Ekler ya da günceller; önceki değeri döndürür.
+- `get(self, key: &K) -> &V? from self`
+- `get_mut(~self, key: &K) -> ~V? from self`
+- `contains(self, key: &K) -> Bool`
+- `remove(~self, key: &K) -> V?`
+- `get_or_insert[F: FnOnce() -> V](~self, key: K, f: F) -> ~V from self` — Anahtar yoksa `f()` ekler; değere değiştirilebilir erişim verir.
 
 Uyguladığı trait'ler: Clone, Default, Eq, Index, IndexMut, Show, ToJson
 
-### struct `MapIterator[K, V]`
+### type `MapIterator[K, V]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `MapIterMut[K, V]`
+### type `MapIterMut[K, V]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `MapInto[K, V]`
+### type `MapInto[K, V]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `MapKeys[K, V]`
+### type `MapKeys[K, V]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `MapValues[K, V]`
+### type `MapValues[K, V]`
 
 Uyguladığı trait'ler: Iterator
 
-### struct `Set[T]`
+### type `Set[T]`
 
 Yinelenmeyen değerler kümesi.
 
-- `fn new() -> Set[T]`
-- `fn len(&self) -> Int`
-- `fn is_empty(&self) -> Bool`
-- `fn iter(&self) -> MapKeys[T, ()]`
-- `fn insert(&mut self, x: T) -> Bool` — Yeni eklendiyse true.
-- `fn contains(&self, x: &T) -> Bool`
-- `fn remove(&mut self, x: &T) -> Bool`
-- `fn union(&self, other: &Set[T]) -> Set[T]`
-- `fn intersection(&self, other: &Set[T]) -> Set[T]`
-- `fn difference(&self, other: &Set[T]) -> Set[T]`
+- `new() -> Set[T]`
+- `len(self) -> Int`
+- `is_empty(self) -> Bool`
+- `iter(self) -> MapKeys[T, ()]`
+- `insert(~self, x: T) -> Bool` — Yeni eklendiyse true.
+- `contains(self, x: &T) -> Bool`
+- `remove(~self, x: &T) -> Bool`
+- `union(self, other: &Set[T]) -> Set[T]`
+- `intersection(self, other: &Set[T]) -> Set[T]`
+- `difference(self, other: &Set[T]) -> Set[T]`
 
 Uyguladığı trait'ler: Clone, Default, Eq, Show
 
-### struct `Box[T]`
+### type `Box[T]`
 
 Heap'te tek sahipli değer. Özyinelemeli tipler için gereklidir.
 
-- `fn new(value: T) -> Box[T]`
-- `fn leak(self) -> *T` — Sahipliği bırakır; bellek artık `free` ile elle yönetilir.
-- `fn into_inner(self) -> T` — Değeri kutudan çıkarır.
+- `new(value: T) -> Box[T]`
+- `leak(move self) -> *T` — Sahipliği bırakır; bellek artık `free` ile elle yönetilir.
+- `into_inner(move self) -> T` — Değeri kutudan çıkarır.
 
 Uyguladığı trait'ler: Clone, Deref, DerefMut, Drop, Eq, Hash, Ord, Show
 
-### struct `Shared[T]`
+### type `Shared[T]`
 
 Atomik sayaçlı ortak sahiplik. İçerik yalnızca okunur; değişim için `Shared[Mutex[T]]`.
 
-- `fn new(value: T) -> Shared[T]`
-- `fn count(&self) -> Int` — Kaç sahibi var?
+- `new(value: T) -> Shared[T]`
+- `count(self) -> Int` — Kaç sahibi var?
 
 Uyguladığı trait'ler: Clone, Deref, Drop, Eq, Show
 
-### struct `Future[T]`
+### type `Future[T]`
 
 `async fn` çağrısının sonucu; `await` ya da `task.run` ile çalışır. Çerçevesi her türden yerel tutabildiği için başka iş parçacığına geçemez.
 
@@ -553,112 +553,113 @@ Uyguladığı trait'ler: Drop
 
 Diğer tamsayı tipleri (I8, I16, I32, Byte, U16, U32, U64) aynı metotlara sahiptir; `abs` ve `sign` yalnızca işaretlilerde vardır.
 
-- `fn min_value() -> Int`
-- `fn max_value() -> Int`
-- `fn abs(self) -> Int` — Mutlak değer.
-- `fn sign(self) -> Int` — İşaret: -1, 0 ya da 1.
-- `fn min(self, other: Int) -> Int`
-- `fn max(self, other: Int) -> Int`
-- `fn clamp(self, low: Int, high: Int) -> Int`
-- `fn pow(self, exp: Int) -> Int` — Tamsayı üs alma; taşarsa panikler (release'te sarar).
-- `fn checked_add(self, other: Int) -> Int?` — Taşma olursa None döner.
-- `fn checked_sub(self, other: Int) -> Int?`
-- `fn checked_mul(self, other: Int) -> Int?`
-- `fn wrapping_add(self, other: Int) -> Int`
-- `fn wrapping_sub(self, other: Int) -> Int`
-- `fn wrapping_mul(self, other: Int) -> Int`
-- `fn to_string(self) -> String`
+- `min_value() -> Int`
+- `max_value() -> Int`
+- `abs(move self) -> Int` — Mutlak değer.
+- `sign(move self) -> Int` — İşaret: -1, 0 ya da 1.
+- `min(move self, other: Int) -> Int`
+- `max(move self, other: Int) -> Int`
+- `clamp(move self, low: Int, high: Int) -> Int`
+- `pow(move self, exp: Int) -> Int` — Tamsayı üs alma; taşarsa panikler (release'te sarar).
+- `checked_add(move self, other: Int) -> Int?` — Taşma olursa None döner.
+- `checked_sub(move self, other: Int) -> Int?`
+- `checked_mul(move self, other: Int) -> Int?`
+- `wrapping_add(move self, other: Int) -> Int`
+- `wrapping_sub(move self, other: Int) -> Int`
+- `wrapping_mul(move self, other: Int) -> Int`
+- `to_string(move self) -> String`
 
 Uyguladığı trait'ler: Add, Clone, Default, Div, Eq, Hash, Mul, Neg, Ord, Rem, Show, Sub, Summable, ToJson
 
 ### tip `Float`
 
-- `fn abs(self) -> Float`
-- `fn min(self, other: Float) -> Float`
-- `fn max(self, other: Float) -> Float`
-- `fn clamp(self, low: Float, high: Float) -> Float`
-- `fn sqrt(self) -> Float`
-- `fn pow(self, exp: Float) -> Float`
-- `fn floor(self) -> Float`
-- `fn ceil(self) -> Float`
-- `fn round(self) -> Float`
-- `fn trunc(self) -> Float`
-- `fn is_nan(self) -> Bool`
-- `fn is_finite(self) -> Bool`
-- `fn to_fixed(self, digits: Int) -> String` — Belirli ondalık basamakla metin.
+- `abs(move self) -> Float`
+- `min(move self, other: Float) -> Float`
+- `max(move self, other: Float) -> Float`
+- `clamp(move self, low: Float, high: Float) -> Float`
+- `sqrt(move self) -> Float`
+- `pow(move self, exp: Float) -> Float`
+- `floor(move self) -> Float`
+- `ceil(move self) -> Float`
+- `round(move self) -> Float`
+- `trunc(move self) -> Float`
+- `is_nan(move self) -> Bool`
+- `is_finite(move self) -> Bool`
+- `to_fixed(move self, digits: Int) -> String` — Belirli ondalık basamakla metin.
 
 Uyguladığı trait'ler: Add, Clone, Default, Div, Eq, Mul, Neg, Ord, Show, Sub, Summable, ToJson
 
 ### tip `Char`
 
-- `fn from(code: Int) -> Char?` — Unicode kod noktasından karakter; geçersizse None.
-- `fn is_letter(self) -> Bool`
-- `fn is_number(self) -> Bool`
-- `fn is_space(self) -> Bool`
-- `fn is_upper(self) -> Bool`
-- `fn is_lower(self) -> Bool`
-- `fn to_upper(self) -> Char`
-- `fn to_lower(self) -> Char`
-- `fn digit(self) -> Int?` — '0'-'9' için 0-9.
-- `fn byte_len(self) -> Int` — UTF-8'de kaç bayt tuttuğu.
+- `from(code: Int) -> Char?` — Unicode kod noktasından karakter; geçersizse None.
+- `is_letter(move self) -> Bool`
+- `is_number(move self) -> Bool`
+- `is_space(move self) -> Bool`
+- `is_upper(move self) -> Bool`
+- `is_lower(move self) -> Bool`
+- `to_upper(move self) -> Char`
+- `to_lower(move self) -> Char`
+- `digit(move self) -> Int?` — '0'-'9' için 0-9.
+- `byte_len(move self) -> Int` — UTF-8'de kaç bayt tuttuğu.
 
 Uyguladığı trait'ler: Clone, Eq, Hash, Ord, Show
 
 ### Fonksiyonlar
 
-- `fn panic(message: &String) -> Never` — Kurtarılamaz hata: iletiyi yazar ve programı 101 koduyla bitirir.
-- `fn todo() -> Never` — Henüz yazılmamış kod için yer tutucu.
-- `fn assert(condition: Bool)`
-- `fn assert_eq[T: Eq + Show](left: &T, right: &T)`
-- `fn print[T: Show](value: &T)` — Değeri ve satır sonunu standart çıktıya yazar.
-- `fn write[T: Show](value: &T)` — Satır sonu eklemeden yazar.
-- `fn eprint[T: Show](value: &T)` — Standart hataya yazar.
-- `fn flush()`
-- `fn read_line() -> String?` — Standart girdiden bir satır okur; girdi bittiyse None.
-- `fn input(prompt: &String) -> String` — Soruyu yazar, yanıtı okur.
-- `fn to_string[T: Show](value: &T) -> String`
-- `fn drop[T](value: T)` — Değeri hemen yok eder.
-- `fn min[T: Ord](a: T, b: T) -> T`
-- `fn max[T: Ord](a: T, b: T) -> T`
-- `fn swap[T](a: &mut T, b: &mut T)`
-- `fn replace[T](place: &mut T, value: T) -> T` — Yerine yeni değer koyar, eskisini döndürür.
-- `fn fail[T](message: &String) -> Result[T, Error]` — `Err(Error.new(..))` kısaltması.
+- `panic(message: &String) -> Never` — Kurtarılamaz hata: iletiyi yazar ve programı 101 koduyla bitirir.
+- `todo() -> Never` — Henüz yazılmamış kod için yer tutucu.
+- `assert(condition: Bool)`
+- `assert_eq[T: Eq + Show](left: &T, right: &T)`
+- `print[T: Show](value: &T)` — Değeri ve satır sonunu standart çıktıya yazar.
+- `write[T: Show](value: &T)` — Satır sonu eklemeden yazar.
+- `eprint[T: Show](value: &T)` — Standart hataya yazar.
+- `flush()`
+- `read_line() -> String?` — Standart girdiden bir satır okur; girdi bittiyse None.
+- `input(prompt: &String) -> String` — Soruyu yazar, yanıtı okur.
+- `to_string[T: Show](value: &T) -> String`
+- `drop[T](value: T)` — Değeri hemen yok eder.
+- `min[T: Ord](a: T, b: T) -> T`
+- `max[T: Ord](a: T, b: T) -> T`
+- `swap[T](a: ~T, b: ~T)`
+- `replace[T](place: ~T, value: T) -> T` — Yerine yeni değer koyar, eskisini döndürür.
+- `option_copied[T: Clone](o: &T?) -> T?` — Ödünç içeriğin kopyası; derleyici `Option[&T]` yerine `T?` beklenince kendisi çağırır.
+- `fail[T](message: &String) -> Result[T, Error]` — `Err(Error.new(..))` kısaltması.
 
 ## Modül `std.mem`
 
 ### Fonksiyonlar
 
-- `fn take[T: Default](place: &mut T) -> T` — Bellek araçları. Ham işaretçi işlemleri `unsafe` ister.
-- `fn leak[T](value: T)` — Değeri yok etmeden unutur (belleği sızabilir; güvenlidir).
-- `fn size[T](value: &T) -> Int` — Değerin bellekte kapladığı bayt.
-- `unsafe fn allocate(n: Int) -> *Byte` — n baytlık ham bellek ayırır.
-- `unsafe fn release(p: *Byte)`
+- `take[T: Default](place: ~T) -> T` — Bellek araçları. Ham işaretçi işlemleri `unsafe` ister.
+- `leak[T](value: T)` — Değeri yok etmeden unutur (belleği sızabilir; güvenlidir).
+- `size[T](value: &T) -> Int` — Değerin bellekte kapladığı bayt.
+- `unsafe allocate(n: Int) -> *Byte` — n baytlık ham bellek ayırır.
+- `unsafe release(p: *Byte)`
 
 ## Modül `std.fs`
 
 ### Fonksiyonlar
 
-- `fn read(path: &String) -> Result[String, Error]` — Dosyayı UTF-8 metin olarak okur.
-- `fn read_bytes(path: &String) -> Result[List[Byte], Error]`
-- `fn read_lines(path: &String) -> Result[List[String], Error]`
-- `fn write(path: &String, text: &String) -> Result[(), Error]` — Dosyayı oluşturur ya da üzerine yazar.
-- `fn write_bytes(path: &String, data: &List[Byte]) -> Result[(), Error]`
-- `fn append(path: &String, text: &String) -> Result[(), Error]` — Dosyanın sonuna ekler; yoksa oluşturur.
-- `fn exists(path: &String) -> Bool`
-- `fn is_file(path: &String) -> Bool`
-- `fn is_dir(path: &String) -> Bool`
-- `fn size(path: &String) -> Result[Int, Error]` — Bayt cinsinden boyut.
-- `fn modified(path: &String) -> Result[Int, Error]` — Son değişiklik (1970'ten beri milisaniye).
-- `fn remove(path: &String) -> Result[(), Error]`
-- `fn create_dir(path: &String) -> Result[(), Error]` — Klasörü, eksik üst klasörleriyle oluşturur.
-- `fn remove_dir(path: &String) -> Result[(), Error]` — Boş klasörü siler.
-- `fn remove_dir_all(path: &String) -> Result[(), Error]` — Klasörü tüm içeriğiyle siler. Geri alınamaz.
-- `fn rename(from: &String, to: &String) -> Result[(), Error]`
-- `fn copy(from: &String, to: &String) -> Result[(), Error]`
-- `fn list_dir(path: &String) -> Result[List[String], Error]` — Klasördeki girdi adları (sıralı).
-- `fn join(a: &String, b: &String) -> String` — Yol parçalarını '/' ile birleştirir.
-- `fn file_name(path: &String) -> String` — Yolun son parçası.
-- `fn extension(path: &String) -> String?` — Uzantı (noktasız); yoksa None.
+- `read(path: &String) -> Result[String, Error]` — Dosyayı UTF-8 metin olarak okur.
+- `read_bytes(path: &String) -> Result[List[Byte], Error]`
+- `read_lines(path: &String) -> Result[List[String], Error]`
+- `write(path: &String, text: &String) -> Result[(), Error]` — Dosyayı oluşturur ya da üzerine yazar.
+- `write_bytes(path: &String, data: &List[Byte]) -> Result[(), Error]`
+- `append(path: &String, text: &String) -> Result[(), Error]` — Dosyanın sonuna ekler; yoksa oluşturur.
+- `exists(path: &String) -> Bool`
+- `is_file(path: &String) -> Bool`
+- `is_dir(path: &String) -> Bool`
+- `size(path: &String) -> Result[Int, Error]` — Bayt cinsinden boyut.
+- `modified(path: &String) -> Result[Int, Error]` — Son değişiklik (1970'ten beri milisaniye).
+- `remove(path: &String) -> Result[(), Error]`
+- `create_dir(path: &String) -> Result[(), Error]` — Klasörü, eksik üst klasörleriyle oluşturur.
+- `remove_dir(path: &String) -> Result[(), Error]` — Boş klasörü siler.
+- `remove_dir_all(path: &String) -> Result[(), Error]` — Klasörü tüm içeriğiyle siler. Geri alınamaz.
+- `rename(from: &String, to: &String) -> Result[(), Error]`
+- `copy(from: &String, to: &String) -> Result[(), Error]`
+- `list_dir(path: &String) -> Result[List[String], Error]` — Klasördeki girdi adları (sıralı).
+- `join(a: &String, b: &String) -> String` — Yol parçalarını '/' ile birleştirir.
+- `file_name(path: &String) -> String` — Yolun son parçası.
+- `extension(path: &String) -> String?` — Uzantı (noktasız); yoksa None.
 
 ## Modül `std.math`
 
@@ -670,237 +671,237 @@ Uyguladığı trait'ler: Clone, Eq, Hash, Ord, Show
 
 ### Fonksiyonlar
 
-- `fn sine(x: Float) -> Float` — Açılar radyandır.
-- `fn cosine(x: Float) -> Float`
-- `fn tangent(x: Float) -> Float`
-- `fn arcsin(x: Float) -> Float`
-- `fn arccos(x: Float) -> Float`
-- `fn arctan(x: Float) -> Float`
-- `fn angle(y: Float, x: Float) -> Float` — (x, y) noktasının açısı.
-- `fn exponential(x: Float) -> Float`
-- `fn ln(x: Float) -> Float` — Doğal logaritma.
-- `fn lg2(x: Float) -> Float`
-- `fn lg10(x: Float) -> Float`
-- `fn sqrt(x: Float) -> Float`
-- `fn cube_root(x: Float) -> Float`
-- `fn hypotenuse(x: Float, y: Float) -> Float` — Dik üçgenin hipotenüsü.
-- `fn radians(degrees: Float) -> Float`
-- `fn degrees(radians: Float) -> Float`
-- `fn gcd(a: Int, b: Int) -> Int` — En büyük ortak bölen.
-- `fn lcm(a: Int, b: Int) -> Int` — En küçük ortak kat.
-- `fn is_prime(n: Int) -> Bool`
-- `fn factorial(n: Int) -> Int?`
-- `fn mean(v: &List[Float]) -> Float?` — Ortalama; liste boşsa None.
+- `sine(x: Float) -> Float` — Açılar radyandır.
+- `cosine(x: Float) -> Float`
+- `tangent(x: Float) -> Float`
+- `arcsin(x: Float) -> Float`
+- `arccos(x: Float) -> Float`
+- `arctan(x: Float) -> Float`
+- `angle(y: Float, x: Float) -> Float` — (x, y) noktasının açısı.
+- `exponential(x: Float) -> Float`
+- `ln(x: Float) -> Float` — Doğal logaritma.
+- `lg2(x: Float) -> Float`
+- `lg10(x: Float) -> Float`
+- `sqrt(x: Float) -> Float`
+- `cube_root(x: Float) -> Float`
+- `hypotenuse(x: Float, y: Float) -> Float` — Dik üçgenin hipotenüsü.
+- `radians(degrees: Float) -> Float`
+- `degrees(radians: Float) -> Float`
+- `gcd(a: Int, b: Int) -> Int` — En büyük ortak bölen.
+- `lcm(a: Int, b: Int) -> Int` — En küçük ortak kat.
+- `is_prime(n: Int) -> Bool`
+- `factorial(n: Int) -> Int?`
+- `mean(v: &List[Float]) -> Float?` — Ortalama; liste boşsa None.
 
 ## Modül `std.time`
 
-### struct `Timer`
+### type `Timer`
 
 Geçen süreyi ölçmek için kronometre.
 
-- `fn start() -> Timer`
-- `fn elapsed_ns(&self) -> Int`
-- `fn elapsed_ms(&self) -> Float`
+- `start() -> Timer`
+- `elapsed_ns(self) -> Int`
+- `elapsed_ms(self) -> Float`
 
 Uyguladığı trait'ler: Clone
 
-### struct `DateTime`
+### type `DateTime`
 
 Miladi takvimde tarih ve saat (saat dilimi içermez; `now` UTC verir).
 
 Alanlar: `year: Int`, `month: Int`, `day: Int`, `hour: Int`, `minute: Int`, `second: Int`
 
-- `fn now() -> DateTime`
-- `fn new(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int) -> Result[DateTime, Error]` — Geçersiz tarihte hata döner.
-- `fn date(year: Int, month: Int, day: Int) -> Result[DateTime, Error]`
-- `fn from_unix(secs: Int) -> DateTime` — Unix saniyesinden.
-- `fn to_unix(&self) -> Int`
-- `fn weekday(&self) -> Int` — 1 pazartesi ... 7 pazar.
-- `fn weekday_name(&self) -> String`
-- `fn add_days(&self, n: Int) -> DateTime`
-- `fn add_seconds(&self, n: Int) -> DateTime`
-- `fn days_since(&self, other: &DateTime) -> Int` — İki tarih arasındaki gün farkı (self - other).
-- `fn parse(s: &String) -> Result[DateTime, Error]` — `YYYY-AA-GG` ya da `YYYY-AA-GG SS:DD:ss` metnini okur.
+- `now() -> DateTime`
+- `new(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int) -> Result[DateTime, Error]` — Geçersiz tarihte hata döner.
+- `date(year: Int, month: Int, day: Int) -> Result[DateTime, Error]`
+- `from_unix(secs: Int) -> DateTime` — Unix saniyesinden.
+- `to_unix(self) -> Int`
+- `weekday(self) -> Int` — 1 pazartesi ... 7 pazar.
+- `weekday_name(self) -> String`
+- `add_days(self, n: Int) -> DateTime`
+- `add_seconds(self, n: Int) -> DateTime`
+- `days_since(self, other: &DateTime) -> Int` — İki tarih arasındaki gün farkı (self - other).
+- `parse(s: &String) -> Result[DateTime, Error]` — `YYYY-AA-GG` ya da `YYYY-AA-GG SS:DD:ss` metnini okur.
 
 Uyguladığı trait'ler: Clone, Eq, Hash, Ord, Show
 
 ### Fonksiyonlar
 
-- `fn now_ms() -> Int` — 1970-01-01 UTC'den beri milisaniye.
-- `fn sleep(ms: Int)`
-- `fn is_leap_year(y: Int) -> Bool`
-- `fn days_in_month(year: Int, month: Int) -> Int`
+- `now_ms() -> Int` — 1970-01-01 UTC'den beri milisaniye.
+- `sleep(ms: Int)`
+- `is_leap_year(y: Int) -> Bool`
+- `days_in_month(year: Int, month: Int) -> Int`
 
 ## Modül `std.net`
 
-### struct `Connection`
+### type `Connection`
 
 Açık TCP bağlantısı; kapsamdan çıkınca kapanır.
 
-- `fn open(host: &String, port: Int) -> Result[Connection, Error]`
-- `fn write(&mut self, text: &String) -> Result[(), Error]`
-- `fn read_bytes(&mut self) -> Result[List[Byte], Error]` — Tek seferde gelen baytlar; boş liste karşı tarafın kapattığını gösterir.
-- `fn read_line(&mut self) -> Result[String?, Error]` — '\n'e kadar okur (satır sonu hariç); bağlantı bittiyse None. Satır en çok 1 MB olabilir.
-- `fn read_all(&mut self) -> Result[String, Error]` — Bağlantı kapanana dek tümünü okur.
-- `fn set_timeout(&mut self, ms: Int) -> Result[(), Error]` — Okuma/yazma zaman aşımı; 0 sınırsız.
-- `fn finish(&mut self) -> Result[(), Error]` — Yazma yönünü kapatır (karşı taraf dosya sonu görür).
-- `fn peer(&self) -> Result[String, Error]`
+- `open(host: &String, port: Int) -> Result[Connection, Error]`
+- `write(~self, text: &String) -> Result[(), Error]`
+- `read_bytes(~self) -> Result[List[Byte], Error]` — Tek seferde gelen baytlar; boş liste karşı tarafın kapattığını gösterir.
+- `read_line(~self) -> Result[String?, Error]` — '\n'e kadar okur (satır sonu hariç); bağlantı bittiyse None. Satır en çok 1 MB olabilir.
+- `read_all(~self) -> Result[String, Error]` — Bağlantı kapanana dek tümünü okur.
+- `set_timeout(~self, ms: Int) -> Result[(), Error]` — Okuma/yazma zaman aşımı; 0 sınırsız.
+- `finish(~self) -> Result[(), Error]` — Yazma yönünü kapatır (karşı taraf dosya sonu görür).
+- `peer(self) -> Result[String, Error]`
 
 Uyguladığı trait'ler: Drop
 
-### struct `Listener`
+### type `Listener`
 
 Gelen bağlantıları dinleyen soket.
 
-- `fn bind(host: &String, port: Int) -> Result[Listener, Error]` — port 0 verilirse sistem boş bir port seçer (`port()` ile öğrenilir).
-- `fn accept(&self) -> Result[Connection, Error]`
-- `fn port(&self) -> Result[Int, Error]`
+- `bind(host: &String, port: Int) -> Result[Listener, Error]` — port 0 verilirse sistem boş bir port seçer (`port()` ile öğrenilir).
+- `accept(self) -> Result[Connection, Error]`
+- `port(self) -> Result[Int, Error]`
 
 Uyguladığı trait'ler: Drop
 
-### struct `AsyncConnection`
+### type `AsyncConnection`
 
 `await` ile kullanılan bağlantı; çoğaltılabilir, son kopya bırakılınca kapanır. `task.timeout` ile kesilen okuma veri yitirmez.
 
-- `fn open(host: &String, port: Int) -> Future[Result[AsyncConnection, Error]]`
-- `fn write(&self, text: &String) -> Future[Result[(), Error]]`
-- `fn read_bytes(&self) -> Future[Result[List[Byte], Error]]` — Tek seferde gelen baytlar; boş liste karşı tarafın kapattığını gösterir.
-- `fn read_line(&self) -> Future[Result[String?, Error]]` — '\n'e kadar okur; bağlantı bittiyse None.
-- `fn read_all(&self) -> Future[Result[String, Error]]` — Bağlantı kapanana dek tümünü okur.
-- `fn finish(&self) -> Result[(), Error]` — Yazma yönünü kapatır (karşı taraf dosya sonu görür).
-- `fn peer(&self) -> Result[String, Error]`
+- `open(host: &String, port: Int) -> Future[Result[AsyncConnection, Error]]`
+- `write(self, text: &String) -> Future[Result[(), Error]]`
+- `read_bytes(self) -> Future[Result[List[Byte], Error]]` — Tek seferde gelen baytlar; boş liste karşı tarafın kapattığını gösterir.
+- `read_line(self) -> Future[Result[String?, Error]]` — '\n'e kadar okur; bağlantı bittiyse None.
+- `read_all(self) -> Future[Result[String, Error]]` — Bağlantı kapanana dek tümünü okur.
+- `finish(self) -> Result[(), Error]` — Yazma yönünü kapatır (karşı taraf dosya sonu görür).
+- `peer(self) -> Result[String, Error]`
 
 Uyguladığı trait'ler: Clone
 
-### struct `AsyncListener`
+### type `AsyncListener`
 
 `await l.accept()` ile bağlantı bekleyen dinleyici.
 
-- `fn bind(host: &String, port: Int) -> Result[AsyncListener, Error]` — port 0 verilirse sistem boş bir port seçer.
-- `fn port(&self) -> Result[Int, Error]`
-- `fn accept(&self) -> Future[Result[AsyncConnection, Error]]`
+- `bind(host: &String, port: Int) -> Result[AsyncListener, Error]` — port 0 verilirse sistem boş bir port seçer.
+- `port(self) -> Result[Int, Error]`
+- `accept(self) -> Future[Result[AsyncConnection, Error]]`
 
 Uyguladığı trait'ler: Clone
 
-### struct `Response`
+### type `Response`
 
 Alanlar: `status: Int`, `headers: Map[String, String]`, `body: String`
 
 ### Fonksiyonlar
 
-- `fn http_get(url: &String) -> Result[Response, Error]` — Şifresiz HTTP GET (`http://`). HTTPS desteklenmez.
-- `fn http_get_async(url: &String) -> Future[Result[Response, Error]]` — `http_get`in `await` ile kullanılanı. Süre sınırı için `task.timeout` ile sarın.
+- `http_get(url: &String) -> Result[Response, Error]` — Şifresiz HTTP GET (`http://`). HTTPS desteklenmez.
+- `http_get_async(url: &String) -> Future[Result[Response, Error]]` — `http_get`in `await` ile kullanılanı. Süre sınırı için `task.timeout` ile sarın.
 
 ## Modül `std.task`
 
-### struct `Task[T]`
+### type `Task[T]`
 
 Arka planda ilerleyen görev. Bırakılırsa görev sürer.
 
-- `fn join(self) -> Future[T]` — Görevin sonucunu bekler: `await t.join()`.
+- `join(move self) -> Future[T]` — Görevin sonucunu bekler: `await t.join()`.
 
 ### Fonksiyonlar
 
-- `fn run[T](f: Future[T]) -> T` — Görevi sonuna kadar çalıştırır; beklerken işlemciyi bırakır. `spawn` ile açılan görevler de birlikte ilerler; ana görev bitince kalanlar iptal edilir.
-- `fn spawn[T: Owned](f: Future[T]) -> Task[T]` — Görevi arka planda başlatır; `async` kod içinden çağrılmalıdır.
-- `async fn blocking[T: Send + Owned, F: FnOnce() -> T + Send + Owned](f: F) -> T` — Engelleyen işi (dosya, uzun hesap) ayrı iş parçacığında çalıştırır; öteki görevler sürer.
-- `async fn ready(fd: Int, write: Bool)` — Soket hazır olana dek bekler (yalnızca std için).
-- `async fn yield_now()` — Sırayı diğer görevlere bırakır.
-- `async fn sleep(ms: Int)` — İş parçacığını kilitlemeden bekler.
-- `async fn all[T: Owned](tasks: List[Future[T]]) -> List[T]` — Tüm görevleri birlikte yürütür; sonuçlar verilen sıradadır.
-- `async fn both[A: Owned, B: Owned](a: Future[A], b: Future[B]) -> (A, B)` — İki farklı tipte görevi birlikte yürütür.
-- `async fn timeout[T: Owned](ms: Int, f: Future[T]) -> T?` — Süre dolarsa None döner ve görevi iptal eder (yerelleri yok edilir).
+- `run[T](f: Future[T]) -> T` — Görevi sonuna kadar çalıştırır; beklerken işlemciyi bırakır. `spawn` ile açılan görevler de birlikte ilerler; ana görev bitince kalanlar iptal edilir.
+- `spawn[T: Owned](f: Future[T]) -> Task[T]` — Görevi arka planda başlatır; `async` kod içinden çağrılmalıdır.
+- `async blocking[T: Send + Owned, F: FnOnce() -> T + Send + Owned](f: F) -> T` — Engelleyen işi (dosya, uzun hesap) ayrı iş parçacığında çalıştırır; öteki görevler sürer.
+- `async ready(fd: Int, write: Bool)` — Soket hazır olana dek bekler (yalnızca std için).
+- `async yield_now()` — Sırayı diğer görevlere bırakır.
+- `async sleep(ms: Int)` — İş parçacığını kilitlemeden bekler.
+- `async all[T: Owned](tasks: List[Future[T]]) -> List[T]` — Tüm görevleri birlikte yürütür; sonuçlar verilen sıradadır.
+- `async both[A: Owned, B: Owned](a: Future[A], b: Future[B]) -> (A, B)` — İki farklı tipte görevi birlikte yürütür.
+- `async timeout[T: Owned](ms: Int, f: Future[T]) -> T?` — Süre dolarsa None döner ve görevi iptal eder (yerelleri yok edilir).
 
 ## Modül `std.thread`
 
-### struct `Thread[T]`
+### type `Thread[T]`
 
 Çalışan iş parçacığı; `join` ile sonucu alınır. Bırakılırsa arka planda sürer.
 
-- `fn join(self) -> T` — Bitmesini bekler ve sonucu döndürür.
+- `join(move self) -> T` — Bitmesini bekler ve sonucu döndürür.
 
 Uyguladığı trait'ler: Drop
 
-### struct `Mutex[T]`
+### type `Mutex[T]`
 
 Karşılıklı dışlama kilidi. Değere yalnızca `lock()` ile erişilir.
 
-- `fn new(value: T) -> Mutex[T]`
-- `fn lock(&self) -> Guard[T]` — Kilidi alır; dönen koruyucu kapsamdan çıkınca kilit bırakılır.
-- `fn try_lock(&self) -> Guard[T]?`
+- `new(value: T) -> Mutex[T]`
+- `lock(self) -> Guard[T]` — Kilidi alır; dönen koruyucu kapsamdan çıkınca kilit bırakılır.
+- `try_lock(self) -> Guard[T]?`
 
 Uyguladığı trait'ler: Drop
 
-### struct `Guard[T]`
+### type `Guard[T]`
 
-- `fn wait(&mut self)` — Kilidi bırakıp `notify` bekler, sonra kilidi geri alır.
-- `fn notify(&self)` — Bu kilitte bekleyenleri uyandırır.
+- `wait(~self)` — Kilidi bırakıp `notify` bekler, sonra kilidi geri alır.
+- `notify(self)` — Bu kilitte bekleyenleri uyandırır.
 
 Uyguladığı trait'ler: Deref, DerefMut, Drop
 
-### struct `Sender[T]`
+### type `Sender[T]`
 
 Kanalın gönderen ucu; çoğaltılabilir.
 
-- `fn send(&self, value: T)`
+- `send(self, value: T)`
 
 Uyguladığı trait'ler: Clone, Drop
 
-### struct `Receiver[T]`
+### type `Receiver[T]`
 
 Kanalın alan ucu.
 
-- `fn receive(&self) -> T?` — Sıradaki değer; tüm göndericiler kapandıysa None. Gerekirse bekler.
-- `fn try_receive(&self) -> T?` — Beklemeden dener.
+- `receive(self) -> T?` — Sıradaki değer; tüm göndericiler kapandıysa None. Gerekirse bekler.
+- `try_receive(self) -> T?` — Beklemeden dener.
 
 Uyguladığı trait'ler: Iterator
 
-### struct `Atomic`
+### type `Atomic`
 
 Kilitsiz, iş parçacığı güvenli sayaç.
 
-- `fn new(n: Int) -> Atomic`
-- `fn add(&self, n: Int) -> Int` — Ekler, eski değeri döndürür.
-- `fn load(&self) -> Int`
-- `fn store(&self, n: Int)`
-- `fn swap_if(&self, old: Int, new: Int) -> Bool` — Değer `old` ise `new` yazar; başarılıysa true.
+- `new(n: Int) -> Atomic`
+- `add(self, n: Int) -> Int` — Ekler, eski değeri döndürür.
+- `load(self) -> Int`
+- `store(self, n: Int)`
+- `swap_if(self, old: Int, new: Int) -> Bool` — Değer `old` ise `new` yazar; başarılıysa true.
 
 Uyguladığı trait'ler: Drop
 
-### struct `Scope`
+### type `Scope`
 
 `scope` içinde iş parçacığı açmaya yarar.
 
-- `fn spawn[T: SendRef, F: FnOnce() -> T + SendRef](&self, f: F) -> ScopedThread[T]` — Kapanıştaki referanslar kapsamdan uzun yaşamalıdır.
+- `spawn[T: SendRef, F: FnOnce() -> T + SendRef](self, f: F) -> ScopedThread[T]` — Kapanıştaki referanslar kapsamdan uzun yaşamalıdır.
 
-### struct `ScopedThread[T]`
+### type `ScopedThread[T]`
 
 Kapsam içinde başlatılan iş parçacığı.
 
-- `fn join(self) -> T` — Bitmesini bekler ve sonucu döndürür.
+- `join(move self) -> T` — Bitmesini bekler ve sonucu döndürür.
 
 ### trait `ParIterator[T]`
 
 Birden çok çekirdekte işlenen dizi: `liste.par_iter()`, `(0..n).par_iter()`. Kapanışlar her iş parçacığına kopyalanır; dışarıyı değiştiren kapanış derlenmez.
 
-- `fn par_len(&self) -> Int`
-- `fn feed[G: Fn(T) -> ()](&self, from: Int, to: Int, g: G)` — [from, to) aralığındaki elemanları sırayla `g`ye verir.
-- `fn map[U, F: Fn(T) -> U + Copy + SendRef](self, f: F) -> ParMapped[Self, F]`
-- `fn filter[F: Fn(&T) -> Bool + Copy + SendRef](self, f: F) -> ParFiltered[Self, F]`
+- `par_len(self) -> Int`
+- `feed[G: Fn(T) -> ()](self, from: Int, to: Int, g: G)` — [from, to) aralığındaki elemanları sırayla `g`ye verir.
+- `map[U, F: Fn(T) -> U + Copy + SendRef](move self, f: F) -> ParMapped[Self, F]`
+- `filter[F: Fn(&T) -> Bool + Copy + SendRef](move self, f: F) -> ParFiltered[Self, F]`
 
-### struct `ParSlice[T]`
-
-Uyguladığı trait'ler: ParIterator
-
-### struct `ParRange`
+### type `ParSlice[T]`
 
 Uyguladığı trait'ler: ParIterator
 
-### struct `ParMapped[I, F]`
+### type `ParRange`
 
 Uyguladığı trait'ler: ParIterator
 
-### struct `ParFiltered[I, F]`
+### type `ParMapped[I, F]`
+
+Uyguladığı trait'ler: ParIterator
+
+### type `ParFiltered[I, F]`
 
 Uyguladığı trait'ler: ParIterator
 
@@ -908,50 +909,50 @@ Uyguladığı trait'ler: ParIterator
 
 Paralel dizilerin sonuç metotları.
 
-- `fn collect(self) -> List[T]` — Sonuçlar özgün sıradadır.
-- `fn for_each[F: Fn(T) -> () + Copy + SendRef](self, f: F)`
-- `fn count(self) -> Int`
-- `fn any[F: Fn(T) -> Bool + Copy + SendRef](self, f: F) -> Bool`
-- `fn all[F: Fn(T) -> Bool + Copy + SendRef](self, f: F) -> Bool`
+- `collect(move self) -> List[T]` — Sonuçlar özgün sıradadır.
+- `for_each[F: Fn(T) -> () + Copy + SendRef](move self, f: F)`
+- `count(move self) -> Int`
+- `any[F: Fn(T) -> Bool + Copy + SendRef](move self, f: F) -> Bool`
+- `all[F: Fn(T) -> Bool + Copy + SendRef](move self, f: F) -> Bool`
 
 ### trait `ParReduce[T]`
 
-- `fn reduce[F: Fn(T, T) -> T + Copy + SendRef](self, init: T, f: F) -> T` — `f` birleşmeli, `init` etkisiz eleman olmalıdır (toplama için 0, çarpma için 1).
+- `reduce[F: Fn(T, T) -> T + Copy + SendRef](move self, init: T, f: F) -> T` — `f` birleşmeli, `init` etkisiz eleman olmalıdır (toplama için 0, çarpma için 1).
 
 ### trait `ParSum[N]`
 
-- `fn sum(self) -> N`
+- `sum(move self) -> N`
 
 ### trait `ParMinMax[T]`
 
-- `fn min(self) -> T?`
-- `fn max(self) -> T?`
+- `min(move self) -> T?`
+- `max(move self) -> T?`
 
 ### Fonksiyonlar
 
-- `fn spawn[T: Send, F: FnOnce() -> T + Send](f: F) -> Thread[T]` — Yeni iş parçacığı başlatır. Kapanış yalnızca sahipli değer taşıyabilir (`move`).
-- `fn cpu_count() -> Int`
-- `fn sleep(ms: Int)`
-- `fn channel[T]() -> (Sender[T], Receiver[T])` — İş parçacıkları arasında sınırsız kuyruk.
-- `fn scope[R, F: FnOnce(&Scope) -> R](f: F) -> R` — Kapsam: içinde `s.spawn` ile açılan iş parçacıkları çevredeki değişkenleri ödünç alabilir. Hepsi bitmeden dönmez.
+- `spawn[T: Send, F: FnOnce() -> T + Send](f: F) -> Thread[T]` — Yeni iş parçacığı başlatır. Kapanış yalnızca sahipli değer taşıyabilir (`move`).
+- `cpu_count() -> Int`
+- `sleep(ms: Int)`
+- `channel[T]() -> (Sender[T], Receiver[T])` — İş parçacıkları arasında sınırsız kuyruk.
+- `scope[R, F: FnOnce(&Scope) -> R](f: F) -> R` — Kapsam: içinde `s.spawn` ile açılan iş parçacıkları çevredeki değişkenleri ödünç alabilir. Hepsi bitmeden dönmez.
 
 ## Modül `std.json`
 
-### enum `Json`
+### type `Json`
 
 JSON okuma ve yazma.
 
 Varyantlar: `Null`, `Bool(Bool)`, `Number(Float)`, `Text(String)`, `Array(List[Json])`, `Object(Map[String, Json])`
 
-- `fn get(&self, key: &String) -> &Json? from self` — Nesne alanı; yoksa ya da nesne değilse None.
-- `fn at(&self, i: Int) -> &Json?`
-- `fn as_text(&self) -> &String?`
-- `fn as_number(&self) -> Float?`
-- `fn as_int(&self) -> Int?` — Yalnızca kesirsiz sayılar.
-- `fn as_bool(&self) -> Bool?`
-- `fn as_array(&self) -> &List[Json]?`
-- `fn as_object(&self) -> &Map[String, Json]?`
-- `fn pretty(&self) -> String` — Girintili, okunaklı metin.
+- `get(self, key: &String) -> &Json? from self` — Nesne alanı; yoksa ya da nesne değilse None.
+- `at(self, i: Int) -> &Json?`
+- `as_text(self) -> &String?`
+- `as_number(self) -> Float?`
+- `as_int(self) -> Int?` — Yalnızca kesirsiz sayılar.
+- `as_bool(self) -> Bool?`
+- `as_array(self) -> &List[Json]?`
+- `as_object(self) -> &Map[String, Json]?`
+- `pretty(self) -> String` — Girintili, okunaklı metin.
 
 Uyguladığı trait'ler: Clone, Eq, Show, ToJson
 
@@ -959,16 +960,16 @@ Uyguladığı trait'ler: Clone, Eq, Show, ToJson
 
 JSON'a çevrilebilen tipler.
 
-- `fn to_json(&self) -> Json`
+- `to_json(self) -> Json`
 
 ### Fonksiyonlar
 
-- `fn object(fields: List[(String, Json)]) -> Json` — Nesne kurmayı kolaylaştırır: `object([("ad", "x".to_json())])`
-- `fn parse(text: &String) -> Result[Json, Error]` — JSON metnini ayrıştırır. Hata iletisi satır ve sütun içerir.
+- `object(fields: List[(String, Json)]) -> Json` — Nesne kurmayı kolaylaştırır: `object([("ad", "x".to_json())])`
+- `parse(text: &String) -> Result[Json, Error]` — JSON metnini ayrıştırır. Hata iletisi satır ve sütun içerir.
 
 ## Modül `std.os`
 
-### struct `Output`
+### type `Output`
 
 Alanlar: `code: Int`, `stdout: String`, `stderr: String`
 
@@ -976,28 +977,28 @@ Uyguladığı trait'ler: Show
 
 ### Fonksiyonlar
 
-- `fn args() -> List[String]` — Program adından sonraki komut satırı argümanları.
-- `fn env(name: &String) -> String?`
-- `fn current_dir() -> Result[String, Error]`
-- `fn name() -> String`
-- `fn process_id() -> Int`
-- `fn exit(code: Int) -> Never` — Programı hemen bitirir; kapsam sonu temizlikleri çalışmaz.
-- `fn run(program: &String, args: &List[String]) -> Result[Output, Error]` — Programı çalıştırıp bitmesini bekler. Kabuk kullanılmaz; argümanlar olduğu gibi iletilir.
+- `args() -> List[String]` — Program adından sonraki komut satırı argümanları.
+- `env(name: &String) -> String?`
+- `current_dir() -> Result[String, Error]`
+- `name() -> String`
+- `process_id() -> Int`
+- `exit(code: Int) -> Never` — Programı hemen bitirir; kapsam sonu temizlikleri çalışmaz.
+- `run(program: &String, args: &List[String]) -> Result[Output, Error]` — Programı çalıştırıp bitmesini bekler. Kabuk kullanılmaz; argümanlar olduğu gibi iletilir.
 
 ## Modül `std.random`
 
-### struct `Random`
+### type `Random`
 
-- `fn new() -> Random` — İşletim sisteminden tohumlanır.
-- `fn seeded(seed: Int) -> Random` — Aynı tohum hep aynı diziyi üretir.
-- `fn bits(&mut self) -> U64`
-- `fn int(&mut self, low: Int, high: Int) -> Int` — [low, high) aralığında yansız tamsayı.
-- `fn float(&mut self) -> Float` — [0, 1) aralığında.
-- `fn bool(&mut self) -> Bool`
-- `fn shuffle[T](&mut self, l: &mut List[T])`
-- `fn pick[T](&mut self, l: &List[T]) -> &T? from l` — Listeden rastgele bir eleman; liste boşsa None.
+- `new() -> Random` — İşletim sisteminden tohumlanır.
+- `seeded(seed: Int) -> Random` — Aynı tohum hep aynı diziyi üretir.
+- `bits(~self) -> U64`
+- `int(~self, low: Int, high: Int) -> Int` — [low, high) aralığında yansız tamsayı.
+- `float(~self) -> Float` — [0, 1) aralığında.
+- `bool(~self) -> Bool`
+- `shuffle[T](~self, l: ~List[T])`
+- `pick[T](~self, l: &List[T]) -> &T? from l` — Listeden rastgele bir eleman; liste boşsa None.
 
 ### Fonksiyonlar
 
-- `fn secure_int() -> Int` — İşletim sisteminin güvenli kaynağından 64 bit.
+- `secure_int() -> Int` — İşletim sisteminin güvenli kaynağından 64 bit.
 

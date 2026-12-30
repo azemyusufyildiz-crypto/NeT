@@ -1,3 +1,3 @@
 use lib.Nokta
 
-pub fn kaydir(n: Nokta, dx: Float, dy: Float) -> Nokta { Nokta { x: n.x + dx, y: n.y + dy } }
+pub kaydir(n: Nokta, dx, dy: Float) -> Nokta = Nokta(x: n.x + dx, y: n.y + dy)

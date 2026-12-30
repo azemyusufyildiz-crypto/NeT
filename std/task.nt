@@ -1,158 +1,133 @@
 /// async/await yürütücüsü: tek iş parçacığında birçok görev.
 use std.thread
 use std.thread.Mutex
-extern "intrinsic" fn async_suspend()
-extern "intrinsic" fn future_poll[T](f: &mut Future[T]) -> Bool
-extern "intrinsic" fn future_take[T](f: &mut Future[T]) -> T
-extern fn y_mono_ns() -> Int
-extern fn y_wake_hint(ns: Int)
-extern fn y_wake_wait()
-extern fn y_wake_fd(fd: Int, write: Int)
-extern fn y_exec_enter()
-extern fn y_exec_leave()
-extern fn y_task_push(p: *Fn() -> Bool) -> Int
-extern fn y_task_pop() -> *Fn() -> Bool
-extern fn y_task_count() -> Int
-extern fn y_pipe(a: *Int, b: *Int) -> Int
-extern fn y_tcp_try_read(fd: Int, buf: *Byte, n: Int) -> Int
-extern fn y_tcp_close(fd: Int)
+extern "intrinsic" async_suspend()
+extern "intrinsic" future_poll[T](f: ~Future[T]) -> Bool
+extern "intrinsic" future_take[T](f: ~Future[T]) -> T
+extern y_mono_ns() -> Int
+extern y_wake_hint(ns: Int)
+extern y_wake_wait()
+extern y_wake_fd(fd, write: Int)
+extern y_exec_enter()
+extern y_exec_leave()
+extern y_task_push(p: *Fn() -> Bool) -> Int
+extern y_task_pop() -> *Fn() -> Bool
+extern y_task_count() -> Int
+extern y_pipe(a, b: *Int) -> Int
+extern y_tcp_try_read(fd: Int, buf: *Byte, n: Int) -> Int
+extern y_tcp_close(fd: Int)
 
 /// Görevi sonuna kadar çalıştırır; beklerken işlemciyi bırakır.
 /// `spawn` ile açılan görevler de birlikte ilerler; ana görev bitince kalanlar iptal edilir.
-pub fn run[T](var f: Future[T]) -> T {
-    unsafe { y_exec_enter() }
-    while not future_poll(&mut f) {
-        unsafe {
-            for _ in 0..y_task_count() {
-                let p = y_task_pop()
+pub run[T](var f: Future[T]) -> T
+    unsafe: y_exec_enter()
+    while not future_poll(~f)
+        unsafe
+            for _ in 0..y_task_count()
+                p := y_task_pop()
                 var job = ptr_read(p)
-                if job() {
+                if job()
                     free(ptr_cast(p))
-                    y_wake_hint(0)      // bu görevi bekleyenler yeniden yoklansın
-                } else {
+                    y_wake_hint(0)  // bu görevi bekleyenler yeniden yoklansın
+                else
                     ptr_write(p, job)
                     _ = y_task_push(p)
-                }
-            }
             y_wake_wait()
-        }
-    }
-    let r = future_take(&mut f)
-    unsafe {
-        while y_task_count() > 0 {
-            let p = y_task_pop()
+    r := future_take(~f)
+    unsafe
+        while y_task_count() > 0
+            p := y_task_pop()
             drop(ptr_read(p))
             free(ptr_cast(p))
-        }
         y_exec_leave()
-    }
     r
-}
 
 /// Arka planda ilerleyen görev. Bırakılırsa görev sürer.
-pub struct Task[T] { slot: Shared[Mutex[T?]] }
-struct Job[T] { f: Future[T], slot: Shared[Mutex[T?]] }
+pub type Task[T](slot: Shared[Mutex[T?]])
+type Job[T](f: Future[T], slot: Shared[Mutex[T?]])
 // Güvenli: görev, onu açan iş parçacığının yürütücüsünden hiç çıkmaz.
-unsafe impl[T] Send for Job[T] {}
+unsafe [T] Job[T]: Send
 
 /// Görevi arka planda başlatır; `async` kod içinden çağrılmalıdır.
-pub fn spawn[T: Owned](f: Future[T]) -> Task[T] {
-    let slot = Shared.new(Mutex.new(None))
-    var job = Job { f, slot: slot.clone() }
-    let step: Fn() -> Bool = move || {
-        let j = &mut job
-        if not future_poll(&mut j.f) { return false }
-        *j.slot.lock() = Some(future_take(&mut j.f))
+pub spawn[T: Owned](f: Future[T]) -> Task[T]
+    slot := Shared.new(Mutex.new(None))
+    var job = Job(f:, slot: slot.clone())
+    step: Fn() -> Bool = move () =>
+        j := ~job
+        if not future_poll(~j.f): return false
+        *j.slot.lock() = Some(future_take(~j.f))
         true
-    }
-    unsafe {
-        let p: *Fn() -> Bool = ptr_cast(malloc(16))
+    unsafe
+        p: *Fn() -> Bool = ptr_cast(malloc(16))
         ptr_write(p, step)
-        if y_task_push(p) == 0 { panic("task.spawn yalnızca async kod içinden çağrılabilir") }
+        if y_task_push(p) == 0: panic("task.spawn yalnızca async kod içinden çağrılabilir")
         y_wake_hint(0)
-    }
-    Task { slot }
-}
-impl[T: Owned] Task[T] {
+    Task(slot:)
+[T: Owned] Task[T]
     /// Görevin sonucunu bekler: `await t.join()`.
-    pub fn join(self) -> Future[T] { wait_slot(self.slot) }
-}
-async fn wait_slot[T](slot: Shared[Mutex[T?]]) -> T {
-    loop {
-        let r = slot.lock().take()
-        if let Some(x) = r { return x }
+    pub join(move self) -> Future[T] = wait_slot(.slot)
+async wait_slot[T](slot: Shared[Mutex[T?]]) -> T
+    loop
+        r := slot.lock().take()
+        if Some(x) := r: return x
         async_suspend()
-    }
-}
 
-struct Fd { fd: Int }
-impl Drop for Fd { fn drop(&mut self) { unsafe { y_tcp_close(self.fd) } } }
+type Fd(fd: Int)
+Fd: Drop
+    drop(~self) = unsafe: y_tcp_close(.fd)
 
 /// Engelleyen işi (dosya, uzun hesap) ayrı iş parçacığında çalıştırır; öteki görevler sürer.
-pub async fn blocking[T: Send, F: FnOnce() -> T + Send](f: F) -> T {
+pub async blocking[T: Send, F: FnOnce() -> T + Send](f: F) -> T
     var (a, b) = (0, 0)
-    if unsafe { y_pipe(ptr_of(&a), ptr_of(&b)) } < 0 { panic("iş parçacığı başlatılamadı: {last_os_error()}") }
-    let (done, end) = (Fd { fd: a }, Fd { fd: b })
-    let h = thread.spawn(move || {
-        let r = f()
+    if (unsafe: y_pipe(ptr_of(&a), ptr_of(&b))) < 0
+        panic("iş parçacığı başlatılamadı: {last_os_error()}")
+    (done, end) := (Fd(fd: a), Fd(fd: b))
+    h := thread.spawn(move () =>
+        r := f()
         drop(end)
-        r
-    })
-    let buf = [0 as Byte; 1]
-    while unsafe { y_tcp_try_read(done.fd, ptr_of(&buf[0]), 1) } == -2 { await ready(done.fd, false) }
+        r)
+    buf := [0 as Byte; 1]
+    while (unsafe: y_tcp_try_read(done.fd, ptr_of(&buf[0]), 1)) == -2: await ready(done.fd, false)
     h.join()
-}
 /// Soket hazır olana dek bekler (yalnızca std için).
-pub async fn ready(fd: Int, write: Bool) {
-    unsafe { y_wake_fd(fd, write as Int) }
+pub async ready(fd: Int, write: Bool)
+    unsafe: y_wake_fd(fd, write as Int)
     async_suspend()
-}
 /// Sırayı diğer görevlere bırakır.
-pub async fn yield_now() {
-    unsafe { y_wake_hint(0) }
+pub async yield_now()
+    unsafe: y_wake_hint(0)
     async_suspend()
-}
 /// İş parçacığını kilitlemeden bekler.
-pub async fn sleep(ms: Int) {
-    let until = unsafe { y_mono_ns() } + ms * 1000000
-    while unsafe { y_mono_ns() } < until {
-        unsafe { y_wake_hint(until) }
+pub async sleep(ms: Int)
+    until := (unsafe: y_mono_ns()) + ms * 1000000
+    while (unsafe: y_mono_ns()) < until
+        unsafe: y_wake_hint(until)
         async_suspend()
-    }
-}
 /// Tüm görevleri birlikte yürütür; sonuçlar verilen sıradadır.
-pub async fn all[T](var tasks: List[Future[T]]) -> List[T] {
+pub async all[T](var tasks: List[Future[T]]) -> List[T]
     var done = List.new()
-    for _ in 0..tasks.len() { done.push(None) }
+    for _ in 0..tasks.len(): done.push(None)
     var left = tasks.len()
-    while left > 0 {
-        for i in 0..tasks.len() {
-            if done[i].is_none() and future_poll(&mut tasks[i]) {
-                done[i] = Some(future_take(&mut tasks[i]))
+    while left > 0
+        for i in 0..tasks.len()
+            if done[i].is_none() and future_poll(~tasks[i])
+                done[i] = Some(future_take(~tasks[i]))
                 left -= 1
-            }
-        }
-        if left > 0 { async_suspend() }
-    }
-    done.into_iter().map(|x| x.unwrap()).collect()
-}
+        if left > 0: async_suspend()
+    done.into_iter().map(x => x.unwrap()).collect()
 /// İki farklı tipte görevi birlikte yürütür.
-pub async fn both[A, B](var a: Future[A], var b: Future[B]) -> (A, B) {
+pub async both[A, B](var a: Future[A], var b: Future[B]) -> (A, B)
     var (x, y) = (None, None)
-    loop {
-        if x.is_none() and future_poll(&mut a) { x = Some(future_take(&mut a)) }
-        if y.is_none() and future_poll(&mut b) { y = Some(future_take(&mut b)) }
-        if x.is_some() and y.is_some() { return (x.unwrap(), y.unwrap()) }
+    loop
+        if x.is_none() and future_poll(~a): x = Some(future_take(~a))
+        if y.is_none() and future_poll(~b): y = Some(future_take(~b))
+        if x.is_some() and y.is_some(): return (x.unwrap(), y.unwrap())
         async_suspend()
-    }
-}
 /// Süre dolarsa None döner ve görevi iptal eder (yerelleri yok edilir).
-pub async fn timeout[T](ms: Int, var f: Future[T]) -> T? {
-    let until = unsafe { y_mono_ns() } + ms * 1000000
-    loop {
-        if future_poll(&mut f) { return Some(future_take(&mut f)) }
-        if unsafe { y_mono_ns() } >= until { return None }
-        unsafe { y_wake_hint(until) }
+pub async timeout[T](ms: Int, var f: Future[T]) -> T?
+    until := (unsafe: y_mono_ns()) + ms * 1000000
+    loop
+        if future_poll(~f): return Some(future_take(~f))
+        if (unsafe: y_mono_ns()) >= until: return None
+        unsafe: y_wake_hint(until)
         async_suspend()
-    }
-}

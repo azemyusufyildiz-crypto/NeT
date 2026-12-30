@@ -3,67 +3,63 @@ pub const PI = 3.141592653589793
 pub const E = 2.718281828459045
 pub const TAU = 6.283185307179586
 
-extern "C" fn sin(x: Float) -> Float
-extern "C" fn cos(x: Float) -> Float
-extern "C" fn tan(x: Float) -> Float
-extern "C" fn asin(x: Float) -> Float
-extern "C" fn acos(x: Float) -> Float
-extern "C" fn atan(x: Float) -> Float
-extern "C" fn atan2(y: Float, x: Float) -> Float
-extern "C" fn exp(x: Float) -> Float
-extern "C" fn log(x: Float) -> Float
-extern "C" fn log2(x: Float) -> Float
-extern "C" fn log10(x: Float) -> Float
-extern "C" fn hypot(x: Float, y: Float) -> Float
-extern "C" fn cbrt(x: Float) -> Float
+extern "C" sin(x: Float) -> Float
+extern "C" cos(x: Float) -> Float
+extern "C" tan(x: Float) -> Float
+extern "C" asin(x: Float) -> Float
+extern "C" acos(x: Float) -> Float
+extern "C" atan(x: Float) -> Float
+extern "C" atan2(y, x: Float) -> Float
+extern "C" exp(x: Float) -> Float
+extern "C" log(x: Float) -> Float
+extern "C" log2(x: Float) -> Float
+extern "C" log10(x: Float) -> Float
+extern "C" hypot(x, y: Float) -> Float
+extern "C" cbrt(x: Float) -> Float
 
 /// Açılar radyandır.
-pub fn sine(x: Float) -> Float { unsafe { sin(x) } }
-pub fn cosine(x: Float) -> Float { unsafe { cos(x) } }
-pub fn tangent(x: Float) -> Float { unsafe { tan(x) } }
-pub fn arcsin(x: Float) -> Float { unsafe { asin(x) } }
-pub fn arccos(x: Float) -> Float { unsafe { acos(x) } }
-pub fn arctan(x: Float) -> Float { unsafe { atan(x) } }
+pub sine(x: Float) -> Float = unsafe: sin(x)
+pub cosine(x: Float) -> Float = unsafe: cos(x)
+pub tangent(x: Float) -> Float = unsafe: tan(x)
+pub arcsin(x: Float) -> Float = unsafe: asin(x)
+pub arccos(x: Float) -> Float = unsafe: acos(x)
+pub arctan(x: Float) -> Float = unsafe: atan(x)
 /// (x, y) noktasının açısı.
-pub fn angle(y: Float, x: Float) -> Float { unsafe { atan2(y, x) } }
-pub fn exponential(x: Float) -> Float { unsafe { exp(x) } }
+pub angle(y, x: Float) -> Float = unsafe: atan2(y, x)
+pub exponential(x: Float) -> Float = unsafe: exp(x)
 /// Doğal logaritma.
-pub fn ln(x: Float) -> Float { unsafe { log(x) } }
-pub fn lg2(x: Float) -> Float { unsafe { log2(x) } }
-pub fn lg10(x: Float) -> Float { unsafe { log10(x) } }
-pub fn sqrt(x: Float) -> Float { x.sqrt() }
-pub fn cube_root(x: Float) -> Float { unsafe { cbrt(x) } }
+pub ln(x: Float) -> Float = unsafe: log(x)
+pub lg2(x: Float) -> Float = unsafe: log2(x)
+pub lg10(x: Float) -> Float = unsafe: log10(x)
+pub sqrt(x: Float) -> Float = x.sqrt()
+pub cube_root(x: Float) -> Float = unsafe: cbrt(x)
 /// Dik üçgenin hipotenüsü.
-pub fn hypotenuse(x: Float, y: Float) -> Float { unsafe { hypot(x, y) } }
-pub fn radians(degrees: Float) -> Float { degrees * PI / 180.0 }
-pub fn degrees(radians: Float) -> Float { radians * 180.0 / PI }
+pub hypotenuse(x, y: Float) -> Float = unsafe: hypot(x, y)
+pub radians(degrees: Float) -> Float = degrees * PI / 180.0
+pub degrees(radians: Float) -> Float = radians * 180.0 / PI
 /// En büyük ortak bölen.
-pub fn gcd(a: Int, b: Int) -> Int {
+pub gcd(a, b: Int) -> Int
     var (x, y) = (a.abs(), b.abs())
-    while y != 0 {
-        let t = x % y
+    while y != 0
+        t := x % y
         x = y
         y = t
-    }
     x
-}
 /// En küçük ortak kat.
-pub fn lcm(a: Int, b: Int) -> Int { if a == 0 or b == 0 { 0 } else { (a / gcd(a, b) * b).abs() } }
-pub fn is_prime(n: Int) -> Bool {
-    if n < 2 { return false }
-    if n < 4 { return true }
-    if n % 2 == 0 or n % 3 == 0 { return false }
+pub lcm(a, b: Int) -> Int = if a == 0 or b == 0: 0 else (a / gcd(a, b) * b).abs()
+pub is_prime(n: Int) -> Bool
+    if n < 2: return false
+    if n < 4: return true
+    if n % 2 == 0 or n % 3 == 0: return false
     var i = 5
-    while i <= n / i {
-        if n % i == 0 or n % (i + 2) == 0 { return false }
+    while i <= n / i
+        if n % i == 0 or n % (i + 2) == 0: return false
         i += 6
-    }
     true
-}
-pub fn factorial(n: Int) -> Int? {
+pub factorial(n: Int) -> Int?
     var r = 1
-    for i in 2..=n { r = r.checked_mul(i)? }
+    for i in 2..=n: r = r.checked_mul(i)?
     Some(r)
-}
 /// Ortalama; liste boşsa None.
-pub fn mean(v: &List[Float]) -> Float? { if v.is_empty() { None } else { Some(v.iter().sum() / v.len() as Float) } }
+pub mean(v: &List[Float]) -> Float?
+    if v.is_empty(): None else Some(v.iter().sum() / v.len() as Float)

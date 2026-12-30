@@ -1,0 +1,45 @@
+// NeT ile yazılmış NeT derleyicisi.
+use diag.Level
+use driver
+use resolve.Package
+use std.os
+use types.Program
+
+klasor(yol: &String) -> String
+    var p = yol.split("/")
+    p.pop()
+    if p.is_empty(): "." else p.join("/")
+
+report(p: &Program)
+    for d in &p.diags: eprint(p.sm.render(d, false))
+    n := p.diags.iter().filter(d => d.level == Level.Error).count()
+    if n > 0: eprint("{n} hata bulundu")
+
+calistir() -> ()!
+    a := os.args()
+    release := a.contains("--release")
+    var out = ""
+    var yer: List[String] = []
+    var i = 0
+    while i < a.len()
+        if a[i] == "-o" and i + 1 < a.len()
+            out = a[i + 1].clone()
+            i += 1
+        else if a[i] != "--release"
+            yer.push(a[i].clone())
+        i += 1
+    if yer.len() < 2 or not ["check", "ir", "build"].contains(&yer[0])
+        return fail("kullanım: net check|ir|build <dosya.nt> [-o çıktı] [--release]")
+    dosya := &yer[1]
+    pk := Package(name: "main", src: klasor(dosya), deps: Map.new())
+    (p, m) := driver.analyze(dosya, [pk])
+    report(&p)
+    Some(m) := m else os.exit(1)
+    if yer[0] == "ir": write(driver.ir(&p, &m, release)?)
+    if yer[0] == "build"
+        if out.is_empty(): out = "build/a.out"
+        driver.build(&p, &m, &driver.Options(release:, out: out.clone()))?
+        eprint("üretildi: {out}")
+    Ok(())
+
+main() -> ()! = calistir()

@@ -30,7 +30,7 @@ pub enum TyK {
     Ptr(Box<TypeExpr>),
     Tuple(Vec<TypeExpr>),
     Array(Box<TypeExpr>, u64),
-    /// `[T]`; yalnızca `&[T]` ve `&mut [T]` içinde geçerlidir.
+    /// `[T]`; yalnızca `&[T]` ve `~[T]` içinde geçerlidir.
     Slice(Box<TypeExpr>),
     /// `Self.Ad`: ilişkili tip.
     SelfAssoc(Name),
@@ -179,6 +179,8 @@ pub enum PatK {
     Struct(Vec<Name>, Vec<(Ident, Pat)>, bool),
     Tuple(Vec<Pat>),
     Or(Vec<Pat>),
+    /// `Ad(a, ..)`: varyantın kalan alanları.
+    Rest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

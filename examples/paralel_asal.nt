@@ -1,23 +1,20 @@
 // Asal sayma işini iş parçacıklarına bölmek: thread, channel, Shared, Atomic.
-use std.{math, thread}
+use std.(math, thread)
 use std.thread.Atomic
 
-fn main() {
-    let sinir = 200000
-    let parca = 4
-    let denenen = Shared.new(Atomic.new(0))
-    let (gonder, al) = thread.channel()
-    for i in 0..parca {
-        let gonder = gonder.clone()
-        let denenen = denenen.clone()
-        thread.spawn(move || {
-            let sayi = (i..sinir).step_by(parca).filter(|n| math.is_prime(*n)).count()
+main()
+    sinir := 200000
+    parca := 4
+    denenen := Shared.new(Atomic.new(0))
+    (gonder, al) := thread.channel()
+    for i in 0..parca
+        gonder := gonder.clone()
+        denenen := denenen.clone()
+        thread.spawn(move () =>
+            sayi := (i..sinir).step_by(parca).filter(n => math.is_prime(*n)).count()
             denenen.add((sinir - i + parca - 1) / parca)
-            gonder.send((i, sayi))
-        })
-    }
+            gonder.send((i, sayi)))
     drop(gonder)  // son gönderici kapanınca alıcı biter
-    let sonuclar = al.sorted()
-    for (i, n) in sonuclar { print("parça {i}: {n} asal") }
-    print("toplam: {sonuclar.iter().map(|x| x.1).sum()} asal, {denenen.load()} sayı denendi")
-}
+    sonuclar := al.sorted()
+    for (i, n) in sonuclar: print("parça {i}: {n} asal")
+    print("toplam: {sonuclar.iter().map(x => x.1).sum()} asal, {denenen.load()} sayı denendi")

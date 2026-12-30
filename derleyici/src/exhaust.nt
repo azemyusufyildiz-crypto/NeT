@@ -1,0 +1,171 @@
+use diag.(Diag, Span)
+use ek.*
+use hir.*
+use types.*
+use walk
+
+// Desen eşleştirmede eksiksizlik ve erişilemez dal denetimi (Maranget'in "useful" algoritması).
+
+pub check(p: ~Program, root: &Expr)
+    var ds = []
+    walk.each(root, ~(e => when &e.k
+        EK.Match(s, arms) ->
+            var rows: List[List[Pat]] = []
+            for a in arms
+                row := [a.pat.clone()]
+                if a.span != e.span and not has_err(&a.pat) and useful(p, &rows, &row).is_none()
+                    ds.push(Diag.warning("U0004", a.span, "bu dala hiçbir zaman ulaşılamaz; önceki dallar tüm durumları kapsıyor"))
+                if a.guard.is_none(): rows.push(row)
+            if arms.iter().all(a => not has_err(&a.pat)) and s.ty != Ty.Error
+                if Some(w) := useful(p, &rows, &[wild(&s.ty, s.span)])
+                    ds.push(
+                        Diag.error("E0301", s.span, "`when` tüm durumları kapsamıyor: '{w[0]}' ele alınmamış")
+                            .help("eksik dalı ya da `_ -> ...` dalını ekleyin"),
+                    )
+        EK.Block(ss, _) ->
+            for s in ss
+                if Stmt.Let(pt, _, None) := s
+                    if not has_err(pt) and not pt.k is PK.Bind(..)
+                        if Some(w) := useful(p, &[[pt.clone()]], &[wild(&pt.ty, pt.span)])
+                            ds.push(
+                                Diag.error("E0301", pt.span, "desen her değere uymaz: '{w[0]}' ele alınmamış")
+                                    .help("`desen := değer else return` ya da `when` kullanın"),
+                            )
+        _ -> ()))
+    p.diags.append(ds)
+
+has_err(p: &Pat) -> Bool
+    p.ty == Ty.Error or
+        when &p.k
+            PK.Deref(q) -> has_err(q)
+            PK.Variant(_, v) | PK.Tuple(v) | PK.Or(v) -> v.iter().any(has_err)
+            _ -> false
+
+wild(t: &Ty, s: Span) -> Pat = Pat(k: PK.Wild, ty: t.clone(), span: s)
+
+type Ctor: Clone, Eq
+    Variant(Int)
+    Tuple
+    Bool(Bool)
+    Range(Buyuk, Buyuk)
+    Str(String)
+    Float(U64)
+    /// Sonsuz tiplerde "geri kalan her şey".
+    Other
+
+is_wild(p: &Pat) -> Bool = p.k is PK.Wild | PK.Bind(..)
+
+/// Satırdaki ilk desen `c` kurucusuna uyuyorsa alt desenleri açar.
+specialize(row: &[Pat], c: &Ctor, ftys: &[Ty], out: ~List[List[Pat]])
+    h := &row[0]
+    with := (var v: List[Pat]) =>
+        v.append((&row[1..row.len()]).to_list())
+        v
+    when (&h.k, c)
+        (PK.Wild | PK.Bind(..), _) -> out.push(with(ftys.iter().map(t => wild(t, h.span)).collect()))
+        (PK.Or(v), _) ->
+            for q in v
+                var r = [q.clone()]
+                r.append((&row[1..row.len()]).to_list())
+                specialize(&r, c, ftys, out)
+        (PK.Variant(i, v), Ctor.Variant(j)) if i == j -> out.push(with(v.clone()))
+        (PK.Tuple(v), Ctor.Tuple) -> out.push(with(v.clone()))
+        (PK.Deref(q), Ctor.Tuple) -> out.push(with([(**q).clone()]))
+        (PK.Bool(a), Ctor.Bool(b)) if a == b -> out.push(with([]))
+        (PK.Int(n), Ctor.Range(a, b)) if n <= a and b <= n -> out.push(with([]))
+        (PK.Char(n), Ctor.Range(a, b)) if Buyuk.of(*n as Int) <= *a and *b <= Buyuk.of(*n as Int) -> out.push(with([]))
+        (PK.Range(x, y), Ctor.Range(a, b)) if x <= a and b <= y -> out.push(with([]))
+        (PK.Str(s), Ctor.Str(t)) if s == t -> out.push(with([]))
+        (PK.Float(f), Ctor.Float(g)) if float_bits(*f) == *g -> out.push(with([]))
+        _ -> ()
+
+bounds(p: &Pat, v: ~List[(Buyuk, Buyuk)]) = when &p.k
+    PK.Int(n) -> v.push((*n, *n))
+    PK.Char(c) -> v.push((Buyuk.of(*c as Int), Buyuk.of(*c as Int)))
+    PK.Range(a, b) -> v.push((*a, *b))
+    PK.Or(q) -> q.iter().for_each(x => bounds(x, v))
+    _ -> ()
+lits(p: &Pat, v: ~List[Ctor])
+    c := when &p.k
+        PK.Str(s) -> Ctor.Str(s.to_string())
+        PK.Float(f) -> Ctor.Float(float_bits(*f))
+        PK.Or(q) -> return q.iter().for_each(x => lits(x, v))
+        _ -> return
+    if not v.contains(&c): v.push(c)
+
+ctors(p: &Program, t: &Ty, heads: &[&Pat]) -> List[(Ctor, List[Ty])] = when t
+    Ty.Adt(i, a) if not p.is_lang(*i, "String") -> p.adts[*i]
+        .variants
+        .iter()
+        .enumerate()
+        .map(((k, v)) => (Ctor.Variant(k), v.fields.iter().map(f => f.ty.subst(a)).collect()))
+        .collect()
+    Ty.Tuple(v) -> [(Ctor.Tuple, v.clone())]
+    Ty.Ref(_, t) -> [(Ctor.Tuple, [(**t).clone()])]
+    Ty.Bool -> [(Ctor.Bool(false), []), (Ctor.Bool(true), [])]
+    Ty.Int(_) | Ty.Char ->
+        (lo, hi) := if Ty.Int(k) := t: k.range() else (Buyuk.of(0), Buyuk.of(0x10FFFF))
+        var bs = []
+        heads.iter().for_each(h => bounds(h, ~bs))
+        var cuts = [lo]
+        for (a, b) in bs
+            cuts.push(a)
+            if b < hi: cuts.push(b.arti(1))
+        cuts.retain(c => *c >= lo and *c <= hi)
+        cuts.sort()
+        cuts.dedup()
+        (0..cuts.len()).map(i => (Ctor.Range(cuts[i], cuts.get(i + 1).map_or(hi, x => x.arti(-1))), [])).collect()
+    _ ->
+        var v = []
+        heads.iter().for_each(h => lits(h, ~v))
+        v.push(Ctor.Other)
+        v.into_iter().map(c => (c, [])).collect()
+
+describe(p: &Program, t: &Ty, c: &Ctor, sub: &[String]) -> String = when (c, t)
+    (Ctor.Variant(i), Ty.Adt(a, _)) ->
+        ad := &p.adts[*a]
+        if not ad.is_enum: return "{ad.name}(..)"
+        n := &ad.variants[*i].name
+        if sub.is_empty(): n.to_string() else "{n}({sub.join(", ")})"
+    (Ctor.Tuple, Ty.Ref(..)) -> sub[0].clone()
+    (Ctor.Tuple, _) -> "({sub.join(", ")})"
+    (Ctor.Bool(b), _) -> b.to_string()
+    (Ctor.Range(a, b), Ty.Char) if a == b -> Char.from(a.to_int()).map_or("_", c => "'{c}'")
+    (Ctor.Range(a, b), Ty.Int(k)) ->
+        (lo, hi) := k.range()
+        if a == b
+            a.to_string()
+        else if *a == lo and *b == hi
+            "_"
+        else
+            "{a}..={b}"
+    _ -> "_"
+
+/// `q`, önceki satırların kapsamadığı bir değere uyuyorsa örnek bir tanık döndürür.
+useful(p: &Program, rows: &[List[Pat]], q: &[Pat]) -> Option[List[String]]
+    Some(h) := q.first() else
+        return if rows.is_empty(): Some([]) else None
+    if is_wild(h) and rows.iter().all(r => is_wild(&r[0]))
+        // Sütun hiç ayrım yapmıyor. (Varyantsız enum'un değeri yoktur.)
+        if Ty.Adt(i, _) := &h.ty
+            if p.adts[*i].is_enum and p.adts[*i].variants.is_empty()
+                return None
+        rest: List[List[Pat]] = rows.iter().map(r => r[1..r.len()].to_list()).collect()
+        var w = useful(p, &rest, &q[1..q.len()])?
+        w.insert(0, "_")
+        return Some(w)
+    var heads: List[&Pat] = rows.iter().map(r => &r[0]).collect()
+    heads.push(h)
+    for (c, ftys) in ctors(p, &h.ty, &heads)
+        var qs = []
+        specialize(q, &c, &ftys, ~qs)
+        if qs.is_empty(): continue
+        var rs = []
+        rows.iter().for_each(r => specialize(r, &c, &ftys, ~rs))
+        for qq in qs
+            if Some(var w) := useful(p, &rs, &qq)
+                rest := w.split_off(ftys.len())
+                var out = [describe(p, &h.ty, &c, &w)]
+                out.append(rest)
+                return Some(out)
+    None

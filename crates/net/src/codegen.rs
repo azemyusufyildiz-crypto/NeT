@@ -7,6 +7,7 @@ use crate::diag::Span;
 use crate::dwarf::{self, Dwarf};
 use crate::mir::*;
 use crate::types::*;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::rc::Rc;
@@ -22,9 +23,22 @@ enum Inst {
     Shim(FnId, Vec<Ty>, bool),
 }
 
+/// Gövdeler. Standart kütüphaneninkiler ilk istendiklerinde üretilir.
+#[derive(Default)]
 pub struct Mirs {
-    pub fns: HashMap<FnId, Rc<Body>>,
-    pub closures: HashMap<ClosureId, Rc<Body>>,
+    pub fns: RefCell<HashMap<FnId, Rc<Body>>>,
+    pub closures: RefCell<HashMap<ClosureId, Rc<Body>>>,
+}
+
+impl Mirs {
+    fn body(&self, p: &Program, f: FnId) -> Option<Rc<Body>> {
+        if let Some(b) = self.fns.borrow().get(&f) {
+            return Some(b.clone());
+        }
+        let ds = crate::driver::lower_std(p, f, self)?;
+        assert!(ds.is_empty(), "standart kütüphane hatası: {}", ds[0].msg);
+        self.fns.borrow().get(&f).cloned()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -72,6 +86,9 @@ pub fn generate(p: &Program, m: &Mirs, main: Option<FnId>, mode: Mode, release: 
     while let Some(i) = g.queue.pop() {
         g.instance(i);
     }
+    if release {
+        merge_same(&mut g.out, &mut g.globals);
+    }
     let mut o = String::from("; NeT derleyicisi tarafından üretildi\n");
     let mut d: Vec<_> = g.decls.iter().cloned().collect();
     d.sort();
@@ -89,6 +106,82 @@ pub fn generate(p: &Program, m: &Mirs, main: Option<FnId>, mode: Mode, release: 
         o += &d.finish();
     }
     o
+}
+
+/// Metni, bilinen fonksiyon adlarından böler: (aradaki metinler, adların sıraları).
+fn split_names<'t>(t: &'t str, ids: &HashMap<&str, usize>) -> (Vec<&'t str>, Vec<usize>) {
+    let (mut texts, mut names, mut from, mut at) = (vec![], vec![], 0, 0);
+    while let Some(i) = t[at..].find("@y") {
+        let s = at + i;
+        let e = t[s + 1..].find(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.').map_or(t.len(), |k| s + 1 + k);
+        if let Some(n) = ids.get(&t[s..e]) {
+            texts.push(&t[from..s]);
+            names.push(*n);
+            from = e;
+        }
+        at = e;
+    }
+    texts.push(&t[from..]);
+    (texts, names)
+}
+
+/// Gövdesi birebir aynı olan fonksiyonlardan (ör. `List[&A].len` ile `List[&B].len`) yalnızca
+/// ilkini bırakır. Fonksiyonlar önce metinlerine göre öbeklenir; öbekler, çağırdıkları
+/// fonksiyonların öbekleri ayrıştıkça bölünür. Bölünme bitince aynı öbektekiler eşdeğerdir.
+fn merge_same(out: &mut String, globals: &mut String) {
+    let head = "\ndefine internal ";
+    let chunks: Vec<&str> = out.split_inclusive("\n}\n").collect();
+    let mut ids: HashMap<&str, usize> = HashMap::new();
+    for (i, c) in chunks.iter().enumerate() {
+        if let (true, Some(s)) = (c.starts_with(head), c.find("@y")) {
+            ids.insert(&c[s..s + c[s..].find('(').unwrap()], i);
+        }
+    }
+    let parts: Vec<_> = chunks.iter().map(|c| split_names(c, &ids)).collect();
+    let mut seen: HashMap<&[&str], usize> = HashMap::new();
+    let mut class: Vec<usize> = vec![];
+    for p in &parts {
+        let n = seen.len();
+        class.push(*seen.entry(&p.0).or_insert(n));
+    }
+    let mut count = seen.len();
+    loop {
+        let mut seen: HashMap<(usize, Vec<usize>), usize> = HashMap::new();
+        let next: Vec<usize> = (0..parts.len())
+            .map(|i| {
+                let n = seen.len();
+                *seen.entry((class[i], parts[i].1.iter().map(|x| class[*x]).collect())).or_insert(n)
+            })
+            .collect();
+        class = next;
+        if seen.len() == count {
+            break;
+        }
+        count = seen.len();
+    }
+    let mut first = vec![usize::MAX; count];
+    let mut names = vec![""; chunks.len()];
+    ids.iter().for_each(|(n, i)| names[*i] = n);
+    for (i, c) in class.iter().enumerate() {
+        first[*c] = first[*c].min(i);
+    }
+    let write = |(texts, uses): &(Vec<&str>, Vec<usize>), to: &mut String| {
+        for (i, t) in texts.iter().enumerate() {
+            *to += t;
+            if let Some(u) = uses.get(i) {
+                *to += names[first[class[*u]]];
+            }
+        }
+    };
+    let (mut o, mut gl) = (String::with_capacity(out.len()), String::new());
+    for (i, p) in parts.iter().enumerate() {
+        if first[class[i]] == i {
+            write(p, &mut o);
+        }
+    }
+    write(&split_names(globals, &ids), &mut gl);
+    *out = o;
+    *globals = gl;
 }
 
 fn sanitize(s: &str) -> String {
@@ -489,7 +582,7 @@ impl<'a> Gen<'a> {
         let name = self.names[&i].clone();
         match i {
             Inst::Fn(f, s) => {
-                let Some(b) = self.m.fns.get(&f).cloned() else { return };
+                let Some(b) = self.m.body(self.p, f) else { return };
                 let track = self.p.fns[f].track;
                 let cold = self.p.fns[f].decl.attrs.iter().any(|a| &**a == "cold");
                 let mut fg = FnGen::new(self, b, s);
@@ -502,7 +595,7 @@ impl<'a> Gen<'a> {
                 fg.run(&name);
             }
             Inst::Closure(c, s) => {
-                let Some(b) = self.m.closures.get(&c).cloned() else { return };
+                let Some(b) = self.m.closures.borrow().get(&c).cloned() else { return };
                 FnGen::new(self, b, s).run(&name);
             }
             Inst::Drop(t) => self.drop_glue(&name, &t),
@@ -774,7 +867,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
             let _ = writeln!(self.allocas, "  %l0 = alloca [{} x i8], align {}", s.max(1), a);
         }
         let mut stores = String::new();
-        let mut by_ptr = HashSet::new();
+        let mut by_ptr = std::collections::BTreeSet::new();
         for (i, t) in &args {
             let l = i + 1;
             if self.g.scalar(&params[*i]).is_some() {

@@ -5,44 +5,62 @@
 - Kaynak UTF-8'dir. Adlar Unicode harf ya da `_` ile başlar; tipler ve varyantlar büyük harfle başlamalıdır.
 - Yorumlar: `//`, iç içe geçebilen `/* */`, belge için `///`.
 - Metin: `"..."` (kaçışlar `\n \t \r \0 \e \\ \" \' \{ \} \u{...}`, gömme `{ifade}` ve `{ifade:biçim}`) ya da ham `` `...` ``.
-- Anahtar kelimeler: `fn let var const struct enum trait impl for in if else while loop match return break continue use pub macro test async await unsafe extern move mut and or not as true false self Self dyn`. Bağlama bağlı: `with`, `from`, `type`, `Fn`, `FnOnce`.
+- Anahtar kelimeler: `var const trait for in if else while loop when do return break continue use pub macro test async await unsafe extern move and or not as true false self Self dyn`. Bağlama bağlı: `type`, `is`, `from`, `Fn`, `FnOnce`.
 
-### Satır sonu kuralı
+### Yerleşim kuralı
 
-Deyim satır sonunda ya da `;` ile biter. Şu durumlarda sürer: `(` ya da `[` içindeyken, satır ikili operatörle bitiyorsa, sonraki satır `.` ile başlıyorsa.
+Bloklar girintiyle belirlenir; süslü parantez ve noktalı virgül yoktur. Bir bloğun satırları aynı girintidedir.
+
+- Bloktan **daha içeride** başlayan satır, önceki satırın devamıdır; gövde beklenen yerde yeni bir blok açar.
+- `if`, `while`, `for` ve `when` başlığı satır sonunda biter. Sürdürmek için parantez kullanın ya da satırı bir operatörle bitirin.
+- `(` ve `[` içinde satır sonları anlamsızdır. İçerideki kapanış ve `when` blokları yine girintiyle ayrışır.
+- Tek deyimlik gövde aynı satıra yazılabilir: fonksiyonda `=`, denetim yapılarında `:`, `else`, `->` ve `=>` sonrasında doğrudan. Boş gövde `()` ile yazılır.
+- Alt satırdaki `else`, aynı bloktaki en yakın `if`e aittir; tek satırlık gövdedeki bir `if`e bağlanmaz.
 
 ## Gramer (EBNF)
 
+`GÖVDE(s)` = girintili blok ya da `s` ve aynı satırda tek deyim. `ALT{x}` = daha içeride, her satırda bir `x`.
+
 ```ebnf
 dosya     = { öğe } ;
-öğe       = fn | tip | trait | impl | use | const | makro | test ;
-fn        = { "@" AD } ["pub"] ["unsafe"] ["async"] ["extern" [METİN]] "fn" AD [generics]
-            "(" [param { "," param }] ")" ["->" T ["from" AD { "," AD }]] [blok] ;
-param     = ["&" ["mut"] | "var"] "self" | ["var"] AD ":" T ;
+öğe       = fn | tip | trait | uygulama | use | const | makro | test ;
+fn        = { "@" AD } ["pub"] ["unsafe"] ["async"] ["extern" [METİN]] ad [generics]
+            "(" [param { "," param }] ")" ["->" T ["from" AD { "," AD }]] [GÖVDE("=")] ;
+param     = ["~" | "move" | "var"] "self" | ["var"] ad { "," ["var"] ad } ":" T ;
 generics  = "[" AD [":" sınır { "+" sınır }] { "," ... } "]" ;
 sınır     = T | ("Fn" | "FnOnce") "(" [T {"," T}] ")" ["->" T] ;
-tip       = ["pub"] "struct" AD [generics] ["with" AD {"," AD}] ["{" {["pub"] AD ":" T} "}"]
-          | ["pub"] "enum" AD [generics] ["with" ...] "{" { AD ["(" [AD ":"] T {"," ...} ")"] } "}" ;
-trait     = ["pub"] "trait" AD [generics] [":" T {"+" T}] "{" {fn | "type" AD [":" sınır {"+" sınır}]} "}" ;
-impl      = ["unsafe"] "impl" [generics] [T "for"] T "{" {fn | "type" AD "=" T} "}" ;
-use       = ["pub"] "use" AD {"." AD} [".{" AD {"," AD} "}" | ".*" | "as" AD] ;
+tip       = ["pub"] "type" AD [generics] ["(" alanlar {"," alanlar} ")"] [":" AD {"," AD}]
+            ["=" varyant {"|" varyant}] [ALT{ alanlar | varyant | fn }] ;
+alanlar   = ["pub"] ad { "," ["pub"] ad } ":" T ;
+varyant   = AD ["(" (T | alanlar) {"," ...} ")"] ;
+trait     = ["pub"] "trait" AD [generics] [":" T {"+" T}] [ALT{ fn | "type" AD [":" sınır {"+" sınır}] }] ;
+uygulama  = ["unsafe"] [generics] T [":" T] [ALT{ fn | "type" AD "=" T }] ;   (* Tip: Trait *)
+use       = ["pub"] "use" AD {"." AD} [".(" AD {"," AD} ")" | ".*" | "as" AD] ;
 const     = ["pub"] "const" AD [":" T] "=" ifade ;
-makro     = ["pub"] "macro" AD "(" [AD {"," AD} ["..."]] ")" "{" tokenlar "}" ;
-test      = "test" METİN blok ;
+makro     = ["pub"] "macro" AD "(" [AD {"," AD} ["..."]] ")" GÖVDE("=") ;
+test      = "test" METİN GÖVDE(":") ;
 
-T         = ( yol ["[" targ {"," targ} "]"] | "Self" ["." AD] | "&" ["mut"] "[" T "]" | "&" ["mut"] T | "*" T | "(" [T {"," T}] ")"
+T         = ( yol ["[" targ {"," targ} "]"] | "Self" ["." AD] | ("&" | "~") "[" T "]" | ("&" | "~") T | "*" T | "(" [T {"," T}] ")"
             | "[" T ";" TAMSAYI "]" | "Fn" "(" ... ")" ["->" T] | "dyn" yol | "_" ) { "?" | "!" } ;
 targ      = T | AD "=" T ;
 
-blok      = "{" { deyim } "}" ;
-deyim     = ("let" | "var") desen [":" T] "=" ifade ["else" blok] | ifade ;
-ifade     = if | while | for | loop | match | blok | "unsafe" blok | kapanış
-          | "return" [ifade] | "break" [ifade] | "continue" | operatörlü ifade ;
-kapanış   = ["move"] "|" [desen [":" T] {"," ...}] "|" ["->" T] ifade ;
-desen     = tekil { "|" tekil } ;
-tekil     = "_" | ["var"] AD | sabit | sabit (".." | "..=") sabit | yol ["(" desen {"," desen} ")"]
-          | yol "{" AD [":" desen] {"," ...} [".."] "}" | "(" desen {"," desen} ")" ;
+deyim     = desen ":=" ifade [DEĞİLSE] | "var" desen [":" T] "=" ifade [DEĞİLSE] | desen ":" T "=" ifade [DEĞİLSE] | ifade ;
+DEĞİLSE   = "else" GÖVDE("") ;
+ifade     = "if" başlık GÖVDE(":") ["else" (if | GÖVDE(""))] | "while" başlık GÖVDE(":")
+          | "for" desen "in" ifade GÖVDE(":") | "loop" GÖVDE(":") | "do" GÖVDE(":") | "unsafe" GÖVDE(":")
+          | "when" ifade (ALT{ dal } | ":" dal {"," dal}) | kapanış
+          | "return" [ifade] | "break" [ifade] | "continue" | operatörlü ifade
+          | ifade "is" desen                       (* Bool; değişken bağlamak için `if desen := değer` *)
+          | yol "(" [ad ":" [ifade] {"," ...}] [".." ifade] ")" ;   (* alanlı değer; `x:` = `x: x` *)
+başlık    = [desen ":="] ifade ;
+dal       = desen ["if" ifade] "->" GÖVDE("") ;
+kapanış   = ["move"] (ad | "(" [desen [":" T] {"," ...}] ")" ["->" T]) "=>" GÖVDE("") ;
+desen     = tekil { "|" tekil } ;   (* bütün seçenekler aynı değişkenleri aynı tiplerle bağlar *)
+tekil     = "_" | ["var"] ad | sabit | sabit (".." | "..=") sabit | yol ["(" [desen | ".."] {"," (desen | "..")} ")"]
+          | yol "(" ad ":" [desen] {"," ...} [".."] ")" | "(" desen {"," desen} ")" ;
 ```
+
+`ad` küçük harfle, `AD` tiplerde ve varyantlarda büyük harfle başlar; ayrıştırma buna dayanır. Metot içinde `.x`, `self.x` demektir. `~x` değiştirilebilir ödünç alır, `^x` bitleri ters çevirir.
 
 `T?` = `Option[T]`, `T!` = `Result[T, Error]`. `?`/`!` en içteki tipe değil, yazılan tipin tümüne uygulanır; `&T?` ise `&(T?)` demektir, isteğe bağlı referans `Option[&T]` yazılır.
 
@@ -51,24 +69,25 @@ tekil     = "_" | ["var"] AD | sabit | sabit (".." | "..=") sabit | yol ["(" des
 Fonksiyon imzaları açık yazılır, gövde içi birleştirme (unification) ile çıkarılır. Tamsayı sabitinin varsayılanı `Int`, gerektiğinde `Float`'tır. Beklenen tip biliniyorsa şu dönüşümler kendiliğinden yapılır:
 
 1. `T` → `&T` (paylaşımlı ödünç)
-2. `&mut T` → `&T`, `&Box[T]` → `&T` (deref)
-3. `&T` → `T`, yalnızca `T: Copy` ise
+2. `~T` → `&T`, `&Box[T]` → `&T` (deref)
+3. `&T` ya da `&Box[T]` → `T`, `T` kopyalanabiliyorsa; `T` → `~T`, değiştirilebilir bir yer ise; `List[&T]` → `List[T]` ve `Option[&T]` → `T?`, `T` kopyalanabiliyorsa
 4. `T` → `dyn Trait`, kapanış → `Fn(..)`
-5. `List[T]`, `[T; N]`, `&mut [T]` ve bunlara referanslar → `&[T]`; `&mut List[T]`, `&mut [T; N]` → `&mut [T]`
+5. `List[T]`, `[T; N]`, `~[T]` ve bunlara referanslar → `&[T]`; `~List[T]`, `~[T; N]` → `~[T]`
 
-`l[a..b]` ve `l[a..=b]` dilim (`&[T]`), `&mut l[a..b]` değiştirilebilir dilim üretir. `String` ve `StringView` için `s[a..b]`, bayt aralığını gösteren `StringView` verir. Aralık indeks yerinde doğrudan yazılmalıdır; bir değişkende tutulan `Range` ile dilim alınamaz.
+`l[a..b]` ve `l[a..=b]` dilim (`&[T]`), `~l[a..b]` değiştirilebilir dilim üretir. `String` ve `StringView` için `s[a..b]`, bayt aralığını gösteren `StringView` verir. Aralık indeks yerinde doğrudan yazılmalıdır; bir değişkende tutulan `Range` ile dilim alınamaz.
 
 ## Sahiplik kuralları
 
-1. `Copy` olmayan değer atama, argüman ve dönüşle taşınır. Yerelin alanları ayrı ayrı taşınabilir; `Drop` uygulayan tipten alan taşınamaz.
-2. `&` arkasındaki hiçbir yer değiştirilemez ya da `&mut` ödünç alınamaz; araya giren bir `&mut` alan bunu değiştirmez. Bir yer, canlı bir `&mut` varken başka yolla kullanılamaz; canlı bir `&` varken değiştirilemez. Ödünç son kullanımda biter (akışa duyarlı).
+1. `Copy` olmayan değer atama, argüman ve dönüşle taşınır. Taşınan yer sonra kullanılıyorsa ya da ödünç arkasındaysa ve tipi `Clone` ise taşıma yerine: hedef, parametresini yalnızca okuyan bir fonksiyonsa çağrı boyunca ödünç verilir; değilse `clone` çağrılır. `Clone`, `Drop` uygulamayan ve bütün alanları `Clone` olan tiplere kendiliğinden eklenir. Yerelin alanları ayrı ayrı taşınabilir; `Drop` uygulayan tipten alan taşınamaz.
+2. `&` arkasındaki hiçbir yer değiştirilemez ya da `~` ödünç alınamaz; araya giren bir `~` alan bunu değiştirmez. Bir yer, canlı bir `~` varken başka yolla kullanılamaz; canlı bir `&` varken değiştirilemez. Ödünç son kullanımda biter (akışa duyarlı).
 3. Değer yok edilirken ödünçte olamaz.
-4. Metot alıcısının `&mut` ödüncü, argümanlar hesaplandıktan sonra başlar.
-5. **Dönen referansın kaynağı:** `from` varsa orada sayılanlar; `&self`/`&mut self` metodunda `self`; diğerlerinde tüm parametreler. `from Self`, `self`in yalnızca içindeki referanslardır.
-6. Referans içeren struct'ın tek ve gizli bir yaşam süresi vardır.
-7. `dyn Trait`, `Fn(..)` ve iş parçacığı kapanışları `Send` olmalıdır: referans içeremez, ham işaretçi içeremez (`unsafe impl Send` dışında).
+   2 ve 3, `&` ödünç için çiğneniyorsa ve ödünç alınan yer kopyalanabiliyorsa ödünç, yerin o anki bir kopyasından alınmış sayılır. `NET_KATI=1` bunu kapatır.
+4. Metot alıcısının `~` ödüncü, argümanlar hesaplandıktan sonra başlar.
+5. **Dönen referansın kaynağı:** `from` varsa orada sayılanlar; `self`/`~self` metodunda `self`; diğerlerinde tüm parametreler. `from Self`, `self`in yalnızca içindeki referanslardır.
+6. Referans içeren tipin tek ve gizli bir yaşam süresi vardır.
+7. `dyn Trait`, `Fn(..)` ve iş parçacığı kapanışları `Send` olmalıdır: referans içeremez, ham işaretçi içeremez (`unsafe Tip: Send` dışında).
 
-Yok etme sırası: yereller ters tanım sırasıyla; struct alanları tanım sırasıyla; geçiciler deyim sonunda. `let x = &geçici` geçiciyi blok sonuna uzatır.
+Yok etme sırası: yereller ters tanım sırasıyla; tip alanları tanım sırasıyla; geçiciler deyim sonunda. `x := &geçici` geçiciyi blok sonuna uzatır.
 
 ## Trait kuralları
 
@@ -76,7 +95,7 @@ Yok etme sırası: yereller ters tanım sırasıyla; struct alanları tanım sı
 - Paket dışı trait, paket dışı tipe uygulanamaz.
 - İlişkili tip (`type Ad`) her uygulamada tam bir kez tanımlanır ve trait'te yazılı sınırları sağlar. `K.Ad`, `K`'nin sınırındaki trait'ten çözülür.
 - `dyn` için ilişkili tiplerin tümü bağlanmalıdır: `dyn Trait[Ad = T]`.
-- `dyn` için tüm metotlar `&self`/`&mut self` almalı, generic olmamalı ve `Self` içermemelidir.
+- `dyn` için tüm metotlar `self`/`~self` almalı, generic olmamalı ve `Self` içermemelidir.
 
 ## Çalışma zamanı davranışı
 

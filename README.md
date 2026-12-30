@@ -21,19 +21,18 @@
 
 **NeT**, yerel makine koduna derlenen genel amaçlı bir programlama dilidir. Çöp toplayıcısı yoktur. Bellek hatalarını ve veri yarışlarını program çalışmadan, derleme sırasında yakalar.
 
-```rust net
+```net
 use std.thread
 
-struct Gorev with Show { ad: String, sure: Int }
+type Gorev(ad: String, sure: Int): Show
 
-fn main() {
-    var gorevler = [Gorev { ad: "test", sure: 30 }, Gorev { ad: "derle", sure: 12 }]
-    gorevler.sort_by_key(|g| g.sure)
-    for g in gorevler { print("{g.ad}: {g.sure} sn") }
+main()
+    var gorevler = [Gorev(ad: "test", sure: 30), Gorev(ad: "derle", sure: 12)]
+    gorevler.sort_by_key(g => g.sure)
+    for g in gorevler: print("{g.ad}: {g.sure} sn")
 
-    let toplam = gorevler.par_iter().map(|g| g.sure).sum()   // bütün çekirdeklerde
+    toplam := gorevler.par_iter().map(g => g.sure).sum()  // bütün çekirdeklerde
     print("toplam {toplam} sn")
-}
 ```
 ```çıktı
 derle: 12 sn
@@ -69,7 +68,7 @@ toplam 42 sn
 |---|---|
 | **Güvenli** | Serbest bırakılmış belleğe erişim, çift bırakma ve veri yarışı derlenmez. Dizi sınırları çalışırken denetlenir. |
 | **Hızlı** | LLVM ile makine koduna derlenir. Çöp toplayıcı ve sanal makine yoktur. |
-| **Sade** | Yaşam süresi işareti (`'a`), noktalı virgül ve `println!("{}", x)` kalabalığı yoktur. |
+| **Sade** | Yaşam süresi işareti (`'a`), süslü parantez, noktalı virgül, `fn` ve `let` yoktur; bloklar girintiyle ayrılır. |
 | **Türkçe** | Derleyici iletileri ve 22 bölümlük kitapçık Türkçedir. |
 | **Tek araç** | Derleyici, biçimlendirici, test, paket yöneticisi ve dil sunucusu tek `net` komutundadır. |
 
@@ -89,7 +88,7 @@ cd NeT
 İlk program:
 
 ```sh
-echo 'fn main() { print("Merhaba, Dünya!") }' > merhaba.nt
+echo 'main() = print("Merhaba, Dünya!")' > merhaba.nt
 net run merhaba.nt
 ```
 
@@ -108,16 +107,15 @@ Kurmadan denemek için `cargo build --release` yapıp `./target/release/net run 
 
 ### Değişkenler ve metin
 
-`let` değişmez, `var` değişebilir. Tipler çoğunlukla kendiliğinden bulunur.
+`:=` değişmez, `var` değişebilir bir değişken tanımlar. Tipler çoğunlukla kendiliğinden bulunur.
 
-```rust net
-fn main() {
-    let ad = "Ada"
+```net
+main()
+    ad := "Ada"
     var puan = 10
     puan += 5
-    let oran: Float = 2.0 / 3.0
+    oran: Float = 2.0 / 3.0
     print("{ad}: {puan}, oran {oran:.2}")
-}
 ```
 ```çıktı
 Ada: 15, oran 0.67
@@ -125,20 +123,16 @@ Ada: 15, oran 0.67
 
 ### Fonksiyonlar ve koşullar
 
-Son ifade dönüş değeridir. `if` ve `match` de değer üretir.
+Son ifade dönüş değeridir. `if` ve `when` de değer üretir.
 
-```rust net
-fn harf_notu(puan: Int) -> String {
-    match puan {
-        90..=100 => "A"
-        70..=89 => "B"
-        _ => "C"
-    }
-}
+```net
+harf_notu(puan: Int) -> String = when puan
+    90..=100 -> "A"
+    70..=89 -> "B"
+    _ -> "C"
 
-fn main() {
-    for p in [95, 72, 40] { print("{p} -> {harf_notu(p)}") }
-}
+main()
+    for p in [95, 72, 40]: print("{p} -> {harf_notu(p)}")
 ```
 ```çıktı
 95 -> A
@@ -146,33 +140,28 @@ fn main() {
 40 -> C
 ```
 
-### Struct, enum ve trait
+### Tipler ve trait'ler
 
-Enum'lar veri taşıyabilir. `match` bir durumu unutursa program derlenmez.
+Seçenekli tipler veri taşıyabilir. `when` bir durumu unutursa program derlenmez.
 
-```rust net
-trait Alan { fn alan(&self) -> Float }
+```net
+trait Alan
+    alan(self) -> Float
 
-enum Sekil {
+type Sekil
     Daire(r: Float)
     Kutu(en: Float, boy: Float)
-}
 
-impl Alan for Sekil {
-    fn alan(&self) -> Float {
-        match self {
-            Daire(r) => 3.14159 * r * r
-            Kutu(en, boy) => en * boy
-        }
-    }
-}
+Sekil: Alan
+    alan(self) -> Float = when self
+        Daire(r) -> 3.14159 * r * r
+        Kutu(en, boy) -> en * boy
 
-fn toplam[T: Alan](l: &List[T]) -> Float { l.iter().map(|s| s.alan()).sum() }
+toplam[T: Alan](l: &List[T]) -> Float = l.iter().map(s => s.alan()).sum()
 
-fn main() {
-    let l = [Sekil.Daire(1.0), Sekil.Kutu(2.0, 3.0)]
+main()
+    l := [Sekil.Daire(1.0), Sekil.Kutu(2.0, 3.0)]
     print("{toplam(l):.2}")
-}
 ```
 ```çıktı
 9.14
@@ -182,19 +171,17 @@ fn main() {
 
 İstisna yoktur. `T?` "değer olmayabilir", `T!` "başarısız olabilir" demektir. `?` hatayı çağırana iletir.
 
-```rust net
-fn oku(s: &String) -> Int! { s.trim().to_int().ok_or("sayı değil: '{s}'") }
+```net
+oku(s: &String) -> Int! = s.trim().to_int().ok_or("sayı değil: '{s}'")
 
-fn topla(metin: &String) -> Int! {
+topla(metin: &String) -> Int!
     var t = 0
-    for p in metin.split("+") { t += oku(p)? }
+    for p in metin.split("+"): t += oku(p)?
     Ok(t)
-}
 
-fn main() {
+main()
     print(topla("1 + 2 + 3"))
     print(topla("1 + x"))
-}
 ```
 ```çıktı
 Ok(6)
@@ -203,51 +190,52 @@ Err(sayı değil: ' x')
 
 ### Sahiplik
 
-Her değerin tek sahibi vardır. Değer başkasına verilince taşınır, `&` ile yalnızca ödünç verilir. Sahibi kapsamdan çıkınca bellek kendiliğinden bırakılır.
+Her değerin tek sahibi vardır. Ama bunu çoğu zaman düşünmezsiniz: değeri yalnızca okuyan fonksiyona derleyici ödünç verir, gerçekten iki sahip gerekiyorsa kopyalar. Çöp toplayıcı yoktur, sahibi kapsamdan çıkınca bellek bırakılır. `&x`, `x` sonradan değişse de okunduğu andaki değeri gösterir. `net check --kopyalar` bütün gizli kopyaları listeler, döngüde büyük bir kopya varsa derleyici kendisi uyarır. `net fmt`, değiştiren çağrıları `f(~x)` olarak işaretler.
 
-```rust net
-fn uzunluk(l: &List[Int]) -> Int { l.len() }   // ödünç alır
-fn tuket(l: List[Int]) { print("bitti: {l}") } // sahiplenir
+```net
+uzunluk(l: List[Int]) -> Int = l.len()  // yalnızca okur: ödünç alır
+ekle(l: ~List[Int]) = l.push(4)  // değiştirir
 
-fn main() {
-    let l = [1, 2, 3]
+main()
+    var l = [1, 2, 3]
     print(uzunluk(l))
-    tuket(l)
-}
+    eski := l  // kopya
+    ekle(l)
+    print("{eski} {l}")
 ```
 ```çıktı
 3
-bitti: [1, 2, 3]
+[1, 2, 3] [1, 2, 3, 4]
 ```
 
-Taşınmış değeri kullanmak derleme hatasıdır:
+Dosya, bağlantı ve kilit gibi kaynaklar kopyalanmaz. Onları verdikten sonra kullanmak derleme hatasıdır:
 
-```rust net-hata E0401
-fn tuket(l: List[Int]) {}
+```net-hata E0401
+use std.net.Connection
 
-fn main() {
-    let l = [1, 2, 3]
-    tuket(l)
-    print(l)
-}
+kapat(c: Connection) = ()
+
+main() -> ()!
+    c := Connection.open("ornek.com", 80)?
+    kapat(c)
+    kapat(c)
+    Ok(())
 ```
 
 ### Paralellik
 
 `thread.scope` içindeki iş parçacıkları çevredeki veriyi kopyalamadan ödünç alabilir:
 
-```rust net
+```net
 use std.thread
 
-fn main() {
+main()
     var l = [5, 3, 8, 1, 9, 2]
-    thread.scope(|s| {
-        let (a, b) = (&mut l[0..6]).split_at_mut(3)
-        s.spawn(|| a.sort())
-        s.spawn(|| b.sort())
-    })
+    thread.scope(s =>
+        (a, b) := (~l[0..6]).split_at_mut(3)
+        s.spawn(() => a.sort())
+        s.spawn(() => b.sort()))
     print(l)
-}
 ```
 ```çıktı
 [3, 5, 8, 1, 2, 9]
@@ -255,32 +243,28 @@ fn main() {
 
 İki iş parçacığı aynı değişkeni değiştirmeye kalkarsa program derlenmez:
 
-```rust net-hata E0403
+```net-hata E0403
 use std.thread
 
-fn main() {
+main()
     var sayac = 0
-    thread.scope(|s| {
-        s.spawn(|| { sayac += 1 })
-        s.spawn(|| { sayac += 1 })
-    })
-}
+    thread.scope(s =>
+        s.spawn(() => sayac += 1)
+        s.spawn(() => sayac += 1))
 ```
 
 ### Async
 
-```rust net
+```net
 use std.task
 
-async fn pisir(ad: String, sure: Int) -> String {
+async pisir(ad: String, sure: Int) -> String
     await task.sleep(sure)
     "{ad} hazır"
-}
 
-async fn main() {
+async main()
     // Sırayla değil, birlikte beklenir.
     print(await task.all([pisir("çay", 30), pisir("yumurta", 10)]))
-}
 ```
 ```çıktı
 ["çay hazır", "yumurta hazır"]
@@ -288,10 +272,10 @@ async fn main() {
 
 ### C ile konuşmak
 
-```rust net
-extern fn abs(x: I32) -> I32
+```net
+extern abs(x: I32) -> I32
 
-fn main() { print(unsafe { abs(-7) }) }
+main() = print(unsafe: abs(-7))
 ```
 ```çıktı
 7
@@ -308,8 +292,8 @@ hata[E0207]: 'sayac' değiştirilemez
   --> iki.nt:3:5
    3 |     sayac += 1
      |     ^^^^^
-   2 |     let sayac = 0
-     |         ----- burada değişmez olarak tanımlandı
+   2 |     sayac := 0
+     |     ----- burada değişmez olarak tanımlandı
   = yardım: değiştirilebilir yapmak için `var sayac` yazın
 
 hata[E0101]: tanımsız isim: 'saya'
@@ -344,7 +328,7 @@ Tamamı: [API referansı](docs/kitapcik/22-api-referansi.md)
 | `net build --release` | en iyileştirilmiş çalıştırılabilir dosya üretir |
 | `net build --wasm` | WebAssembly modülü üretir |
 | `net check` | yalnızca denetler |
-| `net test [süzgeç]` | `test "..." { }` bloklarını çalıştırır |
+| `net test [süzgeç]` | `test "..."` bloklarını çalıştırır |
 | `net fmt` | kodu biçimlendirir |
 | `net new`, `add`, `remove`, `update` | paket ve bağımlılık yönetimi (yol ya da git) |
 | `net doc` | `///` açıklamalarından belge üretir |
@@ -359,7 +343,9 @@ Paket ayarları `net.toml` dosyasındadır. Neovim ayarı için [kurulum bölüm
 | Bellek yönetimi | sahiplik, derlemede denetlenir | sahiplik, derlemede denetlenir | RAII ve elle, denetim programcıda |
 | Veri yarışı | güvenli kodda derlenmez | güvenli kodda derlenmez | tanımsız davranış |
 | Yaşam süresi yazımı | yok; gerekince `from ad` | bazen `'a` gerekir | yok, denetlenmez |
-| Değişken | `let` / `var` | `let` / `let mut` | `const auto` / `auto` |
+| Blok | girinti | `{ }` | `{ }` |
+| Değiştirilebilir ödünç | `~x` ya da `x` | `&mut x` | `x` (çağrıda görünmez) |
+| Değişken | `x := 1` / `var x = 1` | `let` / `let mut` | `const auto` / `auto` |
 | Metne değer koyma | `"{ad}: {x:.2}"` | `format!("{ad}: {x:.2}")` | `std::format("{}: {:.2f}", ad, x)` |
 | Hata | `Int!`, `?` | `Result<i64, E>`, `?` | istisna ya da `std::expected` |
 | Generics | `List[Int]` | `Vec<i64>` | `std::vector<long>` |
@@ -376,15 +362,15 @@ Bugün gerçek bir ürün yazacaksanız Rust ya da C++ seçin. NeT, aynı fikirl
 |---|:---:|---|
 | İlk program | 9 | Tek satır yeter, başlık ya da ayar gerekmez |
 | Araçlar | 9 | Her iş tek `net` komutunda |
-| Sözdizimi | 8 | Noktalı virgül ve `'a` yok, metne değer koymak kolay |
+| Sözdizimi | 8 | Süslü parantez, noktalı virgül ve `'a` yok; `~`, `:=` ve `=>` işaretlerini öğrenmek gerekir |
 | Hata iletileri | 8 | Türkçe, konumlu, çoğu öneri içerir |
 | Kuralların tutarlılığı | 7 | Birkaç özel durum var, ör. `map(Some)` yazılamaz |
 | Kurulum ve ekosistem | 5 | Rust ve clang ister, hazır paket çok az |
 | Sahipliği öğrenmek | 6 | En zor kısım; yazımı sade ama kavram Rust'taki kadar yeni |
 
-Elle ölçülebilen tek kısım kod uzunluğudur. `bench/` içindeki iki eşdeğer programda NeT, Rust'tan toplam %17 daha az simge kullanır (1008'e karşı 1218). İki program genelleme için azdır.
+Elle ölçülebilen tek kısım kod uzunluğudur. `bench/` içindeki iki eşdeğer programda NeT, Rust'tan toplam %24 daha az simge kullanır (836'ya karşı 1097). İki program genelleme için azdır.
 
-Python ya da Go kadar kolay değildir, çünkü sahiplik öğrenmek gerekir. Karşılığında çöp toplayıcısız hız ve derleme sırasında güvenlik alırsınız.
+Python ya da Go kadar kolay değildir, çünkü kaynaklarda ve referanslarda sahiplik kuralları öğrenmek gerekir. Karşılığında çöp toplayıcısız hız ve derleme sırasında güvenlik alırsınız.
 
 ## Başarım
 
@@ -403,7 +389,7 @@ Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Öl
 
 ## Güvenlik
 
-- Derlenmemesi gereken **163 program** testlerde tek tek denenir. Bunların 110'u sahiplik kurallarını atlatmaya çalışır.
+- Hatalı **181 program** denetleyicinin katı kipinde (`NET_KATI=1`) tek tek denenir, hepsi reddedilmelidir. Bunların 116 tanesi sahiplik kurallarını atlatmaya çalışır. Normal kipte bunlardan 38 tanesini derleyici kopyayla çözüp kabul eder; onlar da AddressSanitizer altında çalıştırılır.
 - Geçerli programlar ayrıca **AddressSanitizer** altında çalıştırılır.
 - Derleyicinin ön yüzü bozulmuş programlarla sınanır.
 - Güvence biçimsel olarak **kanıtlanmamıştır** ve ThreadSanitizer ile henüz sınanmamıştır.
@@ -417,16 +403,18 @@ kaynak (.nt)
   -> lexer, parser            AST
   -> resolve, check           isimler ve tipler (HIR)
   -> exhaust, lower           desen denetimi, MIR
+  -> own                      sahipliği çözer: ödünç ya da kopya
   -> borrowck                 sahiplik ve ödünç denetimi
   -> codegen                  LLVM IR
        -> clang               çalıştırılabilir dosya
        -> wasm                WebAssembly (LLVM gerekmez)
 ```
 
-Derleyici Rust ile yazılmıştır ve harici Rust paketi kullanmaz. Standart kütüphane NeT'in kendisiyle yazılmıştır. Kararların nedenleri: [mimari](docs/mimari.md)
+Asıl derleyici Rust ile yazılmıştır ve harici Rust paketi kullanmaz. Aynı derleyicinin çekirdeği NeT ile de yazıldı (`derleyici/`): kendini derler ve Rust sürümüyle bayt bayt aynı LLVM IR'yi üretir. Standart kütüphane NeT'in kendisiyle yazılmıştır. Kararların nedenleri: [mimari](docs/mimari.md)
 
 ```text
 crates/net/           derleyici ve araçlar
+derleyici/            NeT ile yazılmış, kendini derleyen derleyici
 crates/net_rt/        çalışma zamanı (işletim sistemi katmanı)
 crates/net_web/       derleyicinin tarayıcı sürümü
 std/                  standart kütüphane

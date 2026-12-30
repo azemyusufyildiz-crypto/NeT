@@ -1,0 +1,35 @@
+90.0
+90.0 / 3
+[80.0, 90.0, 100.0]
+Selam Ada
+[Kisi(ad: "Ada!", yas: 38), Kisi(ad: "Ada", yas: 38)]
+Kisi(ad: "Ada", yas: 38)
+[1, 2, 3, 4] [1, 2, 3]
+8
+5
+4
+44
+[1, 2, 3, 4]
+bir
+iki ["bir", "iki"]
+<bir>
+<iki>
+(["bir", "iki"], ["bir", "iki"])
+("iki", "iki")
+["tekrar", "tekrar", "tekrar"] tekrar
+tekrar
+tekrar
+tekrar
+3
+dolu
+Some("dolu")
+["bir", "iki"] (["bir", "iki"], "tekrar")
+11
+c 1 0
+1
+Dugum(Bos, "kök", Bos)
+2
+1
+[1, 1]
+4
+--- çıkış 0

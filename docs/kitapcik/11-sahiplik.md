@@ -1,98 +1,115 @@
 # 11. Ownership (sahiplik) ve Borrowing (ödünç alma)
 
-NeT'in en önemli konusu budur. Üç kural vardır.
+Kısa cevap: çoğu programda bunu düşünmeniz gerekmez. Bir değeri verdikten sonra yine kullanabilirsiniz, gerekeni derleyici yapar:
+
+```net
+ortalama(l: List[Float]) -> Float = l.iter().sum() / l.len() as Float
+ekle(l: ~List[Float], x: Float) = l.push(x)
+
+main()
+    var puan = [80.0, 100.0]
+    print(ortalama(puan))
+    eski := puan  // bağımsız bir değer
+    ekle(puan, 60.0)
+    print(ortalama(puan))
+    print("{eski} {puan}")
+```
+```çıktı
+90.0
+80.0
+[80.0, 100.0] [80.0, 100.0, 60.0]
+```
+
+Çöp toplayıcı yoktur. Aşağıdaki kurallar, derleyicinin ne yaptığını ve ne zaman size iş düştüğünü anlatır.
 
 ## Kural 1: Her değerin tek sahibi vardır
 
-Değer başka bir değişkene ya da fonksiyona verildiğinde sahiplik **taşınır**. Eski ad artık kullanılamaz:
+Değer başka bir değişkene ya da fonksiyona verilince derleyici sonrasına bakar:
+
+| Durum | Ne olur | Bedeli |
+|---|---|---|
+| Değer bir daha kullanılmıyor | taşınır | yok |
+| Kullanılıyor, ama fonksiyon onu yalnızca okuyor | ödünç verilir | yok |
+| Kullanılıyor ve iki sahip gerekiyor | kopyalanır | kopya kadar |
+
+Kopyaların yerini görmek için `net check --kopyalar` yazın. Düzenleyicide de aynı yerlerde ipucu çıkar. Çok kopyalanan büyük bir liste görürseniz parametreyi `&T` yapmak kopyayı kesin olarak önler.
+
+**Kaynaklar kopyalanmaz.** Dosya, bağlantı, kilit ve `Drop` uygulayan her tip böyledir. Bunlarda taşıma görünür olur ve eski ad artık kullanılamaz:
 
 ```net-hata E0401
-fn tuket(s: String) { print(s) }
+type Baglanti(ad: String)
+Baglanti: Drop
+    drop(~self) = print("{.ad} kapandı")
 
-fn main() {
-    let ad = "Can"
-    tuket(ad)
-    print(ad)
-}
+kullan(b: Baglanti) = print(b.ad)
+
+main()
+    b := Baglanti(ad: "sunucu")
+    kullan(b)
+    print(b.ad)
 ```
 
 ```text
-hata[E0401]: taşınmış değer kullanılıyor: 'ad'
+hata[E0401]: taşınmış değer kullanılıyor: 'b'
 ```
 
-Neden? Sahip kapsamdan çıkınca değer yok edilir. İki sahip olsaydı aynı bellek iki kez bırakılırdı.
+Çözüm, parametreyi `b: &Baglanti` yapıp ödünç vermektir.
 
-Üç çözüm vardır: ödünç vermek, kopyalamak ya da `Copy` bir tip kullanmak.
+Kendi tipleriniz, bütün alanları kopyalanabiliyorsa kendiliğinden kopyalanabilir olur, `: Clone` yazmak gerekmez.
+
+## Kural 2: `&` okuduğunuz andaki değerdir
+
+`&x`, `x`i kopyalamadan okutur. `x` sonradan değişirse referans **eski değeri** göstermeyi sürdürür:
 
 ```net
-fn oku(s: &String) { print(s) }
-
-fn main() {
-    let ad = "Can"
-    oku(ad)                 // ödünç: parametre & olduğu için taşınmaz
-    let kopya = ad.clone()  // açık kopya
-    print("{ad} {kopya}")
-    let a = 5
-    let b = a               // Int Copy'dir, kendiliğinden kopyalanır
-    print(a + b)
-}
+main()
+    var sayilar = [1, 2, 3]
+    ilk := &sayilar[0]
+    sayilar[0] = 99
+    sayilar.push(4)
+    print("{ilk} {sayilar}")
 ```
 ```çıktı
-Can
-Can Can
-10
+1 [99, 2, 3, 4]
 ```
 
-Sayılar, `Bool`, `Char`, `&T` ve `with Copy` yazılmış struct'lar `Copy`'dir. `String`, `List` ve `Map` değildir.
+Derleyici burada `sayilar`ın o anki halini saklar. Değişiklik yoksa ya da referans artık kullanılmıyorsa hiçbir şey kopyalanmaz. Referans sahibinden uzun yaşıyorsa da aynısı olur:
 
-## Kural 2: Ya çok okuyan ya tek yazan
+```net
+main()
+    var r = &"boş"
+    do
+        gecici := "a" + "b"
+        r = &gecici
+    print(r)
+```
+```çıktı
+ab
+```
 
-Bir değer aynı anda ya istenen sayıda `&` ile okunabilir ya da **tek bir** `&mut` ile değiştirilebilir:
+Saklanan değer de bir kopyadır, `net check --kopyalar` onu da listeler. Döngünün her turunda bir liste, harita ya da küme kopyalanıyorsa derleyici ayrıca uyarır (`U0005`).
+
+## Kural 3: Tek yazan
+
+Bir değeri aynı anda iki yerden **değiştiremezsiniz** ve değiştirilirken başka yoldan okuyamazsınız. Hangisinin geçerli olacağı belli olmadığından bunu derleyici sizin yerinize çözmez:
 
 ```net-hata E0403
-fn main() {
-    var sayilar = [1, 2, 3]
-    let ilk = &sayilar[0]
-    sayilar.push(4)
-    print(ilk)
-}
+iki(a, b: ~List[Int])
+    a.push(1)
+    b.push(2)
+
+main()
+    var l = [1]
+    iki(l, l)
 ```
 
-`push` listeyi bellekte başka yere taşıyabilir; o zaman `ilk` boş bir adresi gösterirdi. C'de bu sessiz bir hatadır, NeT derlemez.
-
-Ödünç, **son kullanıldığı yerde** biter. Sırayı değiştirmek yeterlidir:
-
-```net
-fn main() {
-    var sayilar = [1, 2, 3]
-    let ilk = &sayilar[0]
-    print(ilk)          // ödünç burada bitti
-    sayilar.push(4)
-    print(sayilar)
-}
-```
-```çıktı
-1
-[1, 2, 3, 4]
-```
-
-## Kural 3: Ödünç, sahibinden uzun yaşayamaz
-
-```net-hata E0404
-fn main() {
-    var r = &"boş"
-    {
-        let gecici = "a" + "b"
-        r = &gecici
-    }
-    print(r)
-}
-```
+Kopyalanamayan bir kaynak ödünçteyken taşınamaz ve değiştirilemez, sahibinden uzun yaşayan referansı da olamaz.
 
 ## Ne zaman `&` yazmalıyım?
 
 - Parametre `&T` ise çağırırken bir şey yazmazsınız, ödünç kendiliğinden alınır.
-- Değiştirme her zaman görünür: `f(&mut x)`.
+- Parametre `T` ise ve fonksiyon onu yalnızca okuyorsa ödünç yine kendiliğindendir. `&T` bunu imzada kesinleştirir.
+- Parametre `~T` ise `f(x)` de `f(~x)` de yazılabilir. `net fmt`, `f(x)` yazdığınız yeri `f(~x)` yapar; böylece neyin değiştiği okurken görünür.
 - Metotlarda (`x.push(1)`) ikisi de kendiliğinden yapılır.
 
 ## Referans döndürmek ve `from`
@@ -100,9 +117,9 @@ fn main() {
 Dönen referansın nereden ödünç alındığı bilinmelidir. Kural basittir: metotta `self`, fonksiyonda tüm referans parametreler kaynak sayılır.
 
 ```net
-fn uzun_olan(a: &String, b: &String) -> &String { if a.len() > b.len() { a } else { b } }
+uzun_olan(a, b: &String) -> &String = if a.len() > b.len(): a else b
 
-fn main() { print(uzun_olan("kısa", "daha uzun")) }
+main() = print(uzun_olan("kısa", "daha uzun"))
 ```
 ```çıktı
 daha uzun
@@ -111,13 +128,15 @@ daha uzun
 Yalnızca birinden döndürüyorsanız `from` ile söyleyin. Böylece diğeri gereksiz yere kilitlenmez:
 
 ```net
-fn sec(l: &List[String], i: &Int) -> &String from l { &l[*i] }
+sec(l: &List[String], i: &Int) -> &String from l = &l[*i]
 
-fn main() {
-    let l = ["a", "b"]
-    let s = { let i = 1; sec(l, i) }    // i çoktan yok oldu, sorun değil
+main()
+    l := ["a", "b"]
+    s := do
+        i := 1
+        sec(l, i)
+    // i çoktan yok oldu, sorun değil
     print(s)
-}
 ```
 ```çıktı
 b
@@ -125,20 +144,20 @@ b
 
 ## Dilimler: `&[T]`
 
-Bir listenin bir bölümünü **kopyalamadan** ödünç almak için dilim kullanılır. `&[T]` okur, `&mut [T]` değiştirir:
+Bir listenin bir bölümünü **kopyalamadan** ödünç almak için dilim kullanılır. `&[T]` okur, `~[T]` değiştirir:
 
 ```net
-fn topla(s: &[Int]) -> Int { s.iter().sum() }
-fn sifirla(s: &mut [Int]) { for x in s { *x = 0 } }
+topla(s: &[Int]) -> Int = s.iter().sum()
+sifirla(s: ~[Int])
+    for x in s: *x = 0
 
-fn main() {
+main()
     var l = [1, 2, 3, 4, 5]
-    print(topla(l))             // listenin tümü
-    print(topla(l[1..4]))       // [2, 3, 4]
-    sifirla(&mut l[0..2])
+    print(topla(l))  // listenin tümü
+    print(topla(l[1..4]))  // [2, 3, 4]
+    sifirla(~l[0..2])
     print(l)
-    for p in l.chunks(2) { print(p) }
-}
+    for p in l.chunks(2): print(p)
 ```
 ```çıktı
 15
@@ -149,27 +168,17 @@ fn main() {
 [5]
 ```
 
-`&[T]` bekleyen fonksiyona liste, sabit dizi ya da başka bir dilim verilebilir. Aralığın iki ucu da yazılır, sınır dışıysa program panikler. Ödünç kuralları aynen geçerlidir:
-
-```net-hata E0403
-fn main() {
-    var l = [1, 2, 3]
-    let s = l[0..2]
-    l.push(4)
-    print(s)
-}
-```
+`&[T]` bekleyen fonksiyona liste, sabit dizi ya da başka bir dilim verilebilir. Aralığın iki ucu da yazılır, sınır dışıysa program panikler. Liste sonradan değişirse dilim eski halini gösterir.
 
 Aynı listenin iki parçasını birlikte değiştirmek için `split_at_mut` kullanılır:
 
 ```net
-fn main() {
+main()
     var l = [1, 2, 3, 4]
-    let (a, b) = (&mut l[0..4]).split_at_mut(2)
+    (a, b) := (~l[0..4]).split_at_mut(2)
     a[0] = b[1]
     b[0] = 9
     print(l)
-}
 ```
 ```çıktı
 [4, 2, 9, 4]
@@ -177,23 +186,21 @@ fn main() {
 
 Sahipli kopya gerekiyorsa `l[1..3].to_list()` ya da `l.slice(1, 3)` yazın. Metinlerde dilim yoktur, `s.slice(a, b)` kopyalar.
 
-## Struct içinde referans
+## Tip içinde referans
 
-Doğrudan yazılır, ek işaret gerekmez. Derleyici, struct'ın gösterdiği değerden uzun yaşamasını önler:
+Doğrudan yazılır, ek işaret gerekmez. Derleyici, tipin gösterdiği değerden uzun yaşamasını önler:
 
 ```net
-struct Bakis { metin: &String }
+type Bakis(metin: &String)
+    ilk_kelime(self) -> String = .metin.words()[0].clone()
 
-impl Bakis { fn ilk_kelime(&self) -> String { self.metin.words()[0].clone() } }
-
-fn main() {
-    let t = "merhaba dünya"
-    let b = Bakis { metin: t }
+main()
+    t := "merhaba dünya"
+    b := Bakis(metin: t)
     print(b.ilk_kelime())
-}
 ```
 ```çıktı
 merhaba
 ```
 
-`&self` dışında, struct'ın *içindeki* referansın ömrüyle döndürmek için `-> &String from Self` yazılır.
+`self` dışında, tipin *içindeki* referansın ömrüyle döndürmek için `-> &String from Self` yazılır.

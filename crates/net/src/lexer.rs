@@ -30,6 +30,8 @@ pub struct Token {
     pub span: Span,
     /// Bu tokendan önce satır sonu var mı?
     pub nl: bool,
+    /// Tokenın bulunduğu satırın girintisi (1'den başlar; sekme 4 sayılır).
+    pub col: u32,
 }
 
 pub struct Comment {
@@ -40,14 +42,14 @@ pub struct Comment {
 }
 
 pub const KEYWORDS: &[&str] = &[
-    "fn", "let", "var", "const", "struct", "enum", "trait", "impl", "for", "in", "if", "else", "while", "loop", "match",
-    "return", "break", "continue", "use", "pub", "macro", "test", "async", "await", "unsafe", "extern", "move", "mut",
+    "var", "const", "trait", "for", "in", "if", "else", "while", "loop", "when", "do",
+    "return", "break", "continue", "use", "pub", "macro", "test", "async", "await", "unsafe", "extern", "move",
     "and", "or", "not", "as", "true", "false", "self", "Self", "dyn",
 ];
 
 // Uzun semboller önce gelmeli.
 const SYMS: &[&str] = &[
-    "<<=", ">>=", "..=", "...", "->", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>",
+    "<<=", ">>=", "..=", "...", ":=", "->", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>",
     "..", "||", "+", "-", "*", "/", "%", "=", "<", ">", "!", "?", "&", "|", "^", "~", "(", ")", "[", "]", "{", "}", ",", ".",
     ":", ";", "@",
 ];
@@ -63,7 +65,7 @@ pub fn lex(file: u32, src: &str) -> Lexed {
     lx.run(src.len());
     let mut out = lx.out;
     let n = src.len() as u32;
-    out.tokens.push(Token { t: T::Eof, span: Span { file, lo: n, hi: n }, nl: true });
+    out.tokens.push(Token { t: T::Eof, span: Span { file, lo: n, hi: n }, nl: true, col: 0 });
     out
 }
 
@@ -95,7 +97,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn run(&mut self, end: usize) {
-        let mut nl = true;
+        let (mut nl, mut col) = (true, 1);
         while self.pos < end {
             let lo = self.pos;
             let c = self.peek().unwrap();
@@ -109,6 +111,10 @@ impl<'a> Lexer<'a> {
                 continue;
             }
             let rest = &self.src[lo..end];
+            if nl && !rest.starts_with("//") && !rest.starts_with("/*") {
+                let line = self.src[..lo].rfind('\n').map_or(0, |n| n + 1);
+                col = 1 + self.src[line..lo].chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<u32>();
+            }
             if rest.starts_with("//") {
                 self.pos = lo + rest.find('\n').unwrap_or(rest.len());
                 let text = self.src[lo..self.pos].trim_end().to_string();
@@ -198,7 +204,7 @@ impl<'a> Lexer<'a> {
                 continue;
             };
             let span = self.span(lo);
-            self.out.tokens.push(Token { t, span, nl });
+            self.out.tokens.push(Token { t, span, nl, col });
             nl = false;
         }
     }
@@ -348,7 +354,7 @@ impl<'a> Lexer<'a> {
                         t.nl = false;
                     }
                     let s = Span { file: self.file, lo: expr_end as u32, hi: expr_end as u32 };
-                    toks.push(Token { t: T::Eof, span: s, nl: true });
+                    toks.push(Token { t: T::Eof, span: s, nl: true, col: 0 });
                     let fmt = if expr_end < close { self.src[expr_end + 1..close].to_string() } else { String::new() };
                     parts.push(StrPart::Expr(toks, fmt));
                 }

@@ -1,0 +1,129 @@
+// Sahipliği derleyici çözer: okuyan çağrı ödünç alır, gerçekten iki sahip gerekiyorsa kopyalanır.
+type Kisi(ad: String, yas: Int): Show
+type Kutu[T](ic: List[T])
+type Agac2: Show = Bos | Dugum(sol: Box[Agac2], deger: String, sag: Box[Agac2])
+
+ortalama(l: List[Float]) -> Float = l.iter().sum() / l.len() as Float
+ozet(l: List[Float]) -> String = "{ortalama(l):.1} / {l.len()}"
+selam(k: Kisi) -> String = "Selam {k.ad}"
+buyut(k: ~Kisi) = k.yas += 1
+sakla(k: Kisi, l: ~List[Kisi]) = l.push(k)
+ikisi(a: List[Int], b: List[Int]) -> Int
+    c := a
+    d := b
+    c.len() + d.len()
+oku_ve_al(a: List[Int], b: List[Int]) -> Int
+    d := b
+    a[0] + d.len()
+ilk(l: List[String]) -> String = l[0]
+derin(l: List[Int], n: Int) -> Int = if n == 0: l.len() else derin(l, n - 1)
+genel[T: Show](x: T) -> String = "<{x}>"
+genel_al[T: Clone](x: T) -> (T, T) = (x, x)
+belki(l: List[Int], al: Bool) -> Int
+    if al
+        y := l
+        return y.len()
+    l.len() * 10
+
+type Sayac(ad: String, n: Int)
+    etiket(self) -> String = .ad
+    kendisi(self) -> Sayac = self
+    artir(~self) = .n += 1
+
+agac_boyu(a: Agac2) -> Int = when a
+    Bos -> 0
+    Dugum(s, _, g) -> 1 + agac_boyu(s) + agac_boyu(g)
+
+main()
+    // Okuyan fonksiyon ödünç alır.
+    puan := [80.0, 90.0, 100.0]
+    print(ortalama(puan))
+    print(ozet(puan))
+    print(puan)
+
+    // Kullanıcı tipi: `: Clone` yazmak gerekmez, `~` isteğe bağlıdır.
+    var k = Kisi(ad: "Ada", yas: 36)
+    print(selam(k))
+    buyut(~k)
+    buyut(~k)
+    var l = []
+    sakla(k, ~l)
+    sakla(k, ~l)
+    l[0].ad.push("!")
+    print(l)
+    print(k)
+
+    // Atama kopyadır: biri değişince öteki değişmez.
+    var a = [1, 2, 3]
+    b := a
+    a.push(4)
+    print("{a} {b}")
+
+    // Aynı değer iki kez.
+    print(ikisi(a, a))
+    print(oku_ve_al(a, a))
+    print(derin(a, 5))
+    print(belki(a, true) + belki(a, false))
+    print(a)
+
+    // Ödünçten okuma.
+    adlar := ["bir", "iki"]
+    print(ilk(adlar))
+    x := adlar[1]
+    print("{x} {adlar}")
+    for i in 0..2
+        y := adlar[i]
+        print(genel(y))
+    print(genel_al(adlar))
+    print(genel_al(x))
+
+    // Döngüde aynı değer.
+    s := "tekrar"
+    var hepsi = []
+    for _ in 0..3: hepsi.push(s)
+    print("{hepsi} {s}")
+    for h in hepsi: print(h)
+    print(hepsi.len())
+
+    // Desenle parçalama asıl değeri bozmaz.
+    o := Some("dolu")
+    when o
+        Some(m) if m.len() > 10 -> print("uzun")
+        Some(m) -> print(m)
+        None -> ()
+    print(o)
+    (p, q) := (adlar, s)
+    t := (p, q)
+    (p2, _) := t
+    print("{p2} {t}")
+
+    // Kapanışlar.
+    ekle := (n: Int) -> List[String] =>
+        var c = hepsi
+        c.push("{n}")
+        c
+    print(ekle(1).len() + ekle(2).len() + hepsi.len())
+
+    var c = Sayac(ad: "c", n: 0)
+    e := c.etiket()
+    d := c.kendisi()
+    c.artir()
+    print("{e} {c.n} {d.n}")
+
+    ag := Agac2.Dugum(Box.new(Agac2.Bos), "kök", Box.new(Agac2.Bos))
+    print(agac_boyu(ag))
+    print(ag)
+    ku := Kutu(ic: [ag])
+    ku2 := ku
+    print(ku.ic.len() + ku2.ic.len())
+
+    // Aynı değer hem okunup hem değiştirilirse okunan, çağrıdan önceki kopyadır.
+    var m = [1]
+    print(oku_degistir(m, ~m))
+    print(m)
+    print(iki_ek(m, m.len(), m.len() + 1))
+
+oku_degistir(l: List[Int], m: ~List[Int]) -> Int
+    m.push(1)
+    l.len()
+iki_ek(l: List[Int], a, b: Int) -> Int = derin(l, a + b) + l.len()

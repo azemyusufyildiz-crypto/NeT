@@ -1,0 +1,2288 @@
+use ast
+use ast.(BinOp, ExprK, InterpPart, PatK, SelfKind, TypeExpr, UnOp)
+use diag.(Diag, Span)
+use ek.*
+use hir
+use hir.(BindMode, Expr, Pat, Stmt, EK, PK)
+use infer.*
+use lexer
+use parser
+use exhaust
+use diag.Level
+use walk.Use
+use resolve.(subst_bound, Scope)
+use std.mem
+use types.*
+use walk
+
+// Tip denetleyicisi: AST -> tipli HIR.
+
+type LoopCtx
+    /// `loop` için değer tipi; while/for için None.
+    ty: Ty?
+    has_break: Bool
+
+/// Yolun gösterdiği şey (yerel değişkenler hariç).
+type Path
+    Mod(Int)
+    Ty(Ty)
+    Trait(Int)
+    Fn(Int)
+    Const(Int)
+
+type Arg
+    Ast(&ast.Expr)
+    Hir(Expr)
+
+pub type Check
+    p: ~Program
+    inf: Infer
+    sc: Scope
+    locals: List[hir.Local]
+    owner: List[Int?]
+    used: Set[Int]
+    scopes: List[Map[String, Int]]
+    ret: Ty
+    is_async: Bool
+    unsafe_depth: Int
+    loops: List[LoopCtx]
+    closures: List[(Int, List[Int], Expr)]
+    cstack: List[Int]
+    macro_depth,
+    macro_n,
+    const_depth: Int
+    /// Bu gövdeye ait ilk kapanış kimliği.
+    cfirst: Int
+    /// Bu gövdeden önceki tanılama sayısı.
+    dfirst: Int
+    htypes: List[(Int, String, Ty)]
+
+pub check_program(p: ~Program)
+    for id in 0..p.fns.len()
+        if p.fns[id].decl.body.is_some()
+            b := check_fn(p, id)
+            p.bodies.insert(id, b)
+    // İlişkili tipler trait'te yazılı sınırları sağlamalı.
+    for i in 0..p.impls.len()
+        im := &p.impls[i]
+        Some((tr, targs)) := &im.trait_ref else continue
+        if p.traits[*tr].assoc_bounds.is_empty(): continue
+        (env, span, module) := (im.generics.bounds.clone(), im.span, im.module)
+        s: List[Ty] = [im.self_ty.clone()].into_iter().chain(targs.iter().cloned().into_iter()).collect()
+        want: List[_] = p.traits[*tr].assoc_bounds.iter().map(((t, b)) => (t.subst(&s), subst_bound(b, &s))).collect()
+        var c = Check.new(p, Scope(module:, generics: [], self_ty: None, assoc: []), env, Ty.unit())
+        c.inf.obls.extend(want.into_iter().map(((ty, bound)) => Obligation(ty:, bound:, span:)))
+        c.finish(~[])
+        c.late_bounds()
+    // Kullanılmayan sabitler de denetlenmeli.
+    for i in 0..p.consts.len()
+        var c = Check.new(p, Scope(module: p_mod(p, i), generics: [], self_ty: None, assoc: []), [], Ty.unit())
+        sp := c.p.consts[i].decl.name.span
+        var e = c.constant(i, sp)
+        c.finish(~[~e])
+p_mod(p: &Program, i: Int) -> Int = p.consts[i].module
+
+check_fn(p: ~Program, id: Int) -> hir.Body
+    f := &p.fns[id]
+    self_ty := when f.container
+        Container.None -> None
+        Container.Impl(i) -> Some(p.impls[i].self_ty.clone())
+        Container.Trait(_) -> Some(Ty.Param(0, "Self"))
+    sc := Scope(module: f.module, generics: f.generics.names.clone(), self_ty:, assoc: f.assoc.clone())
+    (env, decl, params, ret) := (f.generics.bounds.clone(), f.decl.clone(), f.params.clone(), f.body_ret.clone())
+    is_unsafe := f.is_unsafe
+    var c = Check.new(p, sc, env, ret.clone())
+    c.is_async = decl.is_async
+    c.unsafe_depth = is_unsafe as Int
+    var pl = []
+    off := decl.self_kind.is_some() as Int
+    for (i, (n, t)) in params.iter().enumerate()
+        (m, s) := if i < off
+            (decl.self_mutable, decl.span)
+        else
+            (decl.params[i - off].mutable, decl.params[i - off].name.span)
+        l := c.local(n.clone(), t.clone(), m, s)
+        c.used.insert(l)
+        c.scopes.last_mut().insert(n.clone(), l)
+        pl.push(l)
+    b := decl.body.as_ref().unwrap()
+    var value = c.block(b, Some(&ret))
+    value = c.discard_to(value, &ret)
+    var cl = mem.take(~c.closures)
+    do
+        var roots: List[~Expr] = [~value]
+        roots.extend(cl.iter_mut().map(x => ~x.2))
+        c.finish(~roots)
+    c.captures(&cl)
+    c.late_bounds()
+    for (i, l) in c.locals.iter().enumerate()
+        if not c.used.contains(&i) and not l.name.starts_with("_") and not l.name.contains("$") and not l.name.contains("#")
+            c.p.diags.push(
+                Diag.warning("U0001", l.span, "'{l.name}' değişkeni hiç kullanılmıyor").help("bilerek ise adını `_{l.name}` yapın"),
+            )
+    hir.Body(locals: c.locals, params: pl, value:, closures: cl, span: decl.span)
+
+ex(k: EK, ty: Ty, span: Span) -> Expr = Expr(k:, ty:, span:)
+
+pub is_place(e: &Expr) -> Bool = when &e.k
+    EK.Local(_) | EK.Deref(_) -> true
+    EK.Field(b, _) | EK.ArrIndex(b, _) -> is_place(b)
+    _ -> false
+
+/// Yan etkisiz, iki kez değerlendirilebilen yer.
+pub pure_place(e: &Expr) -> Bool = when &e.k
+    EK.Local(_) -> true
+    EK.Field(b, _) | EK.Deref(b) -> pure_place(b)
+    _ -> false
+
+Check
+    new(p: ~Program, sc: Scope, env: List[(Ty, Bound)], ret: Ty) -> Check
+        (cfirst, dfirst) := (p.closures.len(), p.diags.len())
+        Check(
+            cfirst:, dfirst:, htypes: [], p:, inf: Infer(env:, ..Default.default()), sc:, locals: [], owner: [], used: Set.new(),
+            scopes: [Map.new()], ret:, is_async: false, unsafe_depth: 0, loops: [], closures: [], cstack: [],
+            macro_depth: 0, macro_n: 0, const_depth: 0
+        )
+
+    // ------------------------------------------------------------ yardımcılar
+
+    err(~self, code: String, s: Span, m: String) = .p.err(Diag.error(code, s, m))
+    bad(self, s: Span) -> Expr = ex(EK.Error, Ty.Error, s)
+    local(~self, name: String, ty: Ty, mutable: Bool, span: Span) -> Int
+        .locals.push(hir.Local(name:, ty:, mutable:, span:))
+        .owner.push(.cstack.last().cloned())
+        .locals.len() - 1
+    temp(~self, ty: Ty, span: Span) -> Int = .local("$t", ty, true, span)
+    lref(self, l: Int, span: Span) -> Expr = ex(EK.Local(l), .locals[l].ty.clone(), span)
+    solve(~self)
+        e := .inf.solve(.p, false)
+        .p.diags.append(e)
+    /// Tip hâlâ bilinmiyorsa bekleyen sınırlardan çıkarmaya çalışır.
+    settle(~self, t: &Ty) -> Ty
+        unknown := (c: &Self) => c.inf.sh(t) is Ty.Infer(_) and not c.inf.is_int_lit(&c.inf.sh(t))
+        if unknown(self): .solve()
+        if unknown(self)
+            .inf.default_pending_ints()
+            .solve()
+        .inf.sh(t)
+    show(self, t: &Ty) -> String = .p.show(&.inf.full(t))
+    mismatch(~self, s: Span, want, got: &Ty)
+        (w, g) := (.show(want), .show(got))
+        var d = Diag.error("E0201", s, "tip uyuşmazlığı: '{w}' bekleniyordu, '{g}' bulundu")
+        (w, g) := (.inf.full(want), .inf.full(got))
+        if &w is Ty.Ref(true, _) or .p.slice_of(&w) is Some((true, _))
+            if not g is Ty.Ref(..)
+                d = d.help("değiştirilebilir ödünç açık yazılır: `~değer`")
+        else if (Ty.Ref(..), false) := (&g, w is Ty.Ref(..))
+            d = d.help("elinizde bir referans var; sahipli kopya için `.clone()` kullanın")
+        else if (&w, &g) is (Ty.Int(_) | Ty.Float(_), Ty.Int(_) | Ty.Float(_))
+            d = d.help("açık dönüşüm yapın: `değer as {.p.show(&w)}`")
+        else if (when &g: Ty.Adt(i, a) if (.p.is_lang(*i, "Option") or .p.is_lang(*i, "Result")) and a[0] == w -> true, _ -> false)
+            d = d.help("içteki değer için `?`, `when` ya da `.unwrap()` kullanın")
+        .p.err(d)
+    is_lang_adt(self, t: &Ty, n: &String) -> Option[List[Ty]] = when .inf.sh(t)
+        Ty.Adt(i, a) -> if .p.is_lang(i, n): Some(a) else None
+        _ -> None
+    rf(self, m: Bool, e: Expr) -> Expr
+        // `r` ile `~*r` yeniden ödünç almadır; olduğu gibi kalır.
+        (t, s) := (Ty.rf(m, e.ty.clone()), e.span)
+        ex(EK.Ref(m, Box.new(e)), t, s)
+    deref(self, e: Expr) -> Expr
+        // `*&x` == `x`
+        if EK.Ref(_, x) := e.k: return x.into_inner()
+        t := when .inf.sh(&e.ty)
+            Ty.Ref(_, t) | Ty.Ptr(t) -> t.into_inner()
+            _ -> Ty.Error
+        s := e.span
+        ex(EK.Deref(Box.new(e)), t, s)
+    /// Tüm referans katmanlarını soyar.
+    strip(self, var e: Expr) -> Expr
+        while Ty.Ref(..) := .inf.sh(&e.ty): e = .deref(e)
+        e
+    hover[F: FnOnce(&Self) -> String](~self, span: Span, var text: F, def: Span?)
+        if .p.want_hovers and not .p.modules[.sc.module].is_std
+            text := text(self)
+            .p.hovers.push(Hover(span:, text:, def:))
+    /// Son eklenen hover kaydının tipi, çıkarım bitince yeniden yazılır.
+    hover_ty(~self, n: &String, t: Ty)
+        if .p.want_hovers and not .p.modules[.sc.module].is_std
+            .htypes.push((.p.hovers.len() - 1, n.clone(), t))
+    lang_fn(self, n: &String) -> Int
+        *.p.lang.fns.get(n).unwrap_or_else(() => panic("prelude'da '{n}' yok"))
+    trait_fn(self, tr: &String, i: Int) -> Int = .p.traits[.p.lang.traits[tr]].methods[i]
+
+    // ------------------------------------------------------------ dönüşümler
+
+    /// Kullanıcı tanımlı Deref (Box, Shared, Guard...) adımı.
+    user_deref(~self, e: Expr) -> Expr?
+        tr := .p.lang.traits["Deref"]
+        t := .inf.sh(&e.ty)
+        if not t is Ty.Adt(..) or not .inf.implements(.p, &t, tr): return None
+        s := e.span
+        x := .inf.fresh()
+        f := .trait_fn("Deref", 0)
+        .inf.obls.push(Obligation(ty: t.clone(), bound: Bound.Trait(tr, [x.clone()]), span: s))
+        .solve()
+        r := .rf(false, e)
+        c := ex(EK.Call(f, [t, x.clone()], [r]), Ty.rf(false, x), s)
+        Some(.deref(c))
+
+    /// Değeri dilime çevirir (`List`, dizi ya da dilim ise). `m`: değiştirilebilir dilim.
+    to_slice(~self, var e: Expr, m: Bool) -> Expr?
+        (t, s) := (.inf.sh(&e.ty), e.span)
+        mk := (c: &Self, m: Bool, x: &Ty) => c.p.adt(if m: "SliceMut" else "Slice", [x.clone()])
+        if Some((sm, x)) := .p.slice_of(&t).map(((m, x)) => (m, x.clone()))
+            ty := mk(self, m, &x)
+            if not sm
+                return if m: None else Some(e)
+            if pure_place(&e)
+                // Yeniden ödünç: `first`in gösterdiği yer ödünç alınır, dilim değişkeni taşınmaz.
+                if m: .make_path_mut(~e)
+                f := ex(EK.Field(Box.new(e.clone()), 0), Ty.rf(true, x.clone()), s)
+                n := ex(EK.Field(Box.new(e), 1), INT, s)
+                f := ex(EK.Deref(Box.new(f)), x, s)
+                return Some(ex(EK.Adt(0, [(0, .rf(m, f)), (1, n)], None), ty, s))
+            (f, a) := when (is_place(&e), m)
+                (false, true) -> return Some(e)
+                (false, false) -> ("slice_freeze", e)
+                (true, true) ->
+                    .make_mut(~e)
+                    ("slice_reborrow", .rf(true, e))
+                (true, false) -> ("slice_shorten", .rf(false, e))
+            return Some(ex(EK.Call(.lang_fn(f), [x], [a]), ty, s))
+        if Some(a) := .is_lang_adt(&t, "List")
+            if m: .make_mut(~e)
+            f := .lang_fn(if m: "slice_of_list_mut" else "slice_of_list")
+            ty := mk(self, m, &a[0])
+            r := .rf(m, e)
+            return Some(ex(EK.Call(f, a, [r]), ty, s))
+        Ty.Array(x, n) := t else return None
+        if n == 0: return None
+        if m: .make_mut(~e)
+        ty := mk(self, m, &x)
+        first := ex(EK.ArrIndex(Box.new(e), Box.new(ex(EK.Int(Buyuk.of(0)), INT, s))), (*x).clone(), s)
+        args := [.rf(m, first), ex(EK.Int(Buyuk.of(n)), INT, s)]
+        Some(ex(EK.Call(.lang_fn(if m: "slice_new_mut" else "slice_new"), [x.into_inner()], args), ty, s))
+
+    /// Dilim beklenen yerde: `List`, dizi, kutu ve referanslardan dilim alır.
+    coerce_slice(~self, e: Expr, w: &Ty, m: Bool) -> Expr?
+        var cur = e
+        if m and .p.slice_of(&.inf.sh(&cur.ty)).is_none()
+            when .inf.sh(&cur.ty)
+                Ty.Ref(true, _) -> cur = .deref(cur)
+                Ty.Ref(..) -> return None
+                _ -> if not is_place(&cur): return None
+        loop
+            t := .inf.sh(&cur.ty)
+            elem := when &t
+                Ty.Array(x, n) if *n > 0 -> Some((**x).clone())
+                t -> .is_lang_adt(t, "List").map(a => a[0].clone()).or_else(() => .p.slice_of(t).map(x => x.1.clone()))
+            if (Some(x), Some((_, wx))) := (elem, .p.slice_of(w))
+                return if .inf.try_unify(&x, wx): .to_slice(cur, m) else None
+            cur = .auto_step(cur)?
+
+    /// Metot araması için: dilim metotları listelerde ve dizilerde de çağrılabilir.
+    slice_step(~self, e: &Expr, n: &String) -> Expr?
+        t := .inf.sh(&e.ty)
+        x := when &t
+            Ty.Array(x, k) if *k > 0 -> (**x).clone()
+            t -> when .is_lang_adt(t, "List").or_else(() => .is_lang_adt(t, "SliceMut"))
+                Some(a) -> a[0].clone()
+                None -> return None
+        for m in [false, true]
+            st := .p.adt(if m: "SliceMut" else "Slice", [x.clone()])
+            if .find_method(&st, n).is_some(): return .to_slice(e.clone(), m)
+        None
+
+    /// `b[a..c]` ya da `~b[a..c]`.
+    slicing(~self, b: &ast.Expr, range: (&ast.Expr, &ast.Expr, Bool), m: Bool, s: Span) -> Expr
+        var cur = .expr(b, None)
+        orig := cur.ty.clone()
+        .settle(&orig)
+        loop
+            t := .inf.sh(&cur.ty)
+            if t == Ty.Error: return .bad(s)
+            if .is_lang_adt(&t, "String").is_some() or .is_lang_adt(&t, "StringView").is_some()
+                if m
+                    .p.err(Diag.error("E0217", s, "metnin parçası değiştirilemez").help("`~` olmadan `s[a..b]` salt okunur görünüm verir"))
+                    return .bad(s)
+                view := .is_lang_adt(&t, "StringView").is_some()
+                sl := if view: cur else .rf(false, cur)
+                lo := .expect(range.0, &INT)
+                var hi = .expect(range.1, &INT)
+                if range.2
+                    hs := hi.span
+                    hi = ex(EK.Binary(BinOp.Add, Box.new(hi), Box.new(ex(EK.Int(Buyuk.of(1)), INT, hs))), INT, hs)
+                f := .lang_fn(if view: "string_view_part" else "string_view")
+                return ex(EK.Call(f, [], [sl, lo, hi]), .p.adt("StringView", []), s)
+            if (when t: Ty.Array(_, n) if n > 0 -> true, _ -> false) or .is_lang_adt(&t, "List").is_some() or .p.slice_of(&t).is_some()
+                break
+            when .auto_step(cur)
+                Some(n) -> cur = n
+                None ->
+                    ts := .show(&orig)
+                    .p.err(Diag.error("E0217", s, "'{ts}' tipinden dilim alınamaz"))
+                    return .bad(s)
+        Some(sl) := .to_slice(cur, m) else
+            .p.err(Diag.error("E0207", s, "salt okunur dilimden değiştirilebilir dilim alınamaz").help("`~[T]` gerekiyor"))
+            return .bad(s)
+        lo := .expect(range.0, &INT)
+        var hi = .expect(range.1, &INT)
+        if range.2
+            hs := hi.span
+            hi = ex(EK.Binary(BinOp.Add, Box.new(hi), Box.new(ex(EK.Int(Buyuk.of(1)), INT, hs))), INT, hs)
+        (ty, x) := (sl.ty.clone(), .p.slice_of(&sl.ty).unwrap().1.clone())
+        ex(EK.Call(.lang_fn(if m: "slice_view_mut" else "slice_view"), [x], [sl, lo, hi]), ty, s)
+
+    auto_step(~self, e: Expr) -> Expr? = when .inf.sh(&e.ty)
+        Ty.Ref(..) -> Some(.deref(e))
+        _ -> .user_deref(e)
+
+    coerce(~self, e: Expr, want: &Ty) -> Expr
+        w := .inf.sh(want)
+        // `&T` beklenirken tipi belirsiz bir değer: referans mı değer mi olduğu önce netleşmeli.
+        g := if w is Ty.Ref(..) or .p.slice_of(&w).is_some()
+            .settle(&e.ty)
+        else
+            .inf.sh(&e.ty)
+        s := e.span
+        if g == Ty.Never or g == Ty.Error or w == Ty.Error
+            return Expr(ty: if g == Ty.Never: w else g, ..e)
+        if (Some((m, _)), false) := (.p.slice_of(&w), g is Ty.Infer(_))
+            return when .coerce_slice(e, &w, m)
+                Some(r) -> r
+                None ->
+                    .mismatch(s, &w, &g)
+                    .bad(s)
+        when (&w, &g)
+            (Ty.Infer(_), _) | (_, Ty.Infer(_)) if not (when (&w, &g): (Ty.Ref(..), Ty.Infer(_)) if .inf.is_int_lit(&g) -> true, _ -> false) ->
+                if .inf.unify(&w, &g): return e
+            (Ty.Dyn(tr, args), g) if not g is Ty.Dyn(..) ->
+                src := if g is Ty.Ref(..): None else Some(e.clone())
+                if Some(src) := src
+                    .inf.obls.push(Obligation(ty: g.clone(), bound: Bound.Trait(*tr, args.clone()), span: s))
+                    .inf.late.push(Obligation(ty: g.clone(), bound: Bound.Send, span: s))
+                    .dyn_safe(*tr, s)
+                    .solve()
+                    return ex(EK.ToDyn(Box.new(src)), w.clone(), s)
+            (Ty.DynFn(ps, r), Ty.Closure(..) | Ty.FnDef(..) | Ty.Param(..)) ->
+                b := Bound.Fn(false, ps.clone(), (**r).clone())
+                .inf.obls.push(Obligation(ty: g.clone(), bound: b, span: s))
+                .inf.late.push(Obligation(ty: g.clone(), bound: Bound.Send, span: s))
+                .solve()
+                return ex(EK.ToDynFn(Box.new(e)), w.clone(), s)
+            (Ty.Ref(wm, wt), Ty.Ref(gm, _)) ->
+                if not wm and .inf.sh(wt) is Ty.Ref(..) and .inf.try_unify(wt, &g)
+                    return .rf(false, e)
+                if wm == gm or not wm
+                    // Yeniden ödünç; gerekirse otomatik deref (&Box[T] -> &T).
+                    var cur = .deref(e)
+                    loop
+                        if .inf.try_unify(&cur.ty, wt)
+                            if *wm: .make_mut(~cur)
+                            return .rf(*wm, cur)
+                        when .auto_step(cur)
+                            Some(n) -> cur = n
+                            None -> break
+            // `~` yazılmasa da değiştirilebilir ödünç alınır.
+            (Ty.Ref(true, wt), g) if not g is Ty.Ref(..) and is_place(&e) ->
+                var cur = e
+                loop
+                    if .inf.try_unify(&cur.ty, wt)
+                        .make_mut(~cur)
+                        return .rf(true, cur)
+                    when .auto_step(cur)
+                        Some(n) -> cur = n
+                        None -> break
+            (Ty.Ref(false, wt), _) ->
+                // Otomatik paylaşımlı ödünç alma.
+                var cur = e
+                loop
+                    if .inf.try_unify(&cur.ty, wt): return .rf(false, cur)
+                    if (Ty.Dyn(..) | Ty.DynFn(..), false) := (.inf.sh(wt), .inf.sh(&cur.ty) is Ty.Ref(..) | Ty.Dyn(..) | Ty.DynFn(..))
+                        break
+                    when .auto_step(cur)
+                        Some(n) -> cur = n
+                        None -> break
+            (_, Ty.Ref(..)) ->
+                // Copy tipler referanstan otomatik okunur.
+                var cur = .strip(e)
+                // `&Box[T]` -> `T`: kutunun içi de okunabilir.
+                while w is Ty.Adt(..) and not .inf.can_unify(&cur.ty, &w)
+                    when .auto_step(cur.clone())
+                        Some(n) -> cur = n
+                        None -> break
+                t := .inf.full(&cur.ty)
+                if .inf.can_unify(&cur.ty, &w)
+                    // Kopyalanabilen değer: ödünç mü kopya mı gerektiğine sahiplik geçişi karar verir.
+                    if .p.is_copy(&t, &.inf.env) or .inf.is_int_lit(&t) or .p.cloneable(&t, &.inf.env, &[])
+                        .inf.unify(&cur.ty, &w)
+                        return cur
+                    .p.err(
+                        Diag.error("E0202", s, "'{.p.show(&t)}' değeri ödünç alınmış; sahipliği buradan alınamaz")
+                            .help("kopya gerekiyorsa `.clone()` kullanın ya da `&` ile ödünç alın"),
+                    )
+                    return .bad(s)
+            _ ->
+                if .inf.try_unify(&w, &g): return e
+                // `List[&T]` -> `List[T]`, `Option[&T]` -> `T?`: elemanlar kopyalanır.
+                for (n, f) in [("List", "list_copied"), ("Option", "option_copied")]
+                    if (Some(a), Some(b)) := (.is_lang_adt(&w, n), .is_lang_adt(&g, n))
+                        if (Ty.Ref(false, x), false) := (.inf.sh(&b[0]), .inf.sh(&a[0]) is Ty.Ref(..))
+                            t := .inf.full(&x)
+                            if .inf.can_unify(&a[0], &x) and .p.cloneable(&t, &.inf.env, &[])
+                                .inf.unify(&a[0], &x)
+                                return ex(EK.Call(.lang_fn(f), [*x], [e]), w, s)
+                if (Ty.Adt(..), Ty.Adt(..), true) := (&w, &g, is_place(&e))
+                    var cur = e
+                    while Some(n) := .auto_step(cur)
+                        cur = n
+                        t := .inf.full(&cur.ty)
+                        if .inf.can_unify(&cur.ty, &w) and .p.cloneable(&t, &.inf.env, &[])
+                            .inf.unify(&cur.ty, &w)
+                            return cur
+        .mismatch(s, &w, &g)
+        .bad(s)
+
+    dyn_safe(~self, tr: Int, s: Span)
+        var bad = None
+        for m in &.p.traits[tr].methods
+            f := &.p.fns[*m]
+            selfish := (t: &Ty) => t.any(~(t => t is Ty.Param(0, _)))
+            if not f.self_kind is Some(SelfKind.Ref | SelfKind.Mut) or
+                f.generics.names.len() > f.nparent or
+                f.params[1..f.params.len()].iter().any(p => selfish(&p.1)) or
+                selfish(&f.ret): bad = Some(f.name.clone())
+        if Some(n) := bad
+            m := "'{.p.traits[tr].name}' trait'i dyn olarak kullanılamaz: '{n}' metodu self/~self almalı, generic olmamalı ve Self içermemeli"
+            .err("E0206", s, m)
+
+    /// Birim beklenirken değer üreten ifadeyi deyime çevirir.
+    discard_to(~self, e: Expr, want: &Ty) -> Expr
+        g := .inf.sh(&e.ty)
+        if .inf.sh(want).is_unit() and not g.is_unit() and not g is Ty.Never | Ty.Error | Ty.Infer(_)
+            .warn_unused(&e)
+            s := e.span
+            return ex(EK.Block([Stmt.Expr(e)], None), Ty.unit(), s)
+        .coerce(e, want)
+    warn_unused(~self, e: &Expr)
+        if .is_lang_adt(&e.ty, "Result").is_some()
+            .p.err(
+                Diag.warning("U0002", e.span, "Result değeri kullanılmadı; olası hata sessizce yutuluyor")
+                    .help("`?` ile iletin, `when` ile ele alın ya da `_ := ...` ile bilerek yok sayın"),
+            )
+        if .is_lang_adt(&e.ty, "Future").is_some()
+            .p.err(Diag.warning("U0002", e.span, "async çağrı hiç çalışmayacak; `await` ekleyin"))
+
+    /// Yer ifadesini değiştirilebilir bağlama uyarlar ve izinleri denetler.
+    make_mut(~self, e: ~Expr)
+        s := e.span
+        when ~e.k
+            EK.Local(l) ->
+                l := &.locals[*l]
+                if not l.mutable
+                    (n, sp) := (l.name.clone(), l.span)
+                    if n == "self"
+                        .p.err(Diag.error("E0207", s, "'self' değiştirilemez").help("metodu `~self` ile tanımlayın"))
+                    else
+                        .p.err(
+                            Diag.error("E0207", s, "'{n}' değiştirilemez")
+                                .label(sp, "burada değişmez olarak tanımlandı")
+                                .help("değiştirilebilir yapmak için `var {n}` yazın"),
+                        )
+            EK.Field(b, _) | EK.ArrIndex(b, _) -> .make_mut(b)
+            EK.Deref(b) -> when .inf.sh(&b.ty)
+                Ty.Ptr(_) -> ()
+                // `~`e giden yol da tekil olmalı: `& ~T` üzerinden yazılamaz.
+                Ty.Ref(true, _) -> .make_path_mut(b)
+                Ty.Ref(false, inner) ->
+                    if EK.Call(f, sub, args) := ~b.k
+                        // `s[i]`: s bir `~[T]` ise değiştirilebilir erişime çevrilir.
+                        if *f == .lang_fn("slice_at")
+                            src := when &args[0].k
+                                EK.Adt(_, fs, _) -> when &fs[0].1.k
+                                    EK.Ref(_, d) -> when &d.k
+                                        EK.Deref(d) -> when &d.k
+                                            EK.Field(p, 0) -> Some((**p).clone())
+                                            _ -> None
+                                        _ -> None
+                                    _ -> None
+                                EK.Call(g, _, a) if *g == .lang_fn("slice_freeze") -> Some(a[0].clone())
+                                EK.Call(g, _, a) if *g == .lang_fn("slice_shorten") -> when &a[0].k
+                                    EK.Ref(_, p) -> Some((**p).clone())
+                                    _ -> None
+                                _ -> None
+                            Some(r) := src.and_then(p => .to_slice(p, true)) else
+                                .p.err(
+                                    Diag.error("E0207", s, "salt okunur dilim (&[T]) üzerinden değiştirilemez").help("`~[T]` gerekiyor"),
+                                )
+                                return
+                            args[0] = r
+                            *f = .lang_fn("slice_at_mut")
+                            b.ty = Ty.Ref(true, inner)
+                            return
+                        swap := [("Deref", "DerefMut"), ("Index", "IndexMut")]
+                            .into_iter()
+                            .find(((a, _)) => .trait_fn(a, 0) == *f)
+                            .map(((_, m)) => m)
+                        if Some(m) := swap
+                            tr := .p.lang.traits[m]
+                            if not .inf.implements(.p, &sub[0], tr)
+                                t := .show(&sub[0])
+                                .err("E0207", s, "'{t}' içeriği yalnızca okunabilir")
+                                return
+                            *f = .trait_fn(m, 0)
+                            if EK.Ref(mm, inner) := ~args[0].k
+                                *mm = true
+                                var x = replace(~**inner, ex(EK.Error, Ty.Error, s))
+                                .make_mut(~x)
+                                args[0].ty = Ty.rf(true, x.ty.clone())
+                                if EK.Ref(_, inner) := ~args[0].k
+                                    **inner = x
+                            b.ty = Ty.Ref(true, inner)
+                            return
+                    .p.err(
+                        Diag.error("E0207", s, "paylaşımlı referans (&) üzerinden değiştirilemez").help("`~` referans gerekiyor"),
+                    )
+                _ -> ()
+            _ -> ()
+
+    /// `~` tutan yere giden yolu denetler. Yerelin kendisi `var` olmak zorunda değildir.
+    make_path_mut(~self, e: ~Expr) = when ~e.k
+        EK.Field(b, _) | EK.ArrIndex(b, _) -> .make_path_mut(b)
+        EK.Deref(_) -> .make_mut(e)
+        _ -> ()
+
+    // ------------------------------------------------------------ bloklar
+
+    block(~self, b: &ast.Block, want: Option[&Ty]) -> Expr
+        .scopes.push(Map.new())
+        var out = []
+        var diverges = false
+        var warned = false
+        for s in &b.stmts
+            if diverges and not warned
+                warned = true
+                sp := when s
+                    ast.Stmt.Let(_, _, _, _, _, span) -> *span
+                    ast.Stmt.Expr(e) -> e.span
+                .p.err(Diag.warning("U0003", sp, "bu koda hiçbir zaman ulaşılamaz"))
+            when s
+                ast.Stmt.Let(pat, mutable, ty, init, els, _) ->
+                    e := when ty
+                        Some(t) ->
+                            t := .ty(t)
+                            .expect(init, &t)
+                        None -> .expr(init, None)
+                    var e = e
+                    if .inf.sh(&e.ty) == Ty.Never
+                        diverges = true
+                        e.ty = Ty.Error
+                    els := els.as_ref().map(x =>
+                        h := .expr(x, Some(&Ty.Never))
+                        if not .inf.sh(&h.ty) is Ty.Never | Ty.Error
+                            .err("E0208", x.span, "'else' gövdesi return, break, continue ya da panic ile bitmeli")
+                        h)
+                    p := .pat(pat, &e.ty.clone(), BindMode.Value, *mutable)
+                    out.push(Stmt.Let(p, e, els))
+                ast.Stmt.Expr(e) ->
+                    unit := Ty.unit()
+                    blocky := e.kind is ExprK.If(..) | ExprK.IfLet(..) | ExprK.Match(..) | ExprK.Block(_) | ExprK.Unsafe(_)
+                    h := .expr(e, if blocky: Some(&unit) else None)
+                    if .inf.sh(&h.ty) == Ty.Never: diverges = true
+                    .warn_unused(&h)
+                    out.push(Stmt.Expr(h))
+        tail := b.tail.as_ref().map(t =>
+            h := .expr(t, want)
+            Box.new(when want
+                Some(w) if .inf.sh(w).is_unit() -> .discard_to(h, w)
+                // Yer ifadesi burada ödünç alınmalı; bloktan taşınarak çıkmamalı.
+                Some(w) if is_place(&h) and (.inf.sh(w) is Ty.Ref(..) or .p.slice_of(&.inf.sh(w)).is_some()) -> .coerce(h, w)
+                _ -> h))
+        .scopes.pop()
+        ty := when &tail
+            _ if diverges -> Ty.Never
+            Some(t) -> t.ty.clone()
+            None -> Ty.unit()
+        ex(EK.Block(out, tail), ty, b.span)
+
+    ty(~self, t: &TypeExpr) -> Ty
+        sc := .sc.clone()
+        inf := ~.inf
+        .p.ty(&sc, t, ~(() => Some(inf.fresh())))
+
+    pub expect(~self, e: &ast.Expr, want: &Ty) -> Expr
+        h := .expr(e, Some(want))
+        .coerce(h, want)
+
+    /// if/match dalları: ortak tipe getirir.
+    arm(~self, e: &ast.Expr, res: ~Ty?, want: Option[&Ty]) -> Expr
+        hint := res.clone().or_else(() => want.cloned())
+        h := .expr(e, hint.as_ref())
+        t := .inf.sh(&h.ty)
+        when res
+            Some(r) ->
+                r := r.clone()
+                .discard_to(h, &r)
+            None if t == Ty.Never -> h
+            None -> when want
+                // `&T` beklenirken geçici değer üreten dal: ödünç, dalların dışında alınır.
+                Some(w)
+                if (.inf.sh(w) is Ty.Ref(false, _) or .p.slice_of(&.inf.sh(w)).is_some_and(x => not x.0)) and
+                    (.inf.is_int_lit(&t) or not t is Ty.Ref(..) | Ty.Infer(_)) and
+                    .p.slice_of(&t).is_none() and
+                    not is_place(&h) ->
+                        *res = Some(t)
+                        h
+                Some(w) if not .inf.sh(w) is Ty.Infer(_) ->
+                    *res = Some(w.clone())
+                    .discard_to(h, w)
+                _ ->
+                    *res = Some(t)
+                    h
+
+    // ------------------------------------------------------------ ifadeler
+
+    pub expr(~self, e: &ast.Expr, want: Option[&Ty]) -> Expr
+        s := e.span
+        w := want.map(t => .inf.sh(t))
+        when &e.kind
+            ExprK.Int(n) ->
+                t := when &w
+                    Some(t) if t is Ty.Int(_) | Ty.Float(_) -> t.clone()
+                    _ -> .inf.fresh_int()
+                ex(EK.Int(*n), t, s)
+            ExprK.Float(n) -> ex(EK.Float(*n), if w == Some(Ty.Float(32))
+                Ty.Float(32)
+            else
+                FLOAT, s)
+            ExprK.Str(x) -> ex(EK.Str(x.clone()), .p.string(), s)
+            ExprK.Char(c) -> ex(EK.Char(*c), Ty.Char, s)
+            ExprK.Bool(b) -> ex(EK.Bool(*b), Ty.Bool, s)
+            ExprK.Interp(parts) -> .interp(parts, s)
+            ExprK.Error -> .bad(s)
+            ExprK.SelfVal -> .name(&"self", s)
+            ExprK.String(n) -> .name(n, s)
+            ExprK.Type(_) ->
+                .err("E0204", s, "tip adı değer olarak kullanılamaz")
+                .bad(s)
+            ExprK.Field(b, f) ->
+                if Some(p) := .path(b): return .path_member(p, f, s)
+                h := .expr(b, None)
+                .field(h, f, s)
+            ExprK.Index(b, i) -> when &i.kind
+                ExprK.Range(lo, hi, inc) -> .slicing(b, (lo, hi, *inc), false, s)
+                _ -> .index(b, i, s)
+            ExprK.Call(f, args) -> .call(f, args, want, s)
+            ExprK.Macro(n, args) -> .macro_call(n, args, want, s)
+            ExprK.Unary(op, x) -> .unary(*op, x, w.as_ref(), s)
+            ExprK.Binary(op, a, b) -> .binary(*op, a, b, w.as_ref(), s)
+            ExprK.Assign(op, a, b) -> .assign(*op, a, b, s)
+            ExprK.Ref(m, x) ->
+                if ExprK.Index(b, i) := &x.kind
+                    if ExprK.Range(lo, hi, inc) := &i.kind
+                        return .slicing(b, (lo, hi, *inc), *m, s)
+                hint := when &w
+                    Some(Ty.Ref(_, t)) -> Some((**t).clone())
+                    _ -> None
+                var h = .expr(x, hint.as_ref())
+                if *m: .make_mut(~h)
+                var r = .rf(*m, h)
+                r.span = s
+                r
+            ExprK.Deref(x) ->
+                h := .expr(x, None)
+                when .inf.sh(&h.ty)
+                    Ty.Ref(..) -> ()
+                    Ty.Ptr(_) -> .need_unsafe(s, "ham işaretçi okuma/yazma")
+                    Ty.Error -> return .bad(s)
+                    t ->
+                        if Some(var d) := .user_deref(h)
+                            d.span = s
+                            return d
+                        t := .show(&t)
+                        .err("E0204", s, "'{t}' tipi '*' ile çözülemez")
+                        return .bad(s)
+                var d = .deref(h)
+                d.span = s
+                d
+            ExprK.Cast(x, t) -> .cast(x, t, s)
+            ExprK.Range(a, b, inc) ->
+                a := .expect(a, &INT)
+                b := .expect(b, &INT)
+                t := .p.adt(if *inc: "RangeInclusive" else "Range", [])
+                var fs = [(0, a), (1, b)]
+                if *inc: fs.push((2, ex(EK.Bool(false), Ty.Bool, s)))
+                ex(EK.Adt(0, fs, None), t, s)
+            ExprK.Try(x) -> .try_(x, s)
+            ExprK.Await(x) ->
+                h := .expr(x, None)
+                if not .is_async or not .cstack.is_empty()
+                    .p.err(
+                        Diag.error("E0209", s, "'await' yalnızca async fonksiyon içinde kullanılabilir")
+                            .help("senkron koddan çalıştırmak için `task.run(...)` kullanın"),
+                    )
+                    return .bad(s)
+                when .is_lang_adt(&h.ty, "Future")
+                    Some(a) -> ex(EK.Await(Box.new(h)), a[0].clone(), s)
+                    None ->
+                        t := .show(&h.ty)
+                        if .inf.sh(&h.ty) != Ty.Error
+                            .err("E0209", s, "'await' bir Future bekler, '{t}' bulundu")
+                        .bad(s)
+            ExprK.Tuple(v) ->
+                hints := when &w
+                    Some(Ty.Tuple(ts)) if ts.len() == v.len() -> ts.iter().map(t => Some(t.clone())).collect()
+                    _ -> List.filled(None, v.len())
+                if v.is_empty(): return ex(EK.Zst, Ty.unit(), s)
+                v: List[Expr] = v
+                    .iter()
+                    .zip(hints.iter())
+                    .map(((x, h)) => when h
+                        Some(h) -> .expect(x, &h)
+                        None -> .expr(x, None))
+                    .collect()
+                t := Ty.Tuple(v.iter().map(x => x.ty.clone()).collect())
+                ex(EK.Tuple(v), t, s)
+            ExprK.List(v) -> .list(v, w.as_ref(), s)
+            ExprK.Repeat(x, n) ->
+                h := when &w
+                    Some(Ty.Array(t, _)) -> .expect(x, t)
+                    _ -> .expr(x, None)
+                .inf.late.push(Obligation(ty: h.ty.clone(), bound: Bound.Copy, span: s))
+                t := Ty.Array(Box.new(h.ty.clone()), *n)
+                ex(EK.Repeat(Box.new(h), *n), t, s)
+            ExprK.Struct(t, fs, base) -> .struct_lit(t, fs, base.as_ref().map(b => &**b), w.as_ref(), s)
+            ExprK.If(c, a, b) ->
+                c := .expect(c, &Ty.Bool)
+                var res = if b.is_none(): Some(Ty.unit()) else None
+                a := .arm(a, ~res, want)
+                b := b.as_ref().map(b => Box.new(.arm(b, ~res, want)))
+                ex(EK.If(Box.new(c), Box.new(a), b), res.unwrap_or(Ty.Never), s)
+            ExprK.IfLet(p, c, a, b) ->
+                sc := .expr(c, None)
+                var res = if b.is_none(): Some(Ty.unit()) else None
+                .match_(sc, s, want, ~res, &[(p, None, &**a)], Some(b.as_ref().map(b => &**b)))
+            ExprK.Match(c, arms) ->
+                sc := .expr(c, None)
+                v: List[_] = arms.iter().map(a => (&a.pat, a.guard.as_ref(), &a.body)).collect()
+                .match_(sc, s, want, ~None, &v, None)
+            ExprK.While(c, b) ->
+                c := .expect(c, &Ty.Bool)
+                b := .loop_body(b, None).0
+                ex(EK.While(Box.new(c), Box.new(b)), Ty.unit(), s)
+            ExprK.WhileLet(p, c, b) ->
+                .loops.push(LoopCtx(ty: None, has_break: false))
+                sc := .expr(c, None)
+                brk := ast.Expr(kind: ExprK.Break(None), span: s)
+                m := .match_(sc, s, Some(&Ty.unit()), ~Some(Ty.unit()), &[(p, None, &**b)], Some(Some(&brk)))
+                .loops.pop()
+                ex(EK.Loop(Box.new(m)), Ty.unit(), s)
+            ExprK.Loop(b) ->
+                t := when &w
+                    Some(t) if not t is Ty.Infer(_) -> t.clone()
+                    _ -> .inf.fresh()
+                (b, brk) := .loop_body(b, Some(t.clone()))
+                ex(EK.Loop(Box.new(b)), if brk: t else Ty.Never, s)
+            ExprK.For(p, it, b) -> .for_(p, it, b, s)
+            ExprK.Block(b) -> .block(b, want)
+            ExprK.Unsafe(b) ->
+                .unsafe_depth += 1
+                r := .block(b, want)
+                .unsafe_depth -= 1
+                r
+            ExprK.Closure(mv, params, ret, body) -> .closure(*mv, params, ret.as_ref(), body, w.as_ref(), None, s)
+            ExprK.Return(v) ->
+                r := .ret.clone()
+                v := when v
+                    Some(v) -> Some(Box.new(.expect(v, &r)))
+                    None ->
+                        if not .inf.unify(&r, &Ty.unit())
+                            t := .show(&r)
+                            .err("E0201", s, "'return' bir '{t}' değeri döndürmeli")
+                        None
+                ex(EK.Return(v), Ty.Never, s)
+            ExprK.Break(v) ->
+                if .loops.is_empty()
+                    .err("E0210", s, "'break' yalnızca döngü içinde kullanılabilir")
+                    return .bad(s)
+                l := .loops.last_mut()
+                l.has_break = true
+                lt := l.ty.clone()
+                v := when (v, lt)
+                    (None, None) -> None
+                    (None, Some(t)) ->
+                        if not .inf.unify(&t, &Ty.unit())
+                            .err("E0201", s, "bu döngüden değerle çıkılmalı: `break değer`")
+                        None
+                    (Some(v), Some(t)) -> Some(Box.new(.expect(v, &t)))
+                    (Some(_), None) ->
+                        .err("E0210", s, "yalnızca 'loop' değer döndürebilir")
+                        None
+                ex(EK.Break(v), Ty.Never, s)
+            ExprK.Continue ->
+                if .loops.is_empty()
+                    .err("E0210", s, "'continue' yalnızca döngü içinde kullanılabilir")
+                ex(EK.Continue, Ty.Never, s)
+
+    need_unsafe(~self, s: Span, what: &String)
+        if .unsafe_depth == 0
+            .p.err(Diag.error("E0211", s, "{what} güvensizdir").help("güvenliğinden eminseniz `unsafe` bloğuna alın"))
+
+    loop_body(~self, b: &ast.Expr, ty: Ty?) -> (Expr, Bool)
+        .loops.push(LoopCtx(ty:, has_break: false))
+        u := Ty.unit()
+        h := .expr(b, Some(&u))
+        h := .discard_to(h, &u)
+        (h, .loops.pop().unwrap().has_break)
+
+    find_local(self, n: &String) -> Int? = .scopes.iter().rev().find_map(s => s.get(n).cloned())
+
+    name(~self, n: &String, s: Span) -> Expr
+        if Some(l) := .find_local(n)
+            .used.insert(l)
+            def := .locals[l].span
+            ty := .locals[l].ty.clone()
+            .hover(s, c => "{n}: {c.show(&ty)}", Some(def))
+            .hover_ty(n, ty)
+            return .lref(l, s)
+        if n == "self"
+            .err("E0101", s, "'self' burada yok; metot ilk parametre olarak self almalı")
+            return .bad(s)
+        if n == "None"
+            t := .inf.fresh()
+            t := .p.adt("Option", [t])
+            return ex(EK.Adt(0, [], None), t, s)
+        when .path(&ast.Expr(kind: ExprK.String(n.clone()), span: s))
+            Some(Path.Fn(f)) -> .fn_value(f, s)
+            Some(Path.Const(c)) -> .constant(c, s)
+            Some(Path.Mod(_)) ->
+                .err("E0204", s, "'{n}' bir modül, değer değil")
+                .bad(s)
+            Some(_) ->
+                .err("E0204", s, "'{n}' bir tip, değer değil")
+                .bad(s)
+            None ->
+                if ["Some", "Ok", "Err"].contains(*n)
+                    .err("E0204", s, "'{n}' bir değerle çağrılmalı: {n}(...)")
+                    return .bad(s)
+                var d = Diag.error("E0101", s, "tanımsız isim: '{n}'")
+                if Some(x) := .similar(n)
+                    d = d.help("bunu mu demek istediniz: '{x}'?")
+                .p.err(d)
+                .bad(s)
+
+    similar(self, n: &String) -> String?
+        var all: List[String] = .scopes.iter().flat_map(s => s.keys()).cloned()
+        all.append(.p.modules[.sc.module].scope.keys().cloned())
+        all.extend(.p.modules[0].scope.iter().filter(x => (x.1).1).map(x => x.0.clone()))
+        closest(n, all)
+
+    fn_value(~self, f: Int, s: Span) -> Expr
+        if .p.fns[f].is_unsafe
+            .err("E0211", s, "unsafe fonksiyon değer olarak kullanılamaz")
+        sub := .instantiate(f, [], s)
+        ex(EK.Zst, Ty.FnDef(f, sub), s)
+
+    constant(~self, c: Int, s: Span) -> Expr
+        if .const_depth > 20
+            .err("E0212", s, "sabit kendine başvuruyor")
+            return .bad(s)
+        d := .p.consts[c].decl.clone()
+        sc := replace(~.sc, Scope(module: .p.consts[c].module, generics: [], self_ty: None, assoc: []))
+        scopes := replace(~.scopes, [Map.new()])
+        .const_depth += 1
+        var h = when &d.ty
+            Some(t) ->
+                t := .ty(t)
+                .expect(&d.value, &t)
+            None -> .expr(&d.value, None)
+        .const_depth -= 1
+        .sc = sc
+        .scopes = scopes
+        h.span = s
+        t := h.ty.clone()
+        .hover(s, c => "const {d.name.name}: {c.show(&t)}", Some(d.name.span))
+        h
+
+    // ------------------------------------------------------------ yollar
+
+    path(~self, e: &ast.Expr) -> Path? = when &e.kind
+        ExprK.String(n) ->
+            if .find_local(n).is_some(): return None
+            te := TypeExpr(kind: ast.TyK.Path([n.clone()], []), span: e.span)
+            if .sc.generics.contains(n) or (n.first_char().is_some_and(c => c.is_upper()) and is_prim(n))
+                return Some(Path.Ty(.ty(&te)))
+            Some(when .p.lookup(.sc.module, n)?
+                Def.Mod(m) -> Path.Mod(m)
+                Def.Adt(_) -> Path.Ty(.ty(&te))
+                Def.Trait(t) -> Path.Trait(t)
+                Def.Fn(f) -> Path.Fn(f)
+                Def.Const(c) -> Path.Const(c)
+                Def.Macro(_) ->
+                    .err("E0204", e.span, "'{n}' bir makro; `{n}!(...)` ile çağırın")
+                    return None)
+        ExprK.Type(t) -> Some(Path.Ty(.ty(t)))
+        ExprK.Field(b, f) ->
+            owner: String? = when &b.kind
+                ExprK.String(n) if .find_local(n).is_none() -> Some(n.clone())
+                ExprK.Type(TypeExpr(kind: ast.TyK.SelfTy, ..)) -> Some("Self")
+                _ -> None
+            if Some(a) := owner.and_then(o => .sc.assoc.iter().find(a => a.owner == o and a.name == f.name))
+                return Some(Path.Ty(a.ty.clone()))
+            if not b.kind is ExprK.String(_) | ExprK.Field(..): return None
+            Some(Path.Mod(m)) := .path_quiet(b) else return None
+            (d, vis) := *.p.modules[m].scope.get(&f.name)?
+            if not vis
+                .err("E0103", f.span, "'{f.name}' özel; dışarıdan erişmek için 'pub' olmalı")
+            Some(when d
+                Def.Mod(m) -> Path.Mod(m)
+                Def.Adt(i) ->
+                    n := .p.adts[i].generics.names.len()
+                    Path.Ty(Ty.Adt(i, .inf.fresh_n(n)))
+                Def.Trait(t) -> Path.Trait(t)
+                Def.Fn(f) -> Path.Fn(f)
+                Def.Const(c) -> Path.Const(c)
+                Def.Macro(_) -> return None)
+        _ -> None
+    path_quiet(~self, e: &ast.Expr) -> Path?
+        if ExprK.String(n) := &e.kind
+            if .find_local(n).is_some(): return None
+            return when .p.lookup(.sc.module, n)
+                Some(Def.Mod(m)) -> Some(Path.Mod(m))
+                _ -> None
+        .path(e)
+
+    /// Değer konumunda `taban.isim` (çağrı değil).
+    path_member(~self, p: Path, f: &ast.Ident, s: Span) -> Expr = when p
+        Path.Mod(m) -> when .p.modules[m].scope.get(&f.name).cloned()
+            Some((d, vis)) ->
+                if not vis
+                    .err("E0103", f.span, "'{f.name}' özel; dışarıdan erişmek için 'pub' olmalı")
+                when d
+                    Def.Fn(x) -> .fn_value(x, s)
+                    Def.Const(c) -> .constant(c, s)
+                    _ ->
+                        .err("E0204", s, "'{f.name}' bir değer değil")
+                        .bad(s)
+            None ->
+                .err("E0101", f.span, "modülde '{f.name}' adlı bir tanım yok")
+                .bad(s)
+        Path.Ty(t) ->
+            if Ty.Adt(i, _) := &t
+                if Some(v) := .variant(*i, &f.name)
+                    n := .p.adts[*i].variants[v].fields.len()
+                    if n > 0
+                        .err("E0204", s, "'{f.name}' varyantı {n} değer bekliyor")
+                    return ex(EK.Adt(v, [], None), t, s)
+            when .static_fn(&t, f)
+                Some((id, sub)) -> ex(EK.Zst, Ty.FnDef(id, sub), s)
+                None -> .bad(s)
+        Path.Const(c) ->
+            h := .constant(c, s)
+            .field(h, f, s)
+        _ ->
+            .err("E0204", s, "'{f.name}' burada kullanılamaz")
+            .bad(s)
+
+    variant(self, i: Int, n: &String) -> Int?
+        a := &.p.adts[i]
+        if not a.is_enum: return None
+        a.variants.iter().position(v => v.name == *n)
+
+    /// `Tip.fonksiyon` araması.
+    static_fn(~self, t: &Ty, f: &ast.Ident) -> Option[(Int, List[Ty])]
+        for (im, id) in .p.inherent.get(&f.name).cloned().unwrap_or([])
+            n := .p.impls[im].generics.names.len()
+            s := .inf.fresh_n(n)
+            st := .p.impls[im].self_ty.subst(&s)
+            if .inf.try_unify(&st, t)
+                .check_vis(id, f.span)
+                sub := .instantiate(id, s, f.span)
+                return Some((id, sub))
+        for (tr, id) in .p.trait_methods.get(&f.name).cloned().unwrap_or([])
+            if .inf.implements(.p, t, tr)
+                sub := .instantiate(id, [t.clone()], f.span)
+                return Some((id, sub))
+        if *t != Ty.Error
+            m := "'{.show(t)}' tipinde '{f.name}' adlı bir fonksiyon ya da varyant yok"
+            .err("E0213", f.span, m)
+        None
+
+    check_vis(~self, id: Int, s: Span)
+        f := &.p.fns[id]
+        if not f.is_pub and f.module != .sc.module
+            m := "'{f.name}' özel; dışarıdan erişmek için 'pub' olmalı"
+            .err("E0103", s, m)
+
+    /// Generic'leri taze değişkenlerle doldurur ve sınırlarını yükümlülük yapar.
+    instantiate(~self, id: Int, var pre: List[Ty], s: Span) -> List[Ty]
+        n := .p.fns[id].generics.names.len()
+        while pre.len() < n
+            f := .inf.fresh()
+            pre.push(f)
+        bs: List[_] = .p.fns[id].generics.bounds.iter().map(((t, b)) => (t.subst(&pre), subst_bound(b, &pre))).collect()
+        for (ty, bound) in bs.into_iter()
+            .inf.obls.push(Obligation(ty:, bound:, span: s))
+        def := .p.fns[id].span
+        .hover(
+            s,
+            c =>
+                d := &c.p.fns[id].decl.doc
+                "{c.p.show_sig(id)}{(if d.is_empty(): "" else "\n\n")}{d}",
+            Some(def),
+        )
+        pre
+
+    // ------------------------------------------------------------ çağrılar
+
+    call(~self, f: &ast.Expr, args: &[ast.Expr], want: Option[&Ty], s: Span) -> Expr
+        hargs: List[Arg] = args.iter().map(a => Arg.Ast(a)).collect()
+        if ExprK.String(n) := &f.kind
+            if .find_local(n).is_none()
+                if Some((adt, v, i)) := (when n
+                    "Some" -> Some(("Option", 1, 0))
+                    "Ok" -> Some(("Result", 0, 0))
+                    "Err" -> Some(("Result", 1, 1))
+                    _ -> None)
+                    k := if adt == "Option": 1 else 2
+                    targs := when want.and_then(w => .is_lang_adt(w, adt))
+                        Some(a) -> a
+                        None -> .inf.fresh_n(k)
+                    if args.len() != 1
+                        .err("E0214", s, "'{n}' tek bir değer bekler")
+                        return .bad(s)
+                    a := .expect(&args[0], &targs[i].clone())
+                    return ex(EK.Adt(v, [(0, a)], None), .p.adt(adt, targs), s)
+        // Tip.f(...), modül.f(...), Trait.f(...)
+        if ExprK.Field(b, name) := &f.kind
+            when .path(b)
+                Some(Path.Ty(t)) ->
+                    if Ty.Adt(i, targs) := &t
+                        if Some(v) := .variant(*i, &name.name)
+                            return .variant_call(*i, v, targs, args, want, s)
+                    Some((id, sub)) := .static_fn(&t, name) else
+                        for a in args: .expr(a, None)
+                        return .bad(s)
+                    return .call_fn(id, sub, hargs, want, s)
+                Some(Path.Trait(tr)) ->
+                    m := .p.traits[tr].methods.iter().find(m => .p.fns[**m].name == name.name).cloned()
+                    Some(id) := m else
+                        m := "'{.p.traits[tr].name}' trait'inde '{name.name}' metodu yok"
+                        .err("E0213", name.span, m)
+                        return .bad(s)
+                    sub := .instantiate(id, [], name.span)
+                    return .call_fn(id, sub, hargs, want, s)
+                Some(Path.Mod(_)) -> ()
+                Some(Path.Fn(_)) -> ()
+                Some(Path.Const(c)) ->
+                    h := .constant(c, b.span)
+                    return .method(h, name, args, want, s)
+                None ->
+                    h := .expr(b, None)
+                    return .method(h, name, args, want, s)
+        if Some(Path.Fn(id)) := .path(f)
+            sp := if ExprK.Field(_, n) := &f.kind: n.span else f.span
+            sub := .instantiate(id, [], sp)
+            return .call_fn(id, sub, hargs, want, s)
+        // Kapanış değeri çağrısı. `|x| ...` hemen çağrılabilir.
+        h := .expr(f, None)
+        .call_value(h, args, s)
+
+    variant_call(~self, i, v: Int, targs: &[Ty], args: &[ast.Expr], want: Option[&Ty], s: Span) -> Expr
+        t := Ty.Adt(i, targs.to_list())
+        if Some(w) := want: .inf.try_unify(&t, w)
+        ftys: List[Ty] = .p.adts[i].variants[v].fields.iter().map(f => f.ty.subst(targs)).collect()
+        if ftys.len() != args.len()
+            m := "'{.p.adts[i].variants[v].name}' varyantı {ftys.len()} değer bekliyor, {args.len()} verildi"
+            .err("E0214", s, m)
+            return .bad(s)
+        fs := args.iter().zip(ftys.iter()).enumerate().map(((k, (a, t))) => (k, .expect(a, t))).collect()
+        ex(EK.Adt(v, fs, None), t, s)
+
+    call_fn(~self, id: Int, sub: List[Ty], args: List[Arg], want: Option[&Ty], s: Span) -> Expr
+        f := &.p.fns[id]
+        ptys: List[Ty] = f.params.iter().map(p => p.1.subst(&sub)).collect()
+        ret := f.ret.subst(&sub)
+        (uns, name) := (f.is_unsafe, f.name.clone())
+        if uns: .need_unsafe(s, &"'{name}' çağrısı")
+        if ptys.len() != args.len()
+            off := args.first() is Some(Arg.Hir(_)) as Int
+            def := .p.fns[id].span
+            .p.err(
+                Diag.error("E0214", s, "'{name}' {ptys.len() - off} argüman bekliyor, {args.len() - off} verildi")
+                    .label(def, "burada tanımlı"),
+            )
+            for a in args
+                if Arg.Ast(a) := a: .expr(a, None)
+            return .bad(s)
+        if Some(w) := want
+            // Alıcının belirlediği eleman tipi, beklenen tipten önce gelir: `List[&T]` -> `List[T]`.
+            if args.first() is Some(Arg.Hir(_)): .solve()
+            if not .inf.sh(&ret) is Ty.Infer(_) and not .inf.sh(w) is Ty.Infer(_)
+                .inf.try_unify(&ret, w)
+        .solve()
+        n := args.len()
+        var out: List[Expr?] = (0..n).map(_ => None).collect()
+        // `x => ..` ve `~(x => ..)`: parametre tipleri sınırdan gelir, bu yüzden en sona kalırlar.
+        is_closure := (a: &Arg) => when a
+            Arg.Ast(ast.Expr(kind: ExprK.Ref(_, x), ..)) -> x.kind is ExprK.Closure(_, _, _, _)
+            Arg.Ast(a) -> a.kind is ExprK.Closure(_, _, _, _)
+            _ -> false
+        for pass in 0..2
+            for (i, a) in args.iter().enumerate()
+                if is_closure(a) != (pass == 1): continue
+                h := when a
+                    Arg.Hir(h) -> .coerce(h.clone(), &ptys[i])
+                    Arg.Ast(a) ->
+                        pt := .inf.sh(&ptys[i])
+                        (by, x, t) := when (&a.kind, &pt)
+                            (ExprK.Ref(m, x), Ty.Ref(n, t)) if *m or not n -> (Some(*m), &**x, .inf.sh(t))
+                            _ -> (None, *a, pt.clone())
+                        if ExprK.Closure(mv, params, ret, body) := &x.kind
+                            b := .inf.obls.iter().find(o => o.bound is Bound.Fn(..) and .inf.sh(&o.ty) == t).map(o => o.bound.clone())
+                            scoped := .inf.obls.iter().chain(.inf.late.iter()).any(o => o.bound is Bound.SendRef and .inf.sh(&o.ty) == t)
+                            c := .closure(*mv, params, ret.as_ref(), body, Some(&t), b, x.span)
+                            if Ty.Closure(id, _) := c.ty
+                                .p.closures[id].scoped = scoped
+                            c := when by
+                                Some(m) ->
+                                    ty := Ty.rf(m, c.ty.clone())
+                                    ex(EK.Ref(m, Box.new(c)), ty, a.span)
+                                None -> c
+                            .coerce(c, &ptys[i])
+                        else
+                            .expect(a, &ptys[i])
+                out[i] = Some(h)
+                if pass == 1: .solve()
+            .solve()
+        ex(EK.Call(id, sub, out.into_iter().map(x => x.unwrap()).collect()), ret, s)
+
+    call_value(~self, h: Expr, args: &[ast.Expr], s: Span) -> Expr
+        var h = .strip(h)
+        t := .inf.sh(&h.ty)
+        var once = false
+        sig := when &t
+            Ty.Param(..) -> .inf.env.iter().find_map(((x, b)) => when b
+                Bound.Fn(o, params, ret) if *x == t ->
+                    once = *o
+                    Some((params.clone(), ret.clone()))
+                _ -> None)
+            t -> .p.callable_sig(t)
+        Some((ps, r)) := sig else
+            if t != Ty.Error
+                t := .show(&t)
+                .err("E0215", h.span, "'{t}' tipi çağrılamaz")
+            for a in args: .expr(a, None)
+            return .bad(s)
+        if ps.len() != args.len()
+            .err("E0214", s, "{ps.len()} argüman bekleniyordu, {args.len()} verildi")
+            return .bad(s)
+        args: List[Expr] = args.iter().zip(ps.iter()).map(((a, t)) => .expect(a, t)).collect()
+        if Ty.FnDef(id, sub) := &t
+            return ex(EK.Call(*id, sub.clone(), args), r, s)
+        // Çağrı, kapanışa tekil erişim ister; bağlamanın `var` olması gerekmez.
+        if not once
+            if EK.Deref(b) := &h.k
+                if Ty.Ref(false, _) := .inf.sh(&b.ty)
+                    is_index := &b.k is EK.Call(..)
+                    if is_index
+                        .make_mut(~h)
+                    else
+                        .p.err(
+                            Diag.error("E0207", h.span, "kapanış paylaşımlı referans üzerinden çağrılamaz")
+                                .help("çağrı kapanışın durumunu değiştirebilir; `~` ile alın"),
+                        )
+            else if not h.k is EK.Local(_) and is_place(&h) and not .reads_shared(&h)
+                // alan üzerinden çağrı: taban değiştirilebilir olmalı
+                ()
+            else if is_place(&h) and not h.k is EK.Local(_)
+                .p.err(
+                    Diag.error("E0207", h.span, "kapanış paylaşımlı referans üzerinden çağrılamaz")
+                        .help("metodu `~self` ile tanımlayın"),
+                )
+        ex(EK.CallValue(Box.new(h), args, once), r, s)
+    /// Yer, paylaşımlı bir referansın arkasından mı geçiyor?
+    reads_shared(self, e: &Expr) -> Bool = when &e.k
+        EK.Field(b, _) | EK.ArrIndex(b, _) -> .reads_shared(b)
+        EK.Deref(b) -> .inf.sh(&b.ty) is Ty.Ref(false, _) or (is_place(b) and .reads_shared(b))
+        _ -> false
+
+    /// `alıcı.metot(args)`: otomatik deref ve otomatik ödünç ile.
+    method(~self, recv: Expr, name: &ast.Ident, args: &[ast.Expr], want: Option[&Ty], s: Span) -> Expr
+        if .inf.sh(&recv.ty) == Ty.Error
+            for a in args: .expr(a, None)
+            return .bad(s)
+        orig := recv.clone()
+        var cur = recv
+        loop
+            if Ty.Infer(_) := .inf.sh(&cur.ty)
+                t := .settle(&cur.ty)
+                if .inf.is_int_lit(&t)
+                    .inf.unify(&t, &INT)
+                else if t is Ty.Infer(_)
+                    .err("E0205", cur.span, "'{name.name}' çağrısı için tip henüz bilinmiyor; tip belirtin")
+                    for a in args: .expr(a, None)
+                    return .bad(s)
+            t := .inf.sh(&cur.ty)
+            if (Ty.Array(_, n), "len", true) := (&t, &name.name, args.is_empty())
+                return ex(EK.Int(Buyuk.of(*n)), INT, s)
+            // `&T` alıcısında T'nin `&self` metodu, `&T` için yazılmış metottan önce gelir.
+            if Ty.Ref(m, x) := &t
+                x := .inf.sh(x)
+                hit := not x is Ty.Infer(_) and
+                    .find_method(&x, &name.name).is_some_and(((f, _)) => when .p.fns[f].self_kind
+                        Some(SelfKind.Ref) -> true
+                        Some(SelfKind.Mut) -> *m
+                        _ -> false)
+                if hit
+                    cur = .deref(cur)
+                    continue
+            if Some((id, pre)) := .find_method(&t, &name.name)
+                .check_vis(id, name.span)
+                sub := .instantiate(id, pre, name.span)
+                r := when .p.fns[id].self_kind.unwrap()
+                    SelfKind.Value if is_place(&cur) and .p.slice_of(&t) is Some((true, _)) -> when .to_slice(cur, true)
+                        Some(r) -> r
+                        None -> return .bad(s)
+                    SelfKind.Value ->
+                        if EK.Deref(b) := &cur.k
+                            ft := .inf.full(&t)
+                            if .inf.sh(&b.ty) is Ty.Ref(..) and not .p.is_copy(&ft, &.inf.env)
+                                m := "'{name.name}' metodu sahiplik ister ama '{.show(&t)}' değeri ödünç alınmış"
+                                .p.err(Diag.error("E0202", s, m).help("önce `.clone()` ile kopyalayın ya da ödünç alan bir metot kullanın"))
+                                return .bad(s)
+                        cur
+                    SelfKind.Ref -> .rf(false, cur)
+                    SelfKind.Mut ->
+                        .make_mut(~cur)
+                        .rf(true, cur)
+                var v = [Arg.Hir(r)]
+                v.extend(args.iter().map(a => Arg.Ast(a)))
+                return .call_fn(id, sub, v, want, s)
+            next := .slice_step(&cur, &name.name)
+            if Some(n) := next
+                cur = n
+                continue
+            when .auto_step(cur)
+                Some(n) -> cur = n
+                None -> break
+        // Alan kapanış tutuyor olabilir.
+        if .has_field(&orig, &name.name)
+            h := .field(orig, name, s)
+            return .call_value(h, args, s)
+        t := .show(&.strip(orig.clone()).ty)
+        var d = Diag.error("E0213", name.span, "'{t}' tipinde '{name.name}' metodu yok")
+        base := .inf.sh(&.strip(orig).ty)
+        var cands: List[String] = []
+        for (n, v) in &.p.inherent
+            if v.iter().any(((im, _)) => same_head(&.p.impls[*im].self_ty, &base))
+                cands.push(n.clone())
+        if Some(x) := closest(&name.name, cands)
+            d = d.help("bunu mu demek istediniz: '{x}'?")
+        .p.err(d)
+        for a in args: .expr(a, None)
+        .bad(s)
+
+    /// Dönüş: metot ve kapsayıcı generic'lerin değerleri.
+    find_method(~self, t: &Ty, n: &String) -> Option[(Int, List[Ty])]
+        for (im, id) in .p.inherent.get(n).cloned().unwrap_or([])
+            if .p.fns[id].self_kind.is_none(): continue
+            k := .p.impls[im].generics.names.len()
+            s := .inf.fresh_n(k)
+            st := .p.impls[im].self_ty.subst(&s)
+            if .inf.try_unify(&st, t): return Some((id, s))
+        for (tr, id) in .p.trait_methods.get(n).cloned().unwrap_or([])
+            if .p.fns[id].self_kind.is_some() and .inf.implements(.p, t, tr)
+                return Some((id, [t.clone()]))
+        None
+
+    has_field(~self, e: &Expr, n: &String) -> Bool
+        var cur = e.clone()
+        loop
+            if Ty.Adt(i, _) := .inf.sh(&cur.ty)
+                a := &.p.adts[i]
+                if not a.is_enum and a.variants.first().is_some_and(v => v.fields.iter().any(f => f.name == *n))
+                    return true
+            when .auto_step(cur)
+                Some(x) -> cur = x
+                None -> return false
+
+    field(~self, h: Expr, f: &ast.Ident, s: Span) -> Expr
+        var cur = h
+        orig := cur.ty.clone()
+        loop
+            when .inf.sh(&cur.ty)
+                Ty.Error -> return .bad(s)
+                Ty.Infer(_) ->
+                    if Ty.Infer(_) := .settle(&cur.ty)
+                        .err("E0205", cur.span, "alan erişimi için tip henüz bilinmiyor; tip belirtin")
+                        return .bad(s)
+                    continue
+                Ty.Tuple(v) ->
+                    if Some(t) := f.name.to_int().and_then(i => v.get(i))
+                        return ex(EK.Field(Box.new(cur), f.name.to_int().unwrap()), t.clone(), s)
+                Ty.Adt(i, args) -> if not .p.adts[i].is_enum and not .p.adts[i].variants.is_empty()
+                    a := &.p.adts[i]
+                    if Some(k) := a.variants[0].fields.iter().position(x => x.name == f.name)
+                        fi := &a.variants[0].fields[k]
+                        t := fi.ty.subst(&args)
+                        if not fi.is_pub and a.module != .sc.module
+                            // Özel alan: Deref arkasında aynı adlı erişilebilir alan olabilir.
+                            m := "'{f.name}' alanı özel"
+                            if Some(n) := .user_deref(cur)
+                                cur = n
+                                continue
+                            .err("E0103", f.span, m)
+                            return .bad(s)
+                        tt := t.clone()
+                        .hover(f.span, c => "{f.name}: {c.show(&tt)}", None)
+                        return ex(EK.Field(Box.new(cur), k), t, s)
+                _ -> ()
+            when .auto_step(cur)
+                Some(n) -> cur = n
+                None -> break
+        t := .show(&orig)
+        var d = Diag.error("E0216", f.span, "'{t}' tipinde '{f.name}' alanı yok")
+        if .p.inherent.contains(&f.name)
+            d = d.help("metot çağrısı için parantez ekleyin: `.{f.name}()`")
+        .p.err(d)
+        .bad(s)
+
+    index(~self, b, i: &ast.Expr, s: Span) -> Expr
+        var cur = .expr(b, None)
+        orig := cur.ty.clone()
+        if .inf.sh(&orig) == Ty.Error: return .bad(s)
+        tr := .p.lang.traits["Index"]
+        loop
+            t := .inf.sh(&cur.ty)
+            if Ty.Array(x, _) := t
+                i := .expect(i, &INT)
+                return ex(EK.ArrIndex(Box.new(cur), Box.new(i)), x.into_inner(), s)
+            if Some(x) := .p.slice_of(&t).map(x => x.1.clone())
+                Some(sl) := .to_slice(cur, false) else return .bad(s)
+                i := .expect(i, &INT)
+                c := ex(EK.Call(.lang_fn("slice_at"), [x.clone()], [sl, i]), Ty.rf(false, x), s)
+                return .deref(c)
+            if .inf.implements(.p, &t, tr)
+                id := .trait_fn("Index", 0)
+                sub := .instantiate(id, [t], s)
+                r := .rf(false, cur)
+                c := .call_fn(id, sub, [Arg.Hir(r), Arg.Ast(i)], None, s)
+                if c.ty == Ty.Error: return c
+                return .deref(c)
+            when .auto_step(cur)
+                Some(n) -> cur = n
+                None -> break
+        t := .show(&orig)
+        .err("E0217", s, "'{t}' tipi indekslenemez")
+        .bad(s)
+
+    macro_call(~self, n: &ast.Ident, args: &[List[lexer.Token]], want: Option[&Ty], s: Span) -> Expr
+        Some(Def.Macro(m)) := .p.lookup(.sc.module, &n.name) else
+            .err("E0101", n.span, "'{n.name}!' adlı bir makro yok")
+            return .bad(s)
+        if .macro_depth > 64
+            .err("E0003", s, "makro açılımı çok derin (sonsuz özyineleme?)")
+            return .bad(s)
+        .macro_n += 1
+        (_, d) := .p.macros[m].clone()
+        when parser.expand_macro(&d, args, .macro_n, s)
+            Ok(e) ->
+                .macro_depth += 1
+                r := .expr(&e, want)
+                .macro_depth -= 1
+                r
+            Err(v) ->
+                .p.diags.append(v)
+                .bad(s)
+
+    // ------------------------------------------------------------ operatörler
+
+    unary(~self, op: UnOp, x: &ast.Expr, w: Option[&Ty], s: Span) -> Expr
+        h := .expr(x, w)
+        h := .strip(h)
+        t := .inf.sh(&h.ty)
+        ok := when op
+            UnOp.Neg -> (when t: Ty.Int(k) if k.signed() -> true, _ -> false) or t is Ty.Float(_) or .inf.is_int_lit(&t)
+            UnOp.Not -> t == Ty.Bool
+            UnOp.BitNot -> t is Ty.Int(_) or .inf.is_int_lit(&t)
+        if t == Ty.Error or t == Ty.Never: return .bad(s)
+        if not ok
+            if op == UnOp.Neg and .inf.implements(.p, &t, .p.lang.traits["Neg"])
+                id := .trait_fn("Neg", 0)
+                r := .rf(false, h)
+                return ex(EK.Call(id, [t.clone()], [r]), t, s)
+            ts := .show(&t)
+            o := when op
+                UnOp.Neg -> "-"
+                UnOp.Not -> "not"
+                UnOp.BitNot -> "~"
+            .err("E0218", s, "'{o}' operatörü '{ts}' tipine uygulanamaz")
+            return .bad(s)
+        ex(EK.Unary(op, Box.new(h)), t, s)
+
+    binary(~self, op: BinOp, a, b: &ast.Expr, w: Option[&Ty], s: Span) -> Expr
+        if op is BinOp.And | BinOp.Or
+            a := .expect(a, &Ty.Bool)
+            b := .expect(b, &Ty.Bool)
+            return ex(EK.Binary(op, Box.new(a), Box.new(b)), Ty.Bool, s)
+        hint := w.filter(t => not op.is_cmp() and t is Ty.Int(_) | Ty.Float(_))
+        l := .expr(a, hint)
+        l := .strip(l)
+        lt := .inf.sh(&l.ty)
+        shift := op is BinOp.Shl | BinOp.Shr
+        hint := if shift or (lt is Ty.Infer(_) and not .inf.is_int_lit(&lt))
+            None
+        else
+            Some(&lt)
+        r := .expr(b, hint)
+        r := .strip(r)
+        .bin_h(op, l, r, s)
+
+    bin_h(~self, op: BinOp, var l, var r: Expr, s: Span) -> Expr
+        // Metin görünümü, metinle karşılaştırılırken ya da eklenirken metin gibi davranır.
+        view := (c: &Self, e: &Expr) => c.is_lang_adt(&c.inf.sh(&e.ty), "StringView").is_some()
+        (lv, rv) := (view(self, &l), view(self, &r))
+        if (lv or rv) and (lv != rv or op == BinOp.Add)
+            if lv: if Some(d) := .user_deref(l.clone()): l = .strip(d)
+            if rv: if Some(d) := .user_deref(r.clone()): r = .strip(d)
+        (var lt, var rt) := (.inf.sh(&l.ty), .inf.sh(&r.ty))
+        if lt is Ty.Infer(_) or rt is Ty.Infer(_)
+            .solve()
+            lt = .inf.sh(&lt)
+            rt = .inf.sh(&rt)
+        if [&lt, &rt].iter().any(t => t is Ty.Error | Ty.Never)
+            return .bad(s)
+        shift := op is BinOp.Shl | BinOp.Shr
+        num := (c: &Self, t: &Ty) => t is Ty.Int(_) | Ty.Float(_) or c.inf.is_int_lit(t)
+        if shift and num(self, &lt) and num(self, &rt)
+            .inf.try_unify(&lt, &INT)
+            .inf.try_unify(&rt, &INT)
+        else if not .inf.unify(&lt, &rt)
+            (x, y) := (.show(&lt), .show(&rt))
+            var d = Diag.error("E0201", s, "'{op.text()}' operatörünün iki yanı farklı tipte: '{x}' ve '{y}'")
+            if num(self, &lt) and num(self, &rt)
+                d = d.help("birini dönüştürün: `değer as {x}`")
+            else if x == "String" and op == BinOp.Add
+                d = d.help("metin içine değer gömmek için: \"... \{değer\}\"")
+            .p.err(d)
+            return .bad(s)
+        t := .inf.sh(&lt)
+        is_int := t is Ty.Int(_) or .inf.is_int_lit(&t)
+        is_num := is_int or t is Ty.Float(_)
+        prim := when op
+            Add | Sub | Mul | Div | Rem -> is_num
+            BitAnd | BitOr | BitXor -> is_int or t == Ty.Bool
+            Shl | Shr -> is_int
+            Eq | Ne -> is_num or t is Ty.Bool | Ty.Char | Ty.Ptr(_)
+            Lt | Le | Gt | Ge -> is_num or t == Ty.Char
+            And | Or -> true
+        if prim
+            return ex(EK.Binary(op, Box.new(l), Box.new(r)), if op.is_cmp(): Ty.Bool else t, s)
+        if Ty.Infer(_) := t
+            .err("E0205", s, "'{op.text()}' için işlenen tipleri bilinmiyor; tip belirtin")
+            return .bad(s)
+        tr := when op
+            Add -> "Add",
+            Sub -> "Sub",
+            Mul -> "Mul",
+            Div -> "Div",
+            Rem -> "Rem"
+            Eq | Ne -> "Eq"
+            Lt | Le | Gt | Ge -> "Ord"
+            _ -> ""
+        ok := not tr.is_empty() and .inf.implements(.p, &t, .p.lang.traits[tr])
+        if not ok
+            ts := .show(&t)
+            var d = Diag.error("E0218", s, "'{op.text()}' operatörü '{ts}' tipine uygulanamaz")
+            if not tr.is_empty()
+                d = d.help("tip için `{tr}` trait'ini uygulayın")
+            .p.err(d)
+            return .bad(s)
+        id := .trait_fn(tr, 0)
+        bound := Bound.Trait(.p.lang.traits[tr], [])
+        .inf.obls.push(Obligation(ty: t.clone(), bound:, span: s))
+        args := [.rf(false, l), .rf(false, r)]
+        rty := when tr
+            "Eq" -> Ty.Bool
+            "Ord" -> INT
+            _ -> t.clone()
+        c := ex(EK.Call(id, [t], args), rty, s)
+        when tr
+            "Eq" if op == BinOp.Ne -> ex(EK.Unary(UnOp.Not, Box.new(c)), Ty.Bool, s)
+            "Ord" -> ex(EK.Binary(op, Box.new(c), Box.new(ex(EK.Int(Buyuk.of(0)), INT, s))), Ty.Bool, s)
+            _ -> c
+
+    assign(~self, op: BinOp?, a, b: &ast.Expr, s: Span) -> Expr
+        u := Ty.unit()
+        if (ExprK.String(n), None) := (&a.kind, op)
+            if n == "_"
+                h := .expr(b, None)
+                return ex(EK.Block([Stmt.Expr(h)], None), u, s)
+        var l = .expr(a, None)
+        if .inf.sh(&l.ty) == Ty.Error
+            .expr(b, None)
+            return .bad(s)
+        if not is_place(&l)
+            .err("E0219", a.span, "bu ifadeye atama yapılamaz")
+            return .bad(s)
+        Some(op) := op else
+            // `r = değer`: r bir ~T ise ve değer T ise hedefin kendisi yazılır.
+            lt := .inf.sh(&l.ty)
+            r := .expr(b, Some(&lt))
+            rt := .inf.sh(&r.ty)
+            if (Ty.Ref(true, inner), false) := (&lt, rt is Ty.Ref(..) | Ty.Infer(_))
+                if .inf.can_unify(inner, &rt): l = .deref(l)
+            t := l.ty.clone()
+            r := .coerce(r, &t)
+            .make_mut(~l)
+            return ex(EK.Assign(Box.new(l), Box.new(r)), u, s)
+        l = .strip(l)
+        .make_mut(~l)
+        lt := .inf.sh(&l.ty)
+        r := .expr(b, Some(&lt))
+        r := .strip(r)
+        if op == BinOp.Add and .is_lang_adt(&lt, "String").is_some()
+            r := .coerce(r, &Ty.rf(false, lt))
+            l := .rf(true, l)
+            return ex(EK.Call(.lang_fn("str_push"), [], [l, r]), u, s)
+        v := .bin_h(op, l.clone(), r.clone(), s)
+        when v.k
+            EK.Error -> v
+            EK.Binary(..) -> ex(EK.AssignOp(op, Box.new(l), Box.new(r)), u, s)
+            _ -> ex(EK.Assign(Box.new(l), Box.new(v)), u, s)
+
+    cast(~self, x: &ast.Expr, t: &TypeExpr, s: Span) -> Expr
+        t := .ty(t)
+        hint := if t is Ty.Int(_) and x.kind is ExprK.Int(_): Some(&t) else None
+        h := .expr(x, hint)
+        h := .strip(h)
+        .solve()
+        var g = .inf.sh(&h.ty)
+        if .inf.is_int_lit(&g)
+            .inf.unify(&g, &INT)
+            g = INT
+        ok := when (&g, &t)
+            (Ty.Error, _) | (_, Ty.Error) -> return .bad(s)
+            (Ty.Int(_) | Ty.Float(_), Ty.Int(_) | Ty.Float(_)) -> true
+            (Ty.Bool | Ty.Char, Ty.Int(_)) -> true
+            (Ty.Int(IntK.U8), Ty.Char) -> true
+            _ -> false
+        if not ok
+            (a, b) := (.show(&g), .show(&t))
+            var d = Diag.error("E0220", s, "'{a}' tipi '{b}' tipine dönüştürülemez")
+            if t == Ty.Char
+                d = d.help("tamsayıdan karakter için `Char.from(n)` kullanın (Option döner)")
+            .p.err(d)
+            return .bad(s)
+        ex(EK.Cast(Box.new(h)), t, s)
+
+    // ------------------------------------------------------------ bileşik ifadeler
+
+    interp(~self, parts: &[InterpPart], s: Span) -> Expr
+        st := .p.string()
+        l := .temp(st.clone(), s)
+        new := ex(EK.Call(.lang_fn("str_new"), [], []), st.clone(), s)
+        bind := Pat(k: PK.Bind(l, BindMode.Value), ty: st.clone(), span: s)
+        var out = [Stmt.Let(bind, new, None)]
+        for p in parts
+            target := .rf(true, .lref(l, s))
+            c := when p
+                InterpPart.Lit(x) ->
+                    lit := .rf(false, ex(EK.Str(x.clone()), st.clone(), s))
+                    ex(EK.Call(.lang_fn("str_push"), [], [target, lit]), Ty.unit(), s)
+                InterpPart.Expr(e, spec) ->
+                    h := .expr(e, None)
+                    h := .strip(h)
+                    sp := h.span
+                    (name, extra): (String, List[(EK, Ty)]) = when parse_spec(spec)
+                        Some(None) -> ("show_to", [])
+                        Some(Some((fill, align, width, prec))) ->
+                            ("show_spec", [(EK.Char(fill), Ty.Char), (EK.Int(Buyuk.of(align)), INT), (EK.Int(Buyuk.of(width)), INT), (EK.Int(Buyuk.of(prec)), INT)])
+                        None ->
+                            .p.err(
+                                Diag.error("E0221", sp, "geçersiz biçim: ':{spec}'")
+                                    .help("örnekler: \{x:>8\} sağa, \{x:<8\} sola, \{x:^8\} ortaya, \{x:.2\} ondalık, \{x:0>4\} dolgu"),
+                            )
+                            ("show_to", [])
+                    id := .lang_fn(name)
+                    sub := .instantiate(id, [h.ty.clone()], sp)
+                    var args = [.rf(false, h), target]
+                    for (k, t) in extra.into_iter(): args.push(ex(k, t, sp))
+                    ex(EK.Call(id, sub, args), Ty.unit(), sp)
+            out.push(Stmt.Expr(c))
+        .solve()
+        tail := .lref(l, s)
+        ex(EK.Block(out, Some(Box.new(tail))), st, s)
+
+    /// `[a, b, c]` -> List kurulumu (ya da beklenen tip sabit diziyse dizi değil, hata).
+    list(~self, v: &[ast.Expr], w: Option[&Ty], s: Span) -> Expr
+        elem := when w.and_then(w => .is_lang_adt(w, "List").or_else(() => .is_lang_adt(w, "Slice")))
+            Some(a) -> a[0].clone()
+            None -> .inf.fresh()
+        lt := .p.adt("List", [elem.clone()])
+        l := .temp(lt.clone(), s)
+        n := ex(EK.Int(Buyuk.of(v.len())), INT, s)
+        new := ex(EK.Call(.lang_fn("list_with_capacity"), [elem.clone()], [n]), lt.clone(), s)
+        var out = [Stmt.Let(Pat(k: PK.Bind(l, BindMode.Value), ty: lt.clone(), span: s), new, None)]
+        for x in v
+            h := .expect(x, &elem)
+            sp := h.span
+            r := .rf(true, .lref(l, s))
+            out.push(Stmt.Expr(ex(EK.Call(.lang_fn("list_push"), [elem.clone()], [r, h]), Ty.unit(), sp)))
+        tail := .lref(l, s)
+        ex(EK.Block(out, Some(Box.new(tail))), lt, s)
+
+    struct_lit(~self, t: &TypeExpr, fs: &[(ast.Ident, ast.Expr)], base: Option[&ast.Expr], w: Option[&Ty], s: Span) -> Expr
+        t := .ty(t)
+        Ty.Adt(i, args) := &t else
+            if t != Ty.Error
+                .err("E0222", s, "yalnızca alanlı tipler bu biçimde kurulabilir")
+            return .bad(s)
+        i := *i
+        if .p.adts[i].is_enum or .p.adts[i].variants.is_empty()
+            .err("E0222", s, "'{.p.adts[i].name}' alanlı bir tip değil")
+            return .bad(s)
+        if Some(w) := w: .inf.try_unify(&t, w)
+        var out: List[(Int, Expr)] = []
+        for (n, e) in fs
+            a := &.p.adts[i]
+            Some(k) := a.variants[0].fields.iter().position(f => f.name == n.name) else
+                m := "'{a.name}' tipinde '{n.name}' alanı yok"
+                .err("E0216", n.span, m)
+                .expr(e, None)
+                continue
+            f := &a.variants[0].fields[k]
+            (ft, private) := (f.ty.subst(args), not f.is_pub and a.module != .sc.module)
+            if private
+                .err("E0103", n.span, "'{n.name}' alanı özel; bu tip dışarıdan kurulamaz")
+            if out.iter().any(x => x.0 == k)
+                .err("E0222", n.span, "'{n.name}' alanı iki kez verilmiş")
+            h := .expect(e, &ft)
+            out.push((k, h))
+        base := base.map(b => Box.new(.expect(b, &t)))
+        if base.is_none()
+            miss: List[String] = .p.adts[i].variants[0]
+                .fields
+                .iter()
+                .enumerate()
+                .filter(((k, _)) => not out.iter().any(x => x.0 == *k))
+                .map(((_, f)) => f.name.clone())
+                .collect()
+            if not miss.is_empty()
+                .err("E0222", s, "eksik alanlar: {miss.join(", ")}")
+        ex(EK.Adt(0, out, base), t, s)
+
+    try_(~self, x: &ast.Expr, s: Span) -> Expr
+        h := .expr(x, None)
+        ret := .ret.clone()
+        bind := (c: ~Self, t: &Ty) =>
+            l := c.temp(t.clone(), s)
+            (Pat(k: PK.Bind(l, BindMode.Value), ty: t.clone(), span: s), c.lref(l, s))
+        if Some(a) := .is_lang_adt(&h.ty, "Option")
+            r := .inf.fresh()
+            rt := .p.adt("Option", [r])
+            if not .inf.unify(&ret, &rt)
+                .p.err(
+                    Diag.error("E0223", s, "Option üzerinde '?' yalnızca Option döndüren fonksiyonda kullanılabilir")
+                        .help("hataya çevirmek için: `.ok_or(\"mesaj\")?`"),
+                )
+                return .bad(s)
+            (p, v) := bind(self, &a[0])
+            ht := h.ty.clone()
+            some := Pat(k: PK.Variant(1, [p]), ty: ht.clone(), span: s)
+            none := Pat(k: PK.Variant(0, []), ty: ht, span: s)
+            rv := ex(EK.Adt(0, [], None), rt, s)
+            arms := [
+                hir.Arm(pat: some, guard: None, body: v, span: s),
+                hir.Arm(pat: none, guard: None, body: ex(EK.Return(Some(Box.new(rv))), Ty.Never, s), span: s),
+            ]
+            return ex(EK.Match(Box.new(h), arms), a[0].clone(), s)
+        if Some(a) := .is_lang_adt(&h.ty, "Result")
+            (r, e2) := (.inf.fresh(), .inf.fresh())
+            rt := .p.adt("Result", [r, e2.clone()])
+            if not .inf.unify(&ret, &rt)
+                .p.err(
+                    Diag.error("E0223", s, "'?' yalnızca Result döndüren fonksiyonda kullanılabilir")
+                        .help("fonksiyonun dönüş tipini `T!` yapın (main için `-> ()!`)"),
+                )
+                return .bad(s)
+            (p, v) := bind(self, &a[0])
+            (pe, var ev) := bind(self, &a[1])
+            (et, e2t) := (.inf.sh(&a[1]), .inf.sh(&e2))
+            is_err := (c: &Self, t: &Ty) => (when t: Ty.Adt(i, _) if c.p.is_lang(*i, "Error") -> true, _ -> false)
+            if is_err(self, &e2t) and not is_err(self, &et) and not et is Ty.Infer(_)
+                // Show uygulayan her hata, Error'a otomatik çevrilir.
+                id := .lang_fn("to_error")
+                sub := .instantiate(id, [et], s)
+                ev = ex(EK.Call(id, sub, [ev]), e2t, s)
+            else if not .inf.unify(&et, &e2t)
+                (x, y) := (.show(&et), .show(&e2t))
+                .p.err(
+                    Diag.error("E0223", s, "hata tipleri farklı: '{x}' döndü, fonksiyon '{y}' döndürüyor")
+                        .help("`.map_err(|e| ...)` ile dönüştürün"),
+                )
+                return .bad(s)
+            ht := h.ty.clone()
+            ok := Pat(k: PK.Variant(0, [p]), ty: ht.clone(), span: s)
+            er := Pat(k: PK.Variant(1, [pe]), ty: ht, span: s)
+            rv := ex(EK.Adt(1, [(0, ev)], None), rt, s)
+            arms := [
+                hir.Arm(pat: ok, guard: None, body: v, span: s),
+                hir.Arm(pat: er, guard: None, body: ex(EK.Return(Some(Box.new(rv))), Ty.Never, s), span: s),
+            ]
+            return ex(EK.Match(Box.new(h), arms), a[0].clone(), s)
+        if .inf.sh(&h.ty) != Ty.Error
+            t := .show(&h.ty)
+            .err("E0223", s, "'?' yalnızca Option ve Result üzerinde çalışır, '{t}' bulundu")
+        .bad(s)
+
+    match_(~self, sc: Expr, s: Span, want: Option[&Ty], res: ~Ty?, arms: &[(&ast.Pat, Option[&ast.Expr], &ast.Expr)], els: Option[Option[&ast.Expr]]) -> Expr
+        var sc = sc
+        // Kutular (Box vb.) içindeki değer desenle eşleşecekse otomatik açılır.
+        structural := arms.iter().any(a => not a.0.kind is PatK.Wild | PatK.Bind(..))
+        if structural
+            loop
+                inner := .strip(sc.clone())
+                Ty.Adt(i, _) := .inf.sh(&inner.ty) else break
+                fits := arms.iter().any(a => .pat_fits(a.0, i))
+                if fits: break
+                when .user_deref(inner)
+                    Some(d) -> sc = d
+                    None -> break
+        // Referans arkasındaki (Copy olmayan) yer: kopyalamak yerine ödünç al.
+        if is_place(&sc) and not sc.k is EK.Local(_)
+            t := .inf.full(&sc.ty)
+            if .through_ref(&sc) and not .p.is_copy(&t, &.inf.env) and t != Ty.Error
+                sc = .rf(false, sc)
+        if .inf.sh(&sc.ty) == Ty.Never: sc.ty = Ty.Error
+        st := sc.ty.clone()
+        var out = []
+        for (p, g, b) in arms
+            .scopes.push(Map.new())
+            pat := .pat(p, &st, BindMode.Value, false)
+            guard := g.map(g => .expect(g, &Ty.Bool))
+            body := .arm(b, res, want)
+            .scopes.pop()
+            out.push(hir.Arm(span: p.span, pat:, guard:, body:))
+        if Some(e) := els
+            body := when e
+                Some(e) -> .arm(e, res, want)
+                None -> ex(EK.Zst, Ty.unit(), s)
+            out.push(hir.Arm(pat: Pat(k: PK.Wild, ty: st, span: s), guard: None, body:, span: s))
+        ex(EK.Match(Box.new(sc), out), res.clone().unwrap_or(Ty.Never), s)
+    pat_fits(self, p: &ast.Pat, i: Int) -> Bool = when &p.kind
+        PatK.Variant(path, _) -> .variant(i, path.last().unwrap()).is_some()
+        PatK.Struct(path, ..) -> .p.adts[i].name == *path.last().unwrap()
+        PatK.Or(v) -> v.iter().any(p => .pat_fits(p, i))
+        PatK.Str(_) -> .p.is_lang(i, "String")
+        _ -> false
+    through_ref(self, e: &Expr) -> Bool = when &e.k
+        EK.Field(b, _) | EK.ArrIndex(b, _) -> .through_ref(b)
+        EK.Deref(b) -> .inf.sh(&b.ty) is Ty.Ref(..)
+        _ -> false
+
+    for_(~self, p: &ast.Pat, it, b: &ast.Expr, s: Span) -> Expr
+        var h = .expr(it, None)
+        tr := .p.lang.traits["Iterator"]
+        .solve()
+        t := .inf.sh(&h.ty)
+        if t == Ty.Error
+            .scopes.push(Map.new())
+            .pat(p, &Ty.Error, BindMode.Value, false)
+            .loop_body(b, None)
+            .scopes.pop()
+            return .bad(s)
+        if not .inf.implements(.p, &t, tr)
+            m := if t is Ty.Ref(true, _) or .p.slice_of(&t) is Some((true, _))
+                "iter_mut"
+            else
+                "iter"
+            base := .strip(h.clone())
+            bt := .inf.sh(&base.ty)
+            if .find_method_deep(&base, &m).is_none()
+                t := .show(&bt)
+                .p.err(
+                    Diag.error("E0224", it.span, "'{t}' üzerinde döngü kurulamaz")
+                        .help("tip `Iterator` uygulamalı ya da `iter()` metodu olmalı; sayı aralığı için `0..n` yazın"),
+                )
+                h = .bad(s)
+            else
+                id := ast.Ident(name: m, span: it.span)
+                h = .method(h, &id, &[], None, it.span)
+        item := .inf.fresh()
+        itt := h.ty.clone()
+        if itt != Ty.Error
+            .inf.obls.push(Obligation(ty: itt.clone(), bound: Bound.Trait(tr, [item.clone()]), span: it.span))
+            .solve()
+        l := .temp(itt.clone(), it.span)
+        next := .trait_fn("Iterator", 0)
+        recv := .rf(true, .lref(l, it.span))
+        opt := .p.adt("Option", [item.clone()])
+        call := ex(EK.Call(next, [itt.clone(), item.clone()], [recv]), opt.clone(), it.span)
+        .scopes.push(Map.new())
+        pat := .pat(p, &item, BindMode.Value, false)
+        body := .loop_body(b, None).0
+        .scopes.pop()
+        some := Pat(k: PK.Variant(1, [pat]), ty: opt.clone(), span: p.span)
+        none := Pat(k: PK.Variant(0, []), ty: opt, span: s)
+        arms := [
+            hir.Arm(pat: some, guard: None, body:, span: p.span),
+            hir.Arm(pat: none, guard: None, body: ex(EK.Break(None), Ty.Never, s), span: s),
+        ]
+        lp := ex(EK.Loop(Box.new(ex(EK.Match(Box.new(call), arms), Ty.unit(), s))), Ty.unit(), s)
+        // Geçici değerler döngü boyunca yaşasın diye match ile bağlanır.
+        bindp := Pat(k: PK.Bind(l, BindMode.Value), ty: itt, span: it.span)
+        ex(EK.Match(Box.new(h), [hir.Arm(pat: bindp, guard: None, body: lp, span: s)]), Ty.unit(), s)
+    find_method_deep(~self, e: &Expr, n: &String) -> Int?
+        var cur = e.clone()
+        loop
+            t := .inf.sh(&cur.ty)
+            if t is Ty.Infer(_): return None
+            if Some((f, _)) := .find_method(&t, n): return Some(f)
+            cur = when .slice_step(&cur, n)
+                Some(c) -> c
+                None -> .auto_step(cur)?
+
+    closure(~self, mv: Bool, params: &[(ast.Pat, TypeExpr?)], ret: Option[&TypeExpr], body: &ast.Expr, want: Option[&Ty], bound: Bound?, s: Span) -> Expr
+        (var eps, var er, var once) := (None, None, false)
+        if Some(Bound.Fn(o, params, ret)) := bound
+            eps = Some(params)
+            er = Some(ret)
+            once = o
+        else if Some(Ty.DynFn(ps, r)) := want.map(w => .inf.sh(w))
+            eps = Some(ps)
+            er = Some(r.into_inner())
+        if Some(e) := &eps
+            if e.len() != params.len()
+                .err("E0214", s, "kapanış {e.len()} parametre almalı, {params.len()} yazılmış")
+                return .bad(s)
+        id := .p.closures.len()
+        ptys: List[Ty] = params
+            .iter()
+            .enumerate()
+            .map(((i, (_, t))) =>
+                e := eps.as_ref().map(e => e[i].clone())
+                when (t, e)
+                    (Some(t), e) ->
+                        ty := .ty(t)
+                        if Some(e) := e
+                            if not .inf.unify(&e, &ty)
+                                .mismatch(t.span, &e, &ty)
+                        ty
+                    (None, Some(e)) -> e
+                    (None, None) -> .inf.fresh())
+            .collect()
+        rt := when (ret, er)
+            (Some(r), e) ->
+                ty := .ty(r)
+                if Some(e) := e
+                    if not .inf.unify(&e, &ty): .mismatch(r.span, &e, &ty)
+                ty
+            (None, Some(e)) -> e
+            (None, None) -> .inf.fresh()
+        .p.closures.push(ClosureInfo(params: ptys.clone(), ret: rt.clone(), once:, mv:, scoped: false, captures: [], span: s))
+        .cstack.push(id)
+        .scopes.push(Map.new())
+        old_ret := replace(~.ret, rt.clone())
+        old_loops := mem.take(~.loops)
+        var pls = []
+        var lets = []
+        for ((p, _), t) in params.iter().zip(ptys.iter())
+            if PatK.Bind(n, m) := &p.kind
+                l := .local(n.clone(), t.clone(), *m, p.span)
+                .scopes.last_mut().insert(n.clone(), l)
+                pls.push(l)
+            else
+                l := .temp(t.clone(), p.span)
+                pls.push(l)
+                pat := .pat(p, t, BindMode.Value, false)
+                e := .lref(l, p.span)
+                lets.push(Stmt.Let(pat, e, None))
+        h := .expr(body, Some(&rt))
+        var h = .discard_to(h, &rt)
+        if not lets.is_empty()
+            (t, sp) := (h.ty.clone(), h.span)
+            h = ex(EK.Block(lets, Some(Box.new(h))), t, sp)
+        .ret = old_ret
+        .loops = old_loops
+        .scopes.pop()
+        .cstack.pop()
+        .closures.push((id, pls, h))
+        gs := .sc.generics.iter().enumerate().map(((i, n)) => Ty.Param(i, n.clone())).collect()
+        ex(EK.Closure(id), Ty.Closure(id, gs), s)
+
+    // ------------------------------------------------------------ desenler
+
+    pat(~self, p: &ast.Pat, t: &Ty, mode: BindMode, mutable: Bool) -> Pat
+        s := p.span
+        var ty = .inf.sh(t)
+        if ty is Ty.Infer(_) and not p.kind is PatK.Wild | PatK.Bind(..)
+            .solve()
+            ty = .inf.sh(t)
+        // Referansın içine desenle bakma: bağlamalar otomatik olarak referans olur.
+        if (Ty.Ref(m, inner), false) := (&ty, p.kind is PatK.Wild | PatK.Bind(..) | PatK.Or(_))
+            nm := when mode
+                BindMode.Ref(false) -> BindMode.Ref(false)
+                _ -> BindMode.Ref(*m)
+            q := .pat(p, inner, nm, mutable)
+            return Pat(k: PK.Deref(Box.new(q)), ty:, span: s)
+        mk := (k: PK, ty: Ty) => Pat(k:, ty:, span: s)
+        lit := (c: ~Self, k: PK, lt: Ty) =>
+            if not c.inf.unify(&ty, &lt): c.mismatch(s, &ty, &lt)
+            mk(k, lt)
+        when &p.kind
+            PatK.Wild | PatK.Rest -> mk(PK.Wild, ty)
+            PatK.Bind(n, m) ->
+                lt := when mode
+                    BindMode.Value -> ty.clone()
+                    BindMode.Ref(m) -> Ty.rf(m, ty.clone())
+                l := .local(n.clone(), lt.clone(), *m or mutable, s)
+                .hover(s, c => "{n}: {c.show(&lt)}", Some(s))
+                .hover_ty(n, lt)
+                .scopes.last_mut().insert(n.clone(), l)
+                mk(PK.Bind(l, mode), ty)
+            PatK.Int(n) ->
+                if Ty.Float(_) := ty: return mk(PK.Float(n.to_float()), ty)
+                lt := .inf.fresh_int()
+                lit(self, PK.Int(*n), lt)
+            PatK.Float(f) -> lit(self, PK.Float(*f), FLOAT)
+            PatK.Bool(b) -> lit(self, PK.Bool(*b), Ty.Bool)
+            PatK.Char(c) -> lit(self, PK.Char(*c), Ty.Char)
+            PatK.Str(x) ->
+                st := .p.string()
+                lit(self, PK.Str(x.clone()), st)
+            PatK.Range(a, b, ch, _) ->
+                if a > b: .err("E0225", s, "boş aralık deseni")
+                lt := if *ch: Ty.Char else .inf.fresh_int()
+                lit(self, PK.Range(*a, *b), lt)
+            PatK.Tuple(v) ->
+                ts := when &ty
+                    Ty.Tuple(ts) if ts.len() == v.len() -> ts.clone()
+                    Ty.Error -> List.filled(Ty.Error, v.len())
+                    _ ->
+                        ts := .inf.fresh_n(v.len())
+                        if not .inf.unify(&ty, &Ty.Tuple(ts.clone()))
+                            t := .show(&ty)
+                            .err("E0201", s, "{v.len()} öğeli demet deseni '{t}' tipine uymuyor")
+                            List.filled(Ty.Error, v.len())
+                        else
+                            ts
+                v := v.iter().zip(ts.iter()).map(((p, t)) => .pat(p, t, mode, mutable)).collect()
+                mk(PK.Tuple(v), ty)
+            PatK.Or(v) ->
+                // Her dal aynı isimleri bağlar; sonraki dalların değişkenleri ilk dalınkilere eşlenir.
+                base := .locals.len()
+                var out = [.pat(&v[0], &ty, mode, mutable)]
+                n := .locals.len()
+                for alt in &v[1..v.len()]
+                    var q = .pat(alt, &ty, mode, mutable)
+                    new: List[_] = .locals.split_off(n)
+                    .owner.truncate(n)
+                    var map = []
+                    for l in &new
+                        Some(i) := (base..n).find(i => .locals[*i].name == l.name) else break
+                        t := .locals[i].ty.clone()
+                        if not .inf.unify(&t, &l.ty)
+                            .mismatch(l.span, &t, &l.ty)
+                        .scopes.last_mut().insert(l.name.clone(), i)
+                        map.push(i)
+                    if map.len() != new.len() or new.len() != n - base
+                        .p.err(
+                            Diag.error("E0225", alt.span, "'|' ile birleştirilen desenler aynı değişkenleri bağlamalı")
+                                .help("eksik değişkeni ekleyin ya da dalları ayrı ayrı yazın"),
+                        )
+                        q = mk(PK.Wild, Ty.Error)
+                        for l in &new: .scopes.last_mut().remove(&l.name)
+                        for i in base..n
+                            name := .locals[i].name.clone()
+                            .scopes.last_mut().insert(name, i)
+                    remap(~q, n, &map)
+                    out.push(q)
+                mk(PK.Or(out), ty)
+            PatK.Variant(path, sub) ->
+                name := path.last().unwrap()
+                if Ty.Infer(_) := ty
+                    guess := when (name, path.len())
+                        ("Some" | "None", 1) -> Some(.p.lang.adts["Option"])
+                        ("Ok" | "Err", 1) -> Some(.p.lang.adts["Result"])
+                        (_, 1) -> None
+                        _ -> when .p.lookup_path(.sc.module, &path[0..path.len() - 1], s)
+                            Some(Def.Adt(i)) -> Some(i)
+                            _ -> None
+                    if Some(i) := guess
+                        a := .inf.fresh_n(.p.adts[i].generics.names.len())
+                        .inf.unify(&ty, &Ty.Adt(i, a))
+                        ty = .inf.sh(&ty)
+                if Ty.Adt(i, args) := &ty
+                    if path.len() > 1
+                        when .p.lookup_path(.sc.module, &path[0..path.len() - 1], s)
+                            Some(Def.Adt(j)) if j == *i -> ()
+                            Some(_) ->
+                                t := .show(&ty)
+                                .err("E0201", s, "desen '{t}' tipiyle uyuşmuyor")
+                                return mk(PK.Wild, Ty.Error)
+                            None -> return mk(PK.Wild, Ty.Error)
+                    if Some(v) := .variant(*i, name)
+                        ftys: List[Ty] = .p.adts[*i].variants[v].fields.iter().map(f => f.ty.subst(args)).collect()
+                        var sub: List[ast.Pat] = sub.clone().unwrap_or([])
+                        if Some(k) := sub.iter().position(q => q.kind is PatK.Rest)
+                            // `..` eksik alanlar kadar `_` yerine geçer.
+                            wild := ast.Pat(kind: PatK.Wild, span: sub[k].span)
+                            n := (ftys.len() + 1).eksi(sub.len())
+                            son := sub.split_off(k + 1)
+                            sub.pop()
+                            sub.append(List.filled(wild, n))
+                            sub.append(son)
+                        if sub.len() != ftys.len()
+                            .err("E0225", s, "'{name}' varyantı {ftys.len()} alan içeriyor, desende {sub.len()} var")
+                            for q in &sub: .pat(q, &Ty.Error, mode, mutable)
+                            return mk(PK.Variant(v, ftys.iter().map(t => Pat(k: PK.Wild, ty: t.clone(), span: s)).collect()), ty.clone())
+                        ps := sub.iter().zip(ftys.iter()).map(((p, t)) => .pat(p, t, mode, mutable)).collect()
+                        return mk(PK.Variant(v, ps), ty.clone())
+                // Sabit adı olabilir.
+                if sub.is_none() and path.len() == 1
+                    if Some(Def.Const(c)) := .p.lookup(.sc.module, name)
+                        k := when &.p.consts[c].decl.value.kind
+                            ExprK.Int(n) -> Some(PatK.Int(*n))
+                            ExprK.Float(n) -> Some(PatK.Float(*n))
+                            ExprK.Str(n) -> Some(PatK.Str(n.clone()))
+                            ExprK.Char(n) -> Some(PatK.Char(*n))
+                            ExprK.Bool(n) -> Some(PatK.Bool(*n))
+                            _ -> None
+                        if Some(kind) := k
+                            return .pat(&ast.Pat(kind:, span: s), &ty, mode, mutable)
+                if ty != Ty.Error
+                    t := .show(&ty)
+                    .err("E0213", s, "'{t}' tipinde '{name}' varyantı yok")
+                for q in sub.as_ref().map_or(&[], v => v).iter()
+                    .pat(q, &Ty.Error, mode, mutable)
+                mk(PK.Wild, Ty.Error)
+            PatK.Struct(path, fs, rest) ->
+                Some(Def.Adt(i)) := .p.lookup_path(.sc.module, path, s) else return mk(PK.Wild, Ty.Error)
+                a := .inf.fresh_n(.p.adts[i].generics.names.len())
+                st := Ty.Adt(i, a.clone())
+                if not .inf.unify(&ty, &st)
+                    .mismatch(s, &ty, &st)
+                    return mk(PK.Wild, Ty.Error)
+                if .p.adts[i].is_enum or .p.adts[i].variants.is_empty()
+                    .err("E0225", s, "alan deseni alanlı bir tip ister")
+                    return mk(PK.Wild, Ty.Error)
+                info: List[(String, Ty, Bool)] = .p.adts[i].variants[0]
+                    .fields
+                    .iter()
+                    .map(f => (f.name.clone(), f.ty.subst(&a), f.is_pub or .p.adts[i].module == .sc.module))
+                    .collect()
+                var ps: List[Pat?] = info.iter().map(_ => None).collect()
+                for (n, q) in fs
+                    when info.iter().position(f => f.0 == n.name)
+                        Some(k) ->
+                            if not info[k].2
+                                .err("E0103", n.span, "'{n.name}' alanı özel")
+                            ps[k] = Some(.pat(q, &info[k].1, mode, mutable))
+                        None -> .err("E0216", n.span, "'{n.name}' alanı yok")
+                miss: List[&String] = info.iter().zip(ps.iter()).filter(x => x.1.is_none()).map(x => &(x.0).0).collect()
+                if not rest and not miss.is_empty()
+                    m := "desende eksik alanlar: {miss.join(", ")} (yok saymak için `..` ekleyin)"
+                    .err("E0225", s, m)
+                ps := ps.into_iter().zip(info.iter()).map(((p, f)) => p.unwrap_or(Pat(k: PK.Wild, ty: f.1.clone(), span: s))).collect()
+                mk(PK.Variant(0, ps), st)
+
+    // ------------------------------------------------------------ bitiriş
+
+    finish(~self, roots: ~[~Expr])
+        .solve()
+        .inf.default_ints()
+        var e = .inf.solve(.p, true)
+        // Başka hata varsa "tip çıkarılamadı" yalnızca onun yankısıdır.
+        if .p.diags[.dfirst..self.p.diags.len()].iter().any(d => d.level == Level.Error)
+            e.retain(d => d.code != "E0205")
+        .p.diags.append(e)
+        clean := (inf: &Infer, t: &Ty) => inf.full(t).map(~(t => if t is Ty.Infer(_)
+            Some(Ty.Error)
+        else
+            None))
+        for id in .cfirst..self.p.closures.len()
+            c := &.p.closures[id]
+            (ps, r) := (c.params.iter().map(t => clean(&.inf, t)).collect(), clean(&.inf, &c.ret))
+            .p.closures[id].params = ps
+            .p.closures[id].ret = r
+        had := .p.has_errors()
+        var unknown: Span? = None
+        do
+            inf := &.inf
+            var fix = (t: ~Ty, s: Span) =>
+                *t = inf.full(t)
+                if t.any(~(t => t is Ty.Infer(_)))
+                    *t = t.map(~(t => if t is Ty.Infer(_): Some(Ty.Error) else None))
+                    if unknown.is_none(): unknown = Some(s)
+            for l in ~.locals
+                s := l.span
+                fix(~l.ty, s)
+            for r in roots.iter_mut(): walk.types_mut(r, ~fix)
+        if (Some(s), false) := (unknown, had)
+            .err("E0205", s, "tip çıkarılamadı; bir tip belirtin (ör. `x: List[Int] = ...`)")
+        for (i, n, t) in mem.take(~.htypes)
+            .p.hovers[i].text = "{n}: {.show(&t)}"
+        for r in roots.iter(): exhaust.check(.p, r)
+
+    captures(~self, cl: &[(Int, List[Int], Expr)])
+        // İç kapanışlar listede önce gelir; dış kapanış onların yakaladıklarını görür.
+        for (id, _, body) in cl
+            var found: List[(Int, walk.Use, Span)] = []
+            do
+                (p, env, owner) := (&*.p, &.inf.env, &.owner)
+                inner: Set[Int] = nested(*id, body, cl)
+                walk.uses(p, env, body, ~((l, u, s) =>
+                    inside := owner[l].is_some_and(o => o == *id or inner.contains(&o))
+                    if not inside
+                        when found.iter_mut().find(f => f.0 == l)
+                            Some(f) -> if f.1 < u: *f = (l, u, s)
+                            None -> found.push((l, u, s))))
+            mv := .p.closures[*id].mv
+            once := .p.closures[*id].once
+            scoped := .p.closures[*id].scoped
+            caps := found
+                .into_iter()
+                .map(((l, u, sp)) =>
+                    lt := .locals[l].ty.clone()
+                    shared := lt is Ty.Ref(false, _)
+                    // Birden çok kez çağrılan kapanış, taşıyacağı değeri her çağrıda kopyalar.
+                    copied := u == Use.Move and not once and not .p.is_copy(&lt, &.inf.env) and .p.cloneable(&lt, &.inf.env, &[])
+                    by_ref := when u
+                        _ if mv -> None
+                        // Kapsam gövdesindeki yerel `i` ya da `~` değişkeni kapsamdan önce ölür
+                        // referansın kendisi yakalanır.
+                        _ if scoped and (lt is Ty.Ref(..) or .p.slice_of(&lt).is_some()) -> None
+                        Use.Read if scoped and not lt is Ty.Array(..) and .p.is_copy(&lt, &.inf.env) -> None
+                        Use.Read if shared -> None
+                        Use.Read -> Some(false)
+                        Use.Mut -> Some(true)
+                        Use.Move if copied -> Some(false)
+                        Use.Move -> None
+                    if u == Use.Move and not once and not copied and not .p.is_copy(&lt, &.inf.env)
+                        .p.err(
+                            Diag.error("E0226", sp, "'{.locals[l].name}' kapanışın dışına taşınıyor, ama kapanış birden çok kez çağrılabilir")
+                                .help("`.clone()` kullanın; tek seferlik kapanış için parametre sınırı `FnOnce` olmalı"),
+                        )
+                    ty := when by_ref
+                        None -> lt
+                        Some(m) -> Ty.rf(m, lt)
+                    Capture(local: l, name: .locals[l].name.clone(), ty:, by_ref:))
+                .collect()
+            .p.closures[*id].captures = caps
+
+    late_bounds(~self)
+        list := mem.take(~.inf.late)
+        for o in list
+            t := .inf.full(&o.ty)
+            if t.any(~(t => t is Ty.Error | Ty.Infer(_))): continue
+            ok := when o.bound
+                Bound.Copy -> .p.is_copy(&t, &.inf.env)
+                Bound.Owned -> not .p.has_refs(&t, ~(x =>
+                    not .inf.env.iter().any(((y, b)) => x == y and b is Bound.Owned | Bound.Send | Bound.Copy and not b is Bound.Copy)))
+                b -> is_send(.p, &t, &.inf.env, 0, b is Bound.SendRef)
+            if not ok
+                d := .inf.bound_error(.p, &o)
+                .p.err(d)
+
+/// Başka iş parçacığına güvenle geçebilir mi: (std dışı) ham işaretçi içermez. `refs` yoksa
+/// referans da içermez. `Shared[T: Send]` nedeniyle Send aynı zamanda "ortak okunabilir" demektir.
+pub is_send(p: &Program, t: &Ty, env: &[(Ty, Bound)], depth: Int, refs: Bool) -> Bool
+    if depth > 24: return true
+    when t
+        Ty.Ref(_, t) if refs -> is_send(p, t, env, depth + 1, refs)
+        Ty.Ref(..) | Ty.Ptr(_) -> false
+        Ty.Param(..) -> env.iter().any(((x, b)) => x == t and (b is Bound.Send or refs and b is Bound.SendRef))
+        Ty.Tuple(v) -> v.iter().all(t => is_send(p, t, env, depth + 1, refs))
+        Ty.Array(t, _) -> is_send(p, t, env, depth + 1, refs)
+        Ty.Closure(i, s) -> p.closures[*i].captures.iter().all(c => is_send(p, &c.ty.subst(s), env, depth + 1, refs))
+        Ty.Adt(i, a) ->
+            // Ödünç taşıyan tip, elle Send ilan edilse de kapsamsız iş parçacığına geçemez.
+            if p.adts[*i].hidden and not refs: return false
+            if Some(m) := p.lang.traits.get("SendMarker")
+                if Some((id, s)) := p.select_impl(*m, t)
+                    return p.impls[id].generics.bounds.iter().all(((t, b)) => not b is Bound.Send or is_send(p, &t.subst(&s), env, depth + 1, refs))
+            p.adts[*i].variants.iter().flat_map(v => v.fields.iter()).all(f => is_send(p, &f.ty.subst(a), env, depth + 1, refs))
+        _ -> true
+
+nested(id: Int, body: &Expr, cl: &[(Int, List[Int], Expr)]) -> Set[Int]
+    var out: Set[Int] = Set.new()
+    var work = [body]
+    while Some(b) := work.pop()
+        walk.each(b, ~(e =>
+            if EK.Closure(i) := e.k
+                if i != id and out.insert(i)
+                    if Some(c) := cl.iter().find(c => c.0 == i)
+                        work.push(&c.2)))
+    out
+
+is_prim(n: &String) -> Bool
+    n is "Int" | "I8" | "I16" | "I32" | "I64" | "Byte" | "U8" | "U16" | "U32" | "U64" | "Float" | "F32" | "F64" | "Bool" | "Char"
+
+same_head(a, b: &Ty) -> Bool = when (a, b)
+    (Ty.Adt(i, _), Ty.Adt(j, _)) -> i == j
+    _ -> a == b
+
+/// `[[dolgu]hizalama][genişlik][.ondalık]`; hizalama: 0 sol, 1 orta, 2 sağ.
+parse_spec(s: &String) -> Option[Option[(Char, Int, Int, Int)]]
+    if s.is_empty(): return Some(None)
+    c: List[Char] = s.chars().collect()
+    al := (c: Char) => when c
+        '<' -> Some(0)
+        '^' -> Some(1)
+        '>' -> Some(2)
+        _ -> None
+    (var i, var fill, var align) := (0, ' ', 2)
+    if Some(a) := c.get(1).and_then(x => al(*x))
+        fill = c[0]
+        align = a
+        i = 2
+    else if Some(a) := al(c[0])
+        align = a
+        i = 1
+    rest: String = c[i..c.len()].iter().collect_string()
+    (w, p) := when rest.split_once(".")
+        Some((w, p)) -> (w.to_string(), Some(p.to_string()))
+        None -> (rest.clone(), None)
+    w := if w.is_empty(): 0 else kucuk(w, 65535)?
+    p := when p
+        Some(p) -> kucuk(p, 255)?
+        None -> -1
+    Some(Some((fill, align, w, p)))
+
+/// `0..=max` aralığında tamsayı.
+kucuk(s: &String, max: Int) -> Int?
+    n := s.to_int()?
+    if n >= 0 and n <= max: Some(n) else None
+
+/// Düzenleme uzaklığı.
+dist(a, b: &String) -> Int
+    b: List[Char] = b.chars().collect()
+    var row: List[Int] = (0..=b.len()).collect()
+    for (i, x) in a.chars().enumerate()
+        var prev = row[0]
+        row[0] = i + 1
+        for j in 0..b.len()
+            c := (prev + (x != b[j]) as Int).min(row[j] + 1).min(row[j + 1] + 1)
+            prev = replace(~row[j + 1], c)
+    row[b.len()]
+
+closest(n: &String, all: List[String]) -> String?
+    max := (n.char_count() / 3).max(1)
+    all.into_iter()
+        .filter(x => not x.contains("$") and not x.contains("#"))
+        .map(x =>
+            d := dist(n, &x)
+            (d, x))
+        .filter(x => x.0 <= max and x.0 > 0)
+        .min()
+        .map(x => x.1)
+
+/// `n` ve sonrasındaki değişkenleri `map`teki karşılıklarıyla değiştirir.
+remap(p: ~Pat, n: Int, map: &[Int]) = when ~p.k
+    PK.Bind(l, _) if *l >= n -> *l = map[*l - n]
+    PK.Deref(q) -> remap(q, n, map)
+    PK.Variant(_, v) | PK.Tuple(v) | PK.Or(v) -> v.iter_mut().for_each(q => remap(q, n, map))
+    _ -> ()

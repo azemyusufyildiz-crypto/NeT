@@ -302,7 +302,7 @@ impl Infer {
         }
         if last {
             for o in std::mem::take(&mut self.obls) {
-                errs.push(Diag::error("E0205", o.span, "tip çıkarılamadı; bir tip belirtin (ör. `let x: Tip = ...`)"));
+                errs.push(Diag::error("E0205", o.span, "tip çıkarılamadı; bir tip belirtin (ör. `x: Tip = ...`)"));
             }
         }
         errs

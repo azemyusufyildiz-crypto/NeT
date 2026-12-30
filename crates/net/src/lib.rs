@@ -5,6 +5,7 @@ pub mod borrowck;
 pub mod check;
 pub mod codegen;
 pub mod derive;
+pub mod own;
 pub mod diag;
 pub mod doc;
 pub mod driver;

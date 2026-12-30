@@ -6,7 +6,7 @@ use crate::diag::{Diag, Span};
 use crate::hir::{self, BindMode, Expr, Pat, EK, PK};
 use crate::mir::*;
 use crate::types::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 struct Loop {
     brk: Bb,
@@ -26,6 +26,10 @@ struct Lower<'a> {
     scopes: Vec<Vec<Local>>,
     loops: Vec<Loop>,
     vars: HashMap<hir::LocalId, Place>,
+    /// `A(x) | B(x)` desenlerinin değişkenleri: her dal aynı yerele yazar.
+    or_vars: HashSet<hir::LocalId>,
+    /// Koşullu dalda: parçalar taşınmaz, kopyalanır.
+    clone_binds: bool,
     diags: Vec<Diag>,
 }
 
@@ -80,8 +84,8 @@ impl<'a> Lower<'a> {
         let ret = LocalDecl { ty: Ty::unit(), name: None, span };
         let bb = Block { stmts: vec![], term: Term::Unreachable, span };
         Lower {
-            p, env, h, cur: 0, scopes: vec![vec![]], loops: vec![], vars: HashMap::new(), diags: vec![],
-            b: Body { locals: vec![ret], nargs: 0, blocks: vec![bb], is_async, closure, span },
+            p, env, h, cur: 0, scopes: vec![vec![]], loops: vec![], vars: HashMap::new(), or_vars: HashSet::new(), clone_binds: false, diags: vec![],
+            b: Body { locals: vec![ret], nargs: 0, blocks: vec![bb], is_async, closure, span, notes: vec![], heavy: vec![] },
         }
     }
 
@@ -232,7 +236,7 @@ impl<'a> Lower<'a> {
     /// `liste.push(liste.len())` çalışsın.
     fn operands(&mut self, v: &[&Expr]) -> Vec<Operand> {
         let simple = |e: &Expr| matches!(e.k, EK::Int(_) | EK::Float(_) | EK::Bool(_) | EK::Char(_) | EK::Str(_) | EK::Zst | EK::Local(_));
-        // Dilim alıcıları da (`&mut [T]` kurulumu) alıcı ödüncü sayılır.
+        // Dilim alıcıları da (`~[T]` kurulumu) alıcı ödüncü sayılır.
         fn receiver(e: &Expr) -> bool {
             match &e.k {
                 EK::Ref(true, x) => pure_place(x),
@@ -621,13 +625,16 @@ impl<'a> Lower<'a> {
             self.scopes.push(vec![]);
             self.test(&a.pat, &pl, Some(next));
             if let Some(g) = &a.guard {
-                if crate::walk::pat_use(self.p, self.env, &a.pat) == crate::walk::Use::Move {
+                let moves = crate::walk::pat_use(self.p, self.env, &a.pat) == crate::walk::Use::Move;
+                self.clone_binds = moves && self.parts_cloneable(&a.pat);
+                if moves && !self.clone_binds {
                     self.diags.push(
                         Diag::error("E0302", a.span, "koşullu (if'li) dalda değer taşınarak bağlanamaz")
-                            .help("eşleşeni ödünç alın: `match &değer { ... }`"),
+                            .help("eşleşeni ödünç alın: `when &değer`"),
                     );
                 }
                 self.bind(&a.pat, &pl);
+                self.clone_binds = false;
                 let c = self.cond(g);
                 let ok = self.block(g.span);
                 let no = self.block(g.span);
@@ -734,39 +741,77 @@ impl<'a> Lower<'a> {
     /// Eşleşmiş desenin değişkenlerini bağlar.
     fn bind(&mut self, p: &Pat, pl: &Place) {
         let moves = crate::walk::pat_use(self.p, self.env, p) == crate::walk::Use::Move;
-        self.bind_rec(p, pl);
-        if moves {
+        self.bind_rec(p, pl, moves);
+        if moves && !self.clone_binds {
             // Taşınmayan parçaları burada bırak, sonra bütünü geçersiz say.
             self.drop_rest(p, pl);
             self.push(StmtK::Consumed(pl.clone()), p.span);
         }
     }
 
-    fn bind_rec(&mut self, p: &Pat, pl: &Place) {
+    fn bind_rec(&mut self, p: &Pat, pl: &Place, moves: bool) {
         match &p.k {
             PK::Bind(l, m) => {
-                let v = self.var(*l);
+                let v = if self.or_vars.contains(l) { self.vars[l].local } else { self.var(*l) };
                 let r = match m {
+                    BindMode::Value if self.clone_binds && !self.is_copy(&p.ty) => {
+                        let r = self.new_local(Ty::rf(false, p.ty.clone()), None, p.span);
+                        self.assign(Place::local(r), Rvalue::Ref(false, pl.clone()), p.span);
+                        let f = self.p.traits[self.p.lang.traits["Clone"]].methods[0];
+                        let args = vec![Operand::Copy(Place::local(r))];
+                        self.push(StmtK::Call { f, substs: vec![p.ty.clone()], args, dest: Place::local(v) }, p.span);
+                        self.b.notes.push((p.span, self.p.show(&p.ty)));
+                        return;
+                    }
                     BindMode::Value => Rvalue::Use(self.use_place(pl.clone(), &p.ty)),
                     BindMode::Ref(m) => Rvalue::Ref(*m, pl.clone()),
                 };
                 self.assign(Place::local(v), r, p.span);
             }
-            PK::Deref(q) => self.bind_rec(q, &pl.with(Proj::Deref)),
-            PK::Tuple(v) => v.iter().enumerate().for_each(|(i, q)| self.bind_rec(q, &pl.with(Proj::Field(i)))),
+            PK::Deref(q) => self.bind_rec(q, &pl.with(Proj::Deref), moves),
+            PK::Tuple(v) => v.iter().enumerate().for_each(|(i, q)| self.bind_rec(q, &pl.with(Proj::Field(i)), moves)),
             PK::Variant(v, ps) => {
                 let en = matches!(&p.ty, Ty::Adt(i, _) if self.p.adts[*i].is_enum);
                 for (k, q) in ps.iter().enumerate() {
-                    self.bind_rec(q, &pl.with(if en { Proj::Variant(*v, k) } else { Proj::Field(k) }));
+                    self.bind_rec(q, &pl.with(if en { Proj::Variant(*v, k) } else { Proj::Field(k) }), moves);
+                }
+            }
+            PK::Or(v) if !pat_locals(p).is_empty() => {
+                // Hangi dalın uyduğu bilinmez: bağlarken yeniden sınanır; son dal kesindir.
+                for l in pat_locals(p) {
+                    if self.or_vars.insert(l) {
+                        self.var(l);
+                    }
+                }
+                let ok = self.block(p.span);
+                for (i, q) in v.iter().enumerate() {
+                    let next = if i + 1 < v.len() { Some(self.block(p.span)) } else { None };
+                    self.test(q, pl, next);
+                    self.bind_rec(q, pl, moves);
+                    if moves && !self.clone_binds {
+                        self.drop_rest(q, pl);
+                    }
+                    self.goto(ok, p.span);
+                    self.cur = next.unwrap_or(ok);
                 }
             }
             _ => {}
         }
     }
 
+    fn parts_cloneable(&self, p: &Pat) -> bool {
+        match &p.k {
+            PK::Bind(_, BindMode::Value) => self.is_copy(&p.ty) || self.p.cloneable(&p.ty, self.env, &[]),
+            PK::Deref(q) => self.parts_cloneable(q),
+            PK::Tuple(v) | PK::Variant(_, v) | PK::Or(v) => v.iter().all(|q| self.parts_cloneable(q)),
+            _ => true,
+        }
+    }
+
     fn drop_rest(&mut self, p: &Pat, pl: &Place) {
         match &p.k {
             PK::Bind(..) | PK::Deref(_) => {}
+            PK::Or(_) if !pat_locals(p).is_empty() => {}
             PK::Tuple(v) => v.iter().enumerate().for_each(|(i, q)| self.drop_rest(q, &pl.with(Proj::Field(i)))),
             PK::Variant(v, ps) => {
                 let Ty::Adt(i, _) = &p.ty else { return };
@@ -793,7 +838,8 @@ fn pat_locals(p: &Pat) -> Vec<hir::LocalId> {
     match &p.k {
         PK::Bind(l, _) => vec![*l],
         PK::Deref(q) => pat_locals(q),
-        PK::Tuple(v) | PK::Variant(_, v) | PK::Or(v) => v.iter().flat_map(pat_locals).collect(),
+        PK::Or(v) => pat_locals(&v[0]),
+        PK::Tuple(v) | PK::Variant(_, v) => v.iter().flat_map(pat_locals).collect(),
         _ => vec![],
     }
 }

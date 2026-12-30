@@ -2,7 +2,7 @@
 
 ## Stack ve heap
 
-- **Stack:** yerel değişkenler, sayılar, struct'lar ve `[T; N]` diziler. Ayırma bedavadır.
+- **Stack:** yerel değişkenler, sayılar, tipler ve `[T; N]` diziler. Ayırma bedavadır.
 - **Heap:** boyutu değişen ya da uzun yaşayan veriler. `List`, `Map`, `String` içeriği, `Box`, `Shared`, `dyn Trait` ve `Fn(..)` değerleri burada durur.
 
 `free` çağırmazsınız ve çöp toplayıcı yoktur. Değer, sahibi kapsamdan çıkınca hemen bırakılır.
@@ -10,19 +10,18 @@
 ## Drop: kapsam sonunda iş yapmak
 
 ```net
-struct Dosya { ad: String }
-impl Drop for Dosya { fn drop(&mut self) { print("{self.ad} kapandı") } }
+type Dosya(ad: String)
+Dosya: Drop
+    drop(~self) = print("{.ad} kapandı")
 
-fn main() {
-    let _a = Dosya { ad: "a" }
-    {
-        let _b = Dosya { ad: "b" }
+main()
+    _a := Dosya(ad: "a")
+    do
+        _b := Dosya(ad: "b")
         print("iç kapsam")
-    }
-    let c = Dosya { ad: "c" }
+    c := Dosya(ad: "c")
     drop(c)
     print("son")
-}
 ```
 ```çıktı
 iç kapsam
@@ -43,13 +42,12 @@ Değişkenler tanımlanma sırasının tersiyle yok edilir.
 `Shared[T]` sahipleri sayar. Son sahip gidince değer yok edilir:
 
 ```net
-fn main() {
-    let ayar = Shared.new(["tr", "en"])
-    let diger = ayar.clone()      // liste kopyalanmaz, sayaç artar
+main()
+    ayar := Shared.new(["tr", "en"])
+    diger := ayar.clone()  // liste kopyalanmaz, sayaç artar
     print("{ayar.count()} {diger.len()}")
     drop(diger)
     print(ayar.count())
-}
 ```
 ```çıktı
 2 2
@@ -62,18 +60,15 @@ fn main() {
 
 ## Yerinden almak ve değiştirmek
 
-`&mut` arkasındaki bir değer taşınamaz ama yerine yenisi konabilir:
+`~` arkasındaki bir değer taşınamaz ama yerine yenisi konabilir:
 
 ```net
-struct Kuyruk { bekleyen: List[Int], son: Int? }
-impl Kuyruk {
-    fn bosalt(&mut self) -> List[Int] { replace(&mut self.bekleyen, []) }
-}
+type Kuyruk(bekleyen: List[Int], son: Int?)
+    bosalt(~self) -> List[Int] = replace(~.bekleyen, [])
 
-fn main() {
-    var k = Kuyruk { bekleyen: [1, 2], son: Some(3) }
+main()
+    var k = Kuyruk(bekleyen: [1, 2], son: Some(3))
     print("{k.bosalt()} {k.bekleyen} {k.son.take()} {k.son}")
-}
 ```
 ```çıktı
 [1, 2] [] Some(3) None

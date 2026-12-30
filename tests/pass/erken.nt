@@ -1,27 +1,28 @@
 // İfade ortasından erken çıkış: yarım kalan geçiciler yok edilmemeli, bitenler edilmeli.
-struct D { n: String }
-impl Drop for D { fn drop(&mut self) { print("- {self.n}") } }
-fn d(n: String) -> D { print("+ {n}"); D { n } }
-fn get(ok: Bool, n: String) -> D! { if ok { Ok(d(n)) } else { fail("yok: {n}") } }
-struct P { a: D, b: D, c: List[D] }
-fn build(k: Int) -> P! {
+type D(n: String)
+D: Drop
+    drop(~self) = print("- {.n}")
+d(n: String) -> D
+    print("+ {n}")
+    D(n:)
+get(ok: Bool, n: String) -> D! = if ok: Ok(d(n)) else fail("yok: {n}")
+type P(a, b: D, c: List[D])
+build(k: Int) -> P!
     var l = List.new()
     l.push(get(k > 0, "l0")?)
-    Ok(P { a: get(k > 1, "a")?, b: get(k > 2, "b")?, c: [d("c0"), get(k > 3, "c1")?] })
-}
-fn in_loop() {
-    for i in 0..3 {
-        let p = (d("p{i}"), if i == 1 { break } else { d("q{i}") })
+    Ok(P(a: get(k > 1, "a")?, b: get(k > 2, "b")?, c: [d("c0"), get(k > 3, "c1")?]))
+in_loop()
+    for i in 0..3
+        p := (d("p{i}"), if i == 1: break else d("q{i}"))
         print("{p.0.n} {p.1.n}")
-    }
-}
-fn nested(x: Int?) -> Int? { Some([d("n"), d("m")].len() + match x { Some(v) => v, None => return None }) }
-fn text(x: String?) -> String? { Some("a" + "b" + x? + "c") }
-fn main() {
-    for k in 0..5 { print("# {k}"); match build(k) { Ok(p) => print("ok {p.c.len()}"), Err(e) => print(e) } }
+nested(x: Int?) -> Int? = Some([d("n"), d("m")].len() + when x: Some(v) -> v, None -> return None)
+text(x: String?) -> String? = Some("a" + "b" + x? + "c")
+main()
+    for k in 0..5
+        print("# {k}")
+        when build(k): Ok(p) -> print("ok {p.c.len()}"), Err(e) -> print(e)
     in_loop()
     print(nested(Some(1)))
     print(nested(None))
     print(text(Some("x")))
     print(text(None))
-}

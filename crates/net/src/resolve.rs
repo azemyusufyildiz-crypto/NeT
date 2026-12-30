@@ -471,7 +471,7 @@ impl Program {
             TyK::SelfTy => match &sc.self_ty {
                 Some(t) => t.clone(),
                 None => {
-                    self.err(Diag::error("E0104", t.span, "'Self' yalnızca impl ve trait içinde kullanılabilir"));
+                    self.err(Diag::error("E0104", t.span, "'Self' yalnızca type, trait ve uygulama içinde kullanılabilir"));
                     Ty::Error
                 }
             },
@@ -483,7 +483,7 @@ impl Program {
             TyK::Slice(_) => {
                 self.err(
                     Diag::error("E0104", t.span, "'[T]' tek başına bir tip değil; dilim bir ödünçtür")
-                        .help("dilim için `&[T]` ya da `&mut [T]`, sahipli dizi için `List[T]` yazın"),
+                        .help("dilim için `&[T]` ya da `~[T]`, sahipli dizi için `List[T]` yazın"),
                 );
                 Ty::Error
             }
@@ -522,7 +522,7 @@ impl Program {
         }
         let mut d = Diag::error("E0104", span, format!("'{owner}' için '{a}' adlı bir ilişkili tip yok"));
         if &**owner != "Self" {
-            d = d.help(format!("sınırdaki trait '{a}' tipini bildirmeli: `[{owner}: Trait]`; struct alanlarında ayrı bir tip parametresi kullanın"));
+            d = d.help(format!("sınırdaki trait '{a}' tipini bildirmeli: `[{owner}: Trait]`; tip alanlarında ayrı bir tip parametresi kullanın"));
         }
         self.err(d);
         Ty::Error
@@ -847,8 +847,44 @@ impl Program {
                 _ => {}
             }
         }
+        self.auto_clone(&items);
         self.check_coherence();
         self.check_impls();
+    }
+
+    /// Drop uygulamayan ve bütün alanları kopyalanabilen kullanıcı tipleri kendiliğinden Clone olur.
+    fn auto_clone(&mut self, items: &[(ModId, Item)]) {
+        let Some(tr) = self.lang.traits.get("Clone").copied() else { return };
+        let has: Vec<AdtId> = self.trait_impls.get(&tr).into_iter().flatten().filter_map(|i| match &self.impls[*i].self_ty {
+            Ty::Adt(a, _) => Some(*a),
+            _ => None,
+        }).collect();
+        let mut v: Vec<AdtId> = (0..self.adts.len())
+            .filter(|i| !self.modules[self.adts[*i].module].is_std && self.adts[*i].drop_impl.is_none() && !has.contains(i))
+            .collect();
+        loop {
+            let n = v.len();
+            let keep: Vec<AdtId> = v.iter().copied().filter(|i| {
+                let a = &self.adts[*i];
+                let mut env = a.generics.bounds.clone();
+                env.extend(a.generics.identity().into_iter().map(|t| (t, Bound::Trait(tr, vec![]))));
+                a.variants.iter().flat_map(|x| &x.fields).all(|f| self.cloneable(&f.ty, &env, &v))
+            }).collect();
+            v = keep;
+            if v.len() == n {
+                break;
+            }
+        }
+        for (m, it) in items {
+            if let Item::Type(t) = it {
+                if v.iter().any(|i| self.adts[*i].module == *m && self.adts[*i].name == t.name.name) {
+                    let d = Ident { name: "Clone".into(), span: t.name.span };
+                    if let Some(im) = crate::derive::derive(self, t, &d) {
+                        self.collect_impl(*m, &im);
+                    }
+                }
+            }
+        }
     }
 
     fn trait_scope(&self, m: ModId, id: TraitId) -> Scope {
@@ -885,7 +921,7 @@ impl Program {
                         SelfKind::Mut => Ty::rf(true, t.clone()),
                     },
                 )),
-                None => self.err(Diag::error("E0105", d.span, "'self' parametresi yalnızca impl ve trait içindeki metotlarda olabilir")),
+                None => self.err(Diag::error("E0105", d.span, "'self' parametresi yalnızca type, trait ve uygulama içindeki metotlarda olabilir")),
             }
         }
         for p in &d.params {
@@ -896,6 +932,7 @@ impl Program {
             params.push((p.name.name.clone(), t));
         }
         let ret = d.ret.as_ref().map_or(Ty::unit(), |r| self.ty(&sc, r, &mut Self::no_infer));
+        self.lend_params(id, &d, &g, &mut params, &ret);
         let mut from = None;
         if let Some(fs) = &d.from {
             let mut v = vec![];
@@ -947,6 +984,27 @@ impl Program {
         f.is_unsafe |= is_c;
     }
 
+    /// Referans döndüren ama kaynağı yazılmamış fonksiyon: `ilk(l: List[T]) -> &T` parametresini
+    /// `&` yazılmış gibi ödünç alır.
+    fn lend_params(&self, id: FnId, d: &FnDecl, g: &Generics, params: &mut [(Name, Ty)], ret: &Ty) {
+        let f = &self.fns[id];
+        let own = match f.container {
+            Container::None => true,
+            Container::Impl(i) => self.impls[i].trait_ref.is_none(),
+            Container::Trait(_) => false,
+        };
+        let refs = |t: &Ty| self.has_refs(t, &|_| false);
+        if self.strict || d.is_async || !own || d.ext.is_some() || self.modules[f.module].is_std || !refs(ret) || params.iter().any(|p| refs(&p.1)) {
+            return;
+        }
+        let first = params.len() - d.params.len();
+        for (p, a) in params[first..].iter_mut().zip(&d.params) {
+            if !a.mutable && !self.is_copy(&p.1, &g.bounds) {
+                p.1 = Ty::rf(false, p.1.clone());
+            }
+        }
+    }
+
     fn collect_impl(&mut self, m: ModId, d: &ImplDecl) {
         let mut sc0 = Scope { module: m, generics: d.generics.iter().map(|g| g.name.name.clone()).collect(), self_ty: None, assoc: vec![] };
         self.hidden_params(&mut sc0, &d.generics);
@@ -966,7 +1024,7 @@ impl Program {
             if let TyK::Path(p, _) = &t.kind {
                 if p.len() == 1 && &*p[0] == "Send" {
                     if !d.is_unsafe {
-                        self.err(Diag::error("E0107", d.span, "Send'i elle uygulamak 'unsafe impl' gerektirir"));
+                        self.err(Diag::error("E0107", d.span, "Send'i elle uygulamak `unsafe Tip: Send` gerektirir"));
                     }
                     let Some(marker) = self.lang.traits.get("SendMarker").copied() else { return };
                     let id = self.impls.len();
@@ -1029,7 +1087,7 @@ impl Program {
                         }
                         self.adts[*a].drop_impl = Some(id);
                     }
-                    _ => self.err(Diag::error("E0109", d.span, "Drop yalnızca struct ve enum için uygulanabilir")),
+                    _ => self.err(Diag::error("E0109", d.span, "Drop yalnızca `type` ile tanımlanan tiplere uygulanabilir")),
                 }
             }
         }
@@ -1040,7 +1098,7 @@ impl Program {
             }
             self.sig(f, &sc, &g);
             if self.impls[id].methods.insert(md.name.name.clone(), f).is_some() {
-                self.err(Diag::error("E0102", md.span, format!("'{}' metodu bu impl'de iki kez tanımlanmış", md.name.name)));
+                self.err(Diag::error("E0102", md.span, format!("'{}' metodu iki kez tanımlanmış", md.name.name)));
             }
             if trait_ref.is_none() {
                 self.inherent.entry(md.name.name.clone()).or_default().push((id, f));

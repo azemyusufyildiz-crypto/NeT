@@ -1,0 +1,278 @@
+use diag.Span
+use ek.*
+use lexer.Token
+
+// Soyut sözdizimi ağacı.
+
+pub type Ident: Clone
+    pub name: String
+    pub span: Span
+
+Ident: Show
+    show(self, out: ~String) = out.push(.name)
+
+pub type TypeExpr: Clone
+    pub kind: TyK
+    pub span: Span
+
+pub type TyK: Clone
+    /// `a.b.Ad[T, U]`
+    Path(List[String], List[TypeExpr])
+    SelfTy
+    Ref(Bool, Box[TypeExpr])
+    Ptr(Box[TypeExpr])
+    Tuple(List[TypeExpr])
+    Array(Box[TypeExpr], Int)
+    /// `[T]`; yalnızca `&[T]` ve `~[T]` içinde geçerlidir.
+    Slice(Box[TypeExpr])
+    /// `Self.Ad`: ilişkili tip.
+    SelfAssoc(String)
+    /// `Trait[Ad = T]` içindeki bağlama.
+    Bind(Ident, Box[TypeExpr])
+    Fn(List[TypeExpr], Box[TypeExpr])
+    Dyn(Box[TypeExpr])
+    Infer
+
+pub type BoundExpr: Clone
+    Trait(TypeExpr)
+    Fn(once: Bool, params: List[TypeExpr], ret: TypeExpr)
+
+pub type GenericParam: Clone
+    pub name: Ident
+    pub bounds: List[BoundExpr]
+
+pub type BinOp: Copy, Clone, Eq
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    And,
+    Or,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge
+
+    pub is_cmp(move self) -> Bool = self is Eq | Ne | Lt | Le | Gt | Ge
+    pub text(move self) -> String = when self
+        Add -> "+",
+        Sub -> "-",
+        Mul -> "*",
+        Div -> "/",
+        Rem -> "%",
+        And -> "and",
+        Or -> "or",
+        BitAnd -> "&"
+        BitOr -> "|",
+        BitXor -> "^",
+        Shl -> "<<",
+        Shr -> ">>",
+        Eq -> "==",
+        Ne -> "!=",
+        Lt -> "<",
+        Le -> "<="
+        Gt -> ">",
+        Ge -> ">="
+
+pub type UnOp: Copy, Clone, Eq
+    Neg
+    Not
+    BitNot
+
+pub type Expr: Clone
+    pub kind: ExprK
+    pub span: Span
+
+pub type InterpPart: Clone
+    Lit(String)
+    Expr(Expr, String)
+
+pub type ExprK: Clone
+    Int(Buyuk)
+    Float(Float)
+    Str(String)
+    Interp(List[InterpPart])
+    Char(Char)
+    Bool(Bool)
+    String(String)
+    SelfVal
+    /// `List[Int]` ya da `Self` gibi ifade konumunda tip.
+    Type(TypeExpr)
+    Field(Box[Expr], Ident)
+    Index(Box[Expr], Box[Expr])
+    Call(Box[Expr], List[Expr])
+    Macro(Ident, List[List[Token]])
+    Unary(UnOp, Box[Expr])
+    Binary(BinOp, Box[Expr], Box[Expr])
+    Assign(BinOp?, Box[Expr], Box[Expr])
+    Ref(Bool, Box[Expr])
+    Deref(Box[Expr])
+    Cast(Box[Expr], TypeExpr)
+    Range(Box[Expr], Box[Expr], Bool)
+    Try(Box[Expr])
+    Await(Box[Expr])
+    Tuple(List[Expr])
+    List(List[Expr])
+    Repeat(Box[Expr], Int)
+    Struct(TypeExpr, List[(Ident, Expr)], Option[Box[Expr]])
+    If(Box[Expr], Box[Expr], Option[Box[Expr]])
+    IfLet(Pat, Box[Expr], Box[Expr], Option[Box[Expr]])
+    While(Box[Expr], Box[Expr])
+    WhileLet(Pat, Box[Expr], Box[Expr])
+    Loop(Box[Expr])
+    For(Pat, Box[Expr], Box[Expr])
+    Match(Box[Expr], List[Arm])
+    Block(Block)
+    Unsafe(Block)
+    Closure(mv: Bool, params: List[(Pat, TypeExpr?)], ret: TypeExpr?, body: Box[Expr])
+    Return(Option[Box[Expr]])
+    Break(Option[Box[Expr]])
+    Continue
+    Error
+
+pub type Arm: Clone
+    pub pat: Pat
+    pub guard: Expr?
+    pub body: Expr
+
+pub type Block: Clone
+    pub stmts: List[Stmt]
+    pub tail: Option[Box[Expr]]
+    pub span: Span
+
+pub type Stmt: Clone
+    Let(pat: Pat, mutable: Bool, ty: TypeExpr?, init: Expr, els: Expr?, span: Span)
+    Expr(Expr)
+
+pub type Pat: Clone
+    pub kind: PatK
+    pub span: Span
+
+pub type PatK: Clone
+    Wild
+    /// Bağlama; bool: `var` ile değiştirilebilir.
+    Bind(String, Bool)
+    Int(Buyuk)
+    Float(Float)
+    Str(String)
+    Char(Char)
+    Bool(Bool)
+    Range(Buyuk, Buyuk, Bool, Bool)
+    /// `Yol(alt, ...)`; parantezsizse None.
+    Variant(List[String], Option[List[Pat]])
+    Struct(List[String], List[(Ident, Pat)], Bool)
+    Tuple(List[Pat])
+    Or(List[Pat])
+    /// `Ad(a, ..)`: varyantın kalan alanları.
+    Rest
+
+pub type SelfKind: Copy, Clone, Eq
+    Value
+    Ref
+    Mut
+
+pub type Param: Clone
+    pub name: Ident
+    pub mutable: Bool
+    pub ty: TypeExpr
+
+pub type FnDecl: Clone
+    pub name: Ident
+    pub is_pub: Bool
+    pub attrs: List[String]
+    pub is_async: Bool
+    pub is_unsafe: Bool
+    /// `extern "C"` ya da `extern "intrinsic"`.
+    pub ext: String?
+    pub generics: List[GenericParam]
+    pub self_kind: SelfKind?
+    pub self_mutable: Bool
+    pub params: List[Param]
+    pub ret: TypeExpr?
+    pub from: Option[List[Ident]]
+    pub body: Block?
+    pub doc: String
+    pub span: Span
+
+pub type FieldDecl: Clone
+    pub name: Ident
+    pub ty: TypeExpr
+    pub is_pub: Bool
+
+pub type TypeDecl: Clone
+    pub name: Ident
+    pub is_pub: Bool
+    pub is_enum: Bool
+    pub generics: List[GenericParam]
+    pub derives: List[Ident]
+    /// Struct için tek "varyant".
+    pub variants: List[(Ident, List[FieldDecl])]
+    pub doc: String
+
+pub type TraitDecl: Clone
+    pub name: Ident
+    pub is_pub: Bool
+    pub generics: List[GenericParam]
+    pub supers: List[TypeExpr]
+    /// `type Ad: Sınır` bildirimleri.
+    pub assoc: List[GenericParam]
+    pub methods: List[Shared[FnDecl]]
+    pub doc: String
+
+pub type ImplDecl: Clone
+    pub is_unsafe: Bool
+    pub generics: List[GenericParam]
+    pub trait_: TypeExpr?
+    pub self_ty: TypeExpr
+    /// `type Ad = T` tanımları.
+    pub assoc: List[(Ident, TypeExpr)]
+    pub methods: List[Shared[FnDecl]]
+    pub span: Span
+
+pub type UseKind: Clone
+    /// `use a.b` / `use a.b as c`
+    Single(Ident?)
+    /// `use a.{x, y}`
+    Items(List[Ident])
+    Glob
+
+pub type UseDecl: Clone
+    pub path: List[Ident]
+    pub kind: UseKind
+    pub is_pub: Bool
+    pub span: Span
+
+pub type ConstDecl: Clone
+    pub name: Ident
+    pub is_pub: Bool
+    pub ty: TypeExpr?
+    pub value: Expr
+
+pub type MacroDecl: Clone
+    pub name: Ident
+    pub is_pub: Bool
+    pub params: List[String]
+    pub variadic: Bool
+    pub body: List[Token]
+
+pub type TestDecl: Clone
+    pub name: String
+    pub decl: Shared[FnDecl]
+
+pub type Item: Clone
+    Fn(Shared[FnDecl])
+    Type(Shared[TypeDecl])
+    Trait(Shared[TraitDecl])
+    Impl(Shared[ImplDecl])
+    Use(Shared[UseDecl])
+    Const(Shared[ConstDecl])
+    Macro(Shared[MacroDecl])
+    Test(Shared[TestDecl])

@@ -1,0 +1,95 @@
+use ek.*
+
+// Kaynak konumları ve hata mesajları (Error Handler).
+
+pub type Span: Copy, Clone, Eq, Hash, Default
+    pub file: Int
+    pub lo: Int
+    pub hi: Int
+
+    pub to(move self, o: Span) -> Span
+        if .file != o.file or o.hi < .lo: return self
+        Span(file: .file, lo: .lo, hi: o.hi.max(.hi))
+
+pub type Level: Copy, Clone, Eq
+    Error
+    Warning
+
+pub type Diag: Clone
+    pub level: Level
+    pub code: String
+    pub msg: String
+    pub span: Span
+    /// İkincil konumlar: "burada taşındı" gibi.
+    pub labels: List[(Span, String)]
+    pub help: String?
+
+    pub error(code: String, span: Span, msg: String) -> Diag
+        Diag(level: Level.Error, code:, msg: msg, span:, labels: [], help: None)
+    pub warning(code: String, span: Span, msg: String) -> Diag
+        Diag(level: Level.Warning, ..Diag.error(code, span, msg))
+    pub label(var self, span: Span, msg: String) -> Diag
+        .labels.push((span, msg))
+        self
+    pub help(var self, h: String) -> Diag
+        .help = Some(h)
+        self
+
+pub type SourceFile
+    pub path: String
+    pub text: String
+    pub lines: List[Int]
+
+pub type SourceMap: Default
+    pub files: List[SourceFile]
+
+    pub add(~self, path, text: String) -> Int
+        var lines = [0]
+        lines.extend(text.bytes().iter().enumerate().filter(x => *x.1 == 10).map(x => x.0 + 1))
+        .files.push(SourceFile(path:, text:, lines:))
+        .files.len() - 1
+    /// 1 tabanlı satır ve sütun (sütun karakter cinsinden).
+    pub line_col(self, file, off: Int) -> (Int, Int)
+        f := &.files[file]
+        // `off`tan büyük olmayan son satır başı (ikili arama).
+        var (line, var ust) = (0, f.lines.len())
+        while line + 1 < ust
+            orta := (line + ust) / 2
+            if f.lines[orta] <= off: line = orta else ust = orta
+        start := f.lines[line]
+        // Çok baytlı karakterin devam baytları sütun sayılmaz.
+        col := (start..off.min(f.text.len())).filter(i => f.text.byte_at(*i).unwrap() as Int & 192 != 128).count()
+        (line + 1, col + 1)
+    pub loc(self, s: Span) -> String
+        (l, c) := .line_col(s.file, s.lo)
+        "{.files[s.file].path}:{l}:{c}"
+    line_text(self, file, line: Int) -> StringView
+        f := &.files[file]
+        s := f.lines[line - 1]
+        e := f.lines.get(line).map_or(f.text.len(), x => *x)
+        f.text[s..e].line_views().next().unwrap_or(f.text[s..s])
+
+    pub render(self, d: &Diag, color: Bool) -> String
+        c := (code: &String) => if color: "\e[{code}m" else ""
+        (red, blue, bold, reset) := (c(if d.level == Level.Error: "1;31" else "1;33"), c("1;34"), c("1"), c("0"))
+        var o = ""
+        kind := if d.level == Level.Error: "hata" else "uyarı"
+        o.push("{red}{kind}[{d.code}]{reset}{bold}: {d.msg}{reset}\n")
+        o.push("  {blue}-->{reset} {.loc(d.span)}\n")
+        .snippet(~o, d.span, "", "^", &red, &blue, &reset)
+        for (s, m) in &d.labels
+            if s.file != d.span.file: o.push("  {blue}-->{reset} {.loc(*s)}\n")
+            .snippet(~o, *s, m, "-", &blue, &blue, &reset)
+        if Some(h) := &d.help
+            o.push("  {blue}={reset} {bold}yardım{reset}: {h}\n")
+        o
+
+    snippet(self, o: ~String, s: Span, msg, mark, col, blue, reset: &String)
+        (l, c) := .line_col(s.file, s.lo)
+        (l2, c2) := .line_col(s.file, s.hi)
+        text := .line_text(s.file, l)
+        n := if l2 == l: c2.eksi(c).max(1) else text.char_count().eksi(c - 1).max(1)
+        pad: String = text.chars().take(c - 1).map(ch => if ch == '\t': "\t" else " ").join("")
+        o.push("{blue}{l:>4} |{reset} {text}\n")
+        marks := mark.repeat(n)
+        o.push("     {blue}|{reset} {pad}{col}{marks} {msg}{reset}\n")

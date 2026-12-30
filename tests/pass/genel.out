@@ -1,4 +1,4 @@
-Point { x: 3, y: -4 }
+Point(x: 3, y: -4)
 true
 Circle(1.5) alan=7.06 14.129999999999999
 Rect(2.0, 3.5) alan=7.00 14.0

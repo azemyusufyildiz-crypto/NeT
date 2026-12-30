@@ -1,0 +1,1354 @@
+use ast.*
+use ek.*
+use diag.(Diag, Span)
+use lexer.*
+use std.mem
+
+// Özyinelemeli inişli parser. Hata sonrası öğe/deyim düzeyinde toparlanır,
+// böylece tek seferde birden çok hata raporlanabilir.
+//
+// Bloklar girintiyle belirlenir. Kural tektir: bir satır, içinde bulunduğu bloğun
+// girintisinden (`indent`) daha içerideyse öncekinin devamı ya da yeni bir bloktur.
+
+pub type Parser
+    toks: List[Token]
+    i: Int
+    pub errors: List[Diag]
+    /// `if x` gibi başlıklarda satır sonu ifadeyi her zaman bitirir.
+    head: Bool
+    /// Parantez içindeyken satır sonları anlamsızdır.
+    paren: Int
+    /// İçinde bulunulan bloğun girintisi.
+    indent: Int
+    /// Tek satırlık `if a: ...` gövdesindeyken alt satırdaki `else` dıştakine aittir.
+    no_else: Bool
+    comments: List[(Int, Int, String)]
+    depth: Int
+
+pub parse_file(lexed: &Lexed) -> (List[Item], List[Diag])
+    var p = Parser.new(lexed.tokens.clone())
+    p.comments = lexed
+        .comments
+        .iter()
+        .filter(c => c.text.starts_with("///"))
+        .map(c => (c.span.lo, c.span.hi, c.text[3..c.text.len()].trim()))
+        .collect()
+    var items: List[Item] = []
+    if not p.at_eof(): p.layout(false, p => p.item(~items))
+    while not p.at_eof()
+        // Fazladan kapanış parantezi ya da ilk satırdan daha soldaki bir satır.
+        if p.tok().nl and not p.closer()
+            p.layout(false, p => p.item(~items))
+        else
+            p.expected("satır sonu")
+            p.i += 1
+            p.sync()
+    (items, p.errors)
+
+/// İçinde ifade olmayan metin sabiti.
+duz_metin(p: &[StrPart]) -> String? = when p.first()
+    None -> Some("")
+    Some(StrPart.Lit(s)) if p.len() == 1 -> Some(s.clone())
+    _ -> None
+
+upper(n: &String) -> Bool = n.first_char().is_some_and(c => c.is_upper())
+
+Parser
+    pub new(toks: List[Token]) -> Parser
+        Parser(toks:, i: 0, errors: [], head: false, paren: 0, indent: 0, no_else: false, comments: [], depth: 0)
+    tok(self) -> &Token = .at(0)
+    at(self, n: Int) -> &Token = &.toks[(.i + n).min(.toks.len() - 1)]
+    at_eof(self) -> Bool = .tok().t == T.Eof
+    is(self, s: &String) -> Bool = .is_at(0, s)
+    is_at(self, n: Int, s: &String) -> Bool = (when .at(n).t: T.Sym(x) if x == s -> true, _ -> false)
+    ident_at(self, n: Int) -> Bool = .at(n).t is T.Ident(_)
+    is_word(self, w: &String) -> Bool = (when &.tok().t: T.Ident(x) if x == w -> true, _ -> false)
+    eat(~self, s: &String) -> Bool
+        r := .is(s)
+        if r: .i += 1
+        r
+    span(self) -> Span = .tok().span
+    prev(self) -> Span = .toks[.i.eksi(1)].span
+    found(self) -> String = when &.tok().t
+        T.Ident(n) -> "'{n}'"
+        T.Int(n) -> "'{n}'"
+        T.Float(n) -> "'{n}'"
+        T.Str(_) -> "metin"
+        T.Char(_) -> "karakter"
+        T.Sym(s) -> "'{s}'"
+        T.Eof -> "dosya sonu"
+    expected(~self, what: &String) = .expected_or(what, .tok().nl and not .at_eof() and .paren == 0)
+    /// `nl`: beklenen şey önceki satırın sonunda eksik.
+    expected_or(~self, what: &String, nl: Bool)
+        m := "{what} bekleniyordu, {(if nl: "satır sonu" else .found())} bulundu"
+        var d = Diag.error("E0002", .span(), m)
+        if .is("\{") or .is("\}")
+            d = d.help("süslü parantez yoktur: bloklar girintiyle, struct değerleri `Ad(alan: değer)` ile yazılır")
+        else if Some(h) := .eski(0)
+            d = d.help(h)
+        else if Some(h) := .eski(1)
+            d = d.help(h)
+        .errors.push(d)
+    /// `n` önceki token eski sözdiziminden mi?
+    eski(self, n: Int) -> String? = when &.toks[.i.eksi(n)].t
+        T.Ident(w) -> old_word(w)
+        _ -> None
+    expect(~self, s: String) -> Result[(), ()]
+        if .eat(s): return Ok(())
+        .expected(&"'{s}'")
+        Err(())
+    ident(~self) -> Result[Ident, ()]
+        if T.Ident(n) := &.tok().t
+            r := Ident(name: n.clone(), span: .span())
+            .i += 1
+            return Ok(r)
+        .expected("isim")
+        Err(())
+
+    // ---------------------------------------------------------------- yerleşim
+
+    /// Sıradaki satır daha içeride mi, yani yeni bir blok mu açıyor?
+    opens_block(self) -> Bool = .tok().nl and .tok().col > .indent
+    /// Sıradaki token ifadeyi sürdürebilir mi?
+    cont(self) -> Bool = not .tok().nl or .paren > 0 or (not .head and .tok().col > .indent)
+    /// Açılmış bir paranteze ait olup bloğu bitiren token.
+    closer(self) -> Bool = .is(")") or .is("]") or .is(",")
+    /// Hatadan sonra bloğun bir sonraki satırına atlar.
+    sync(~self)
+        while not .at_eof() and not (.tok().nl and .tok().col <= .indent and not .closer()): .i += 1
+    /// Aynı girintideki satırları `f` ile ayrıştırır. `commas`: satır içinde virgülle de ayrılabilir.
+    layout[F: Fn(~Self) -> Result[(), ()]](~self, commas: Bool, var f: F)
+        (indent, paren, head, no_else) := (.indent, .paren, .head, .no_else)
+        col := .tok().col
+        loop
+            .indent = col
+            .paren = 0
+            .head = false
+            .no_else = false
+            start := .i
+            iyi := f(self).is_ok()
+            .indent = col
+            .paren = 0
+            .head = false
+            comma := iyi and commas and .eat(",")
+            if not iyi or not (comma or .tok().nl or .closer())
+                if iyi: .expected("yeni satır")
+                .i += (.i == start) as Int
+                .sync()
+            if .at_eof() or .closer() or (.tok().nl and .tok().col < col): break
+            if .tok().nl and .tok().col > col
+                s := .span()
+                .errors.push(Diag.error("E0002", s, "beklenmeyen girinti").help("aynı bloğun satırları aynı hizada başlamalı"))
+                .sync()
+                if .at_eof() or .tok().col < col: break
+        .indent = indent
+        .paren = paren
+        .head = head
+        .no_else = no_else
+    /// Virgülle (parantez içinde) ayrılmış liste; kapanışı tüketir.
+    list[X, F: Fn(~Self) -> Result[X, ()]](~self, close: String, var f: F) -> Result[List[X], ()]
+        (head, paren, no_else) := (.head, .paren, .no_else)
+        .head = false
+        .paren = 1
+        .no_else = false
+        var v = []
+        r := loop
+            if .eat(close): break Ok(v)
+            when f(self)
+                Ok(x) -> v.push(x)
+                Err(()) -> break Err(())
+            if not .is(close) and not .eat(",")
+                .expected(&"',' veya '{close}'")
+                break Err(())
+        .head = head
+        .paren = paren
+        .no_else = no_else
+        r
+
+    // ---------------------------------------------------------------- öğeler
+
+    doc_before(self, lo: Int) -> String
+        // Öğenin hemen üstündeki ardışık `///` satırları.
+        prev_end := if .i == 0: 0 else .toks[.i - 1].span.hi
+        .comments.iter().filter(c => c.0 >= prev_end and c.1 <= lo).map(c => c.2.clone()).collect().join("\n")
+
+    item(~self, out: ~List[Item]) -> Result[(), ()]
+        doc := .doc_before(.span().lo)
+        if .is("@") or .is_fn_start()
+            out.push(Item.Fn(Shared.new(.fn_decl(doc)?)))
+            return Ok(())
+        start := .span()
+        if .is_impl_start()
+            out.push(.impl_decl()?)
+            return Ok(())
+        is_pub := .eat("pub")
+        if .is_word("type"): return .type_decl(is_pub, doc, out)
+        it := if .eat("use")
+            .use_decl(start, is_pub)?
+        else if .eat("trait")
+            name := .ident()?
+            generics := .generics()?
+            var supers = []
+            if .eat(":")
+                loop
+                    supers.push(.ty()?)
+                    if not .eat("+"): break
+            var assoc = []
+            methods := .members(p =>
+                name := p.ident()?
+                bounds := if p.eat(":"): p.bound_list()? else []
+                assoc.push(GenericParam(name:, bounds:))
+                Ok(()))
+            Item.Trait(Shared.new(TraitDecl(name:, is_pub:, generics:, supers:, assoc:, methods:, doc:)))
+        else if .eat("const")
+            name := .ident()?
+            ty := if .eat(":"): Some(.ty()?) else None
+            .expect("=")?
+            value := .expr()?
+            Item.Const(Shared.new(ConstDecl(name:, is_pub:, ty:, value:)))
+        else if .eat("macro")
+            .macro_decl(is_pub)?
+        else if .eat("test")
+            nspan := .span()
+            name := when &.tok().t
+                T.Str(p) -> duz_metin(p).unwrap_or("adsız")
+                _ ->
+                    .expected("test adı (metin)")
+                    return Err(())
+            .i += 1
+            body := .body(":")?
+            id := Ident(name: "test {name}", span: nspan)
+            decl := Shared.new(FnDecl(
+                name: id, is_pub: false, attrs: [], is_async: false, is_unsafe: false, ext: None, generics: [],
+                self_kind: None, self_mutable: false, params: [], ret: None, from: None, body: Some(body), doc: "",
+                span: nspan
+            ))
+            Item.Test(Shared.new(TestDecl(name:, decl:)))
+        else
+            .expected_or("tanım (fonksiyon, type, trait, use, const, macro, test)", false)
+            return Err(())
+        out.push(it)
+        Ok(())
+
+    macro_decl(~self, is_pub: Bool) -> Result[Item, ()]
+        name := .ident()?
+        .expect("(")?
+        var variadic = false
+        params := .list(")", p =>
+            n := p.ident()?.name
+            if p.eat("...")
+                variadic = true
+            else if variadic
+                p.expected("')' (değişken sayıda parametre sonda olmalı)")
+                return Err(())
+            Ok(n))?
+        inline := not .opens_block()
+        if inline: .expect("=")?
+        // Gövde token olarak saklanır; çağrıldığı yerde ayrıştırılır.
+        s := .i
+        var d = 0
+        while not .at_eof() and (d > 0 or not .tok().nl or .tok().col > .indent)
+            when .tok().t
+                T.Sym("(" | "[") -> d += 1
+                T.Sym(")" | "]") -> d -= 1
+                _ -> ()
+            .i += 1
+        var body = .toks[s..self.i].to_list()
+        if body.is_empty()
+            .expected("makro gövdesi")
+            return Err(())
+        if inline: body[0].col = .indent + 1
+        body[0].nl = true
+        Ok(Item.Macro(Shared.new(MacroDecl(name:, is_pub:, params:, variadic:, body:))))
+
+    /// `ad(` ya da `ad[`; fonksiyon adları küçük harfle başlar.
+    is_fn_start(self) -> Bool
+        var n = 0
+        var ext = false
+        while T.Sym(s) := &.at(n).t
+            when *s
+                "pub" | "async" | "unsafe" -> n += 1
+                "extern" ->
+                    ext = true
+                    n += 1 + (.at(n + 1).t is T.Str(_)) as Int
+                _ -> return false
+        ad := (when &.at(n).t: T.Ident(x) -> ext or not upper(x), _ -> false)
+        ad and (.is_at(n + 1, "(") or .is_at(n + 1, "["))
+
+    /// Tiple başlayan öğe: `Nokta: Show`, `[T] Kutu[T]`.
+    is_impl_start(self) -> Bool
+        n := .is("unsafe") as Int
+        when &.at(n).t
+            T.Ident(x) -> upper(x) or .is_at(n + 1, ".")
+            T.Sym(s) -> ["[", "&", "~", "*", "(", "dyn"].contains(s)
+            _ -> false
+
+    impl_decl(~self) -> Result[Item, ()]
+        start := .span()
+        is_unsafe := .eat("unsafe")
+        generics := .generics()?
+        self_ty := .ty()?
+        trait_ := if .eat(":"): Some(.ty()?) else None
+        span := start.to(.prev())
+        var assoc = []
+        methods := .members(p =>
+            name := p.ident()?
+            p.expect("=")?
+            assoc.push((name, p.ty()?))
+            Ok(()))
+        Ok(Item.Impl(Shared.new(ImplDecl(is_unsafe:, generics:, trait_:, self_ty:, assoc:, methods:, span:))))
+
+    skip_balanced(~self) -> Result[(), ()]
+        var d = 0
+        loop
+            when .tok().t
+                T.Sym("(" | "[") -> d += 1
+                T.Sym(")" | "]") -> d -= 1
+                T.Eof ->
+                    .expected("kapanış parantezi")
+                    return Err(())
+                _ -> ()
+            .i += 1
+            if d == 0: return Ok(())
+
+    use_decl(~self, start: Span, is_pub: Bool) -> Result[Item, ()]
+        var path = [.ident()?]
+        var kind = UseKind.Single(None)
+        while .eat(".")
+            if .eat("(")
+                kind = UseKind.Items(.list(")", p => p.ident())?)
+                break
+            if .eat("*")
+                kind = UseKind.Glob
+                break
+            path.push(.ident()?)
+        if kind is UseKind.Single(_) and .eat("as"): kind = UseKind.Single(Some(.ident()?))
+        Ok(Item.Use(Shared.new(UseDecl(path:, kind:, is_pub:, span: start.to(.prev())))))
+
+    /// `n`. tokendan başlayan `x, y: Int` biçiminde ad listesi mi? (Tipler büyük harfle başlar.)
+    names_ahead(self, var n: Int) -> Bool
+        loop
+            n += (.is_at(n, "pub") or .is_at(n, "var")) as Int
+            kucuk := (when &.at(n).t: T.Ident(x) -> not upper(x), _ -> false)
+            if not kucuk: return false
+            if .is_at(n + 1, ":"): return true
+            if not .is_at(n + 1, ","): return false
+            n += 2
+
+    /// `[pub] ad {, [pub] ad} : T`
+    field_group(~self, all_pub: Bool, out: ~List[FieldDecl]) -> Result[(), ()]
+        var names = []
+        loop
+            is_pub := .eat("pub") or all_pub
+            names.push((.ident()?, is_pub))
+            if not .eat(","): break
+        .expect(":")?
+        ty := .ty()?
+        for (name, is_pub) in names.into_iter(): out.push(FieldDecl(name:, ty: ty.clone(), is_pub:))
+        Ok(())
+
+    variant(~self) -> Result[(Ident, List[FieldDecl]), ()]
+        n := .ident()?
+        var fs: List[FieldDecl] = []
+        if .is("(") and not .tok().nl
+            .i += 1
+            .list(")", p =>
+                if p.names_ahead(0): return p.field_group(true, ~fs)
+                name := Ident(name: fs.len().to_string(), span: p.span())
+                fs.push(FieldDecl(name:, ty: p.ty()?, is_pub: true))
+                Ok(()))?
+        Ok((n, fs))
+
+    type_decl(~self, is_pub: Bool, doc: String, out: ~List[Item]) -> Result[(), ()]
+        .i += 1
+        name := .ident()?
+        generics := .generics()?
+        var derives = []
+        var fields: List[FieldDecl] = []
+        var variants: List[(Ident, List[FieldDecl])] = []
+        var methods = []
+        if .eat("("): .list(")", p => p.field_group(false, ~fields))?
+        if .eat(":")
+            loop
+                derives.push(.ident()?)
+                if not .eat(","): break
+        if .eat("=")
+            loop
+                variants.push(.variant()?)
+                if not (.cont() and .eat("|")): break
+        if .opens_block()
+            .layout(true, p =>
+                varyant := (when &p.tok().t: T.Ident(x) -> upper(x) and not p.is_at(1, ":"), _ -> false)
+                if p.is("@") or p.is_fn_start()
+                    doc := p.doc_before(p.span().lo)
+                    methods.push(Shared.new(p.fn_decl(doc)?))
+                else if varyant
+                    variants.push(p.variant()?)
+                else if p.is("pub") or p.ident_at(0)
+                    p.field_group(false, ~fields)?
+                else
+                    p.expected_or("alan, varyant ya da metot", false)
+                    return Err(())
+                Ok(()))
+        is_enum := not variants.is_empty()
+        if is_enum and not fields.is_empty()
+            .errors.push(Diag.error("E0002", name.span, "'{name}' hem alan hem varyant içeriyor").help("ortak alanları ayrı bir tipe koyun"))
+        if not is_enum: variants.push((name.clone(), fields))
+        span := name.span
+        args := generics.iter().map(g => ad_tipi(&g.name, [])).collect()
+        self_ty := ad_tipi(&name, args)
+        out.push(Item.Type(Shared.new(TypeDecl(name:, is_pub:, is_enum:, generics: generics.clone(), derives:, variants:, doc:))))
+        if not methods.is_empty()
+            out.push(Item.Impl(Shared.new(ImplDecl(is_unsafe: false, generics:, trait_: None, self_ty:, assoc: [], methods:, span:))))
+        Ok(())
+
+    /// Trait ya da uygulama gövdesi: metotlar ve `type` öğeleri (`ty` ile ayrıştırılır).
+    members[F: Fn(~Self) -> Result[(), ()]](~self, var ty: F) -> List[Shared[FnDecl]]
+        var v = []
+        if .opens_block()
+            .layout(false, p =>
+                if p.is_word("type") and p.ident_at(1)
+                    p.i += 1
+                    return ty(p)
+                if not p.is("@") and not p.is_fn_start()
+                    p.expected_or("metot ya da 'type'", false)
+                    return Err(())
+                doc := p.doc_before(p.span().lo)
+                v.push(Shared.new(p.fn_decl(doc)?))
+                Ok(()))
+        v
+
+    generics(~self) -> Result[List[GenericParam], ()]
+        if not .eat("["): return Ok([])
+        .list("]", p =>
+            name := p.ident()?
+            bounds := if p.eat(":"): p.bound_list()? else []
+            Ok(GenericParam(name:, bounds:)))
+
+    bound_list(~self) -> Result[List[BoundExpr], ()]
+        var v = [.bound()?]
+        while .eat("+"): v.push(.bound()?)
+        Ok(v)
+
+    bound(~self) -> Result[BoundExpr, ()]
+        for (w, once) in [("Fn", false), ("FnOnce", true)]
+            if .is_word(w) and .is_at(1, "(")
+                .i += 2
+                params := .list(")", p => p.ty())?
+                ret := .fn_ret()?
+                return Ok(BoundExpr.Fn(once, params, ret))
+        Ok(BoundExpr.Trait(.ty()?))
+
+    fn_ret(~self) -> Result[TypeExpr, ()]
+        if .eat("->"): return .ty()
+        Ok(TypeExpr(kind: TyK.Tuple([]), span: .prev()))
+
+    fn_decl(~self, doc: String) -> Result[FnDecl, ()]
+        var attrs = []
+        while .eat("@"): attrs.push(.ident()?.name)
+        is_pub := .eat("pub")
+        is_unsafe := .eat("unsafe")
+        is_async := .eat("async")
+        var ext = None
+        if .eat("extern")
+            ext = Some("C")
+            if T.Str(p) := &.tok().t
+                if Some(s) := duz_metin(p): ext = Some(s)
+                .i += 1
+        name := .ident()?
+        generics := .generics()?
+        .expect("(")?
+        (var self_kind, var self_mutable) := (None, false)
+        var first = true
+        var params: List[Param] = []
+        .list(")", p =>
+            if mem.take(~first)
+                two := p.is_at(1, "self")
+                self_kind = if p.is("self")
+                    Some(SelfKind.Ref)
+                else if two and p.is("~")
+                    Some(SelfKind.Mut)
+                else if two and (p.is("move") or p.is("var"))
+                    self_mutable = p.is("var")
+                    Some(SelfKind.Value)
+                else
+                    None
+                if self_kind.is_some()
+                    p.i += 1 + two as Int
+                    return Ok(())
+            // `a, b: Int`: tip, kendinden önceki tipsiz adlara da geçerlidir.
+            var names = []
+            loop
+                mutable := p.eat("var")
+                names.push((p.ident()?, mutable))
+                if not (p.is(",") and p.names_ahead(1)): break
+                p.i += 1
+            p.expect(":")?
+            ty := p.ty()?
+            for (name, mutable) in names.into_iter(): params.push(Param(name:, mutable:, ty: ty.clone()))
+            Ok(()))?
+        ret := if .cont() and .eat("->"): Some(.ty()?) else None
+        var from = None
+        if .is_word("from") and not .tok().nl
+            .i += 1
+            var v = []
+            loop
+                s := .span()
+                if .eat("self")
+                    v.push(Ident(name: "self", span: s))
+                else if .eat("Self")
+                    v.push(Ident(name: "Self", span: s))
+                else
+                    v.push(.ident()?)
+                if not .eat(","): break
+            from = Some(v)
+        body := if .opens_block() or .is("=")
+            Some(.body("=")?)
+        else if .tok().nl or .at_eof()
+            None
+        else
+            .expected("'=' veya girintili gövde")
+            return Err(())
+        Ok(FnDecl(
+            span: name.span, name:, is_pub:, attrs:, is_async:, is_unsafe:, ext:, generics:, self_kind:, self_mutable:,
+            params:, ret:, from:, body:, doc:
+        ))
+
+    // ---------------------------------------------------------------- tipler
+
+    pub ty(~self) -> Result[TypeExpr, ()]
+        lo := .span()
+        kind := if .eat("&")
+            TyK.Ref(false, Box.new(.ty()?))
+        else if .eat("~")
+            TyK.Ref(true, Box.new(.ty()?))
+        else if .eat("*")
+            TyK.Ptr(Box.new(.ty()?))
+        else if .eat("Self")
+            if .is(".") and not .tok().nl and .ident_at(1)
+                .i += 1
+                TyK.SelfAssoc(.ident()?.name)
+            else
+                TyK.SelfTy
+        else if .eat("dyn")
+            TyK.Dyn(Box.new(.path_ty()?))
+        else if .eat("(")
+            var v = .list(")", p => p.ty())?
+            if v.len() == 1
+                v.pop().unwrap().kind
+            else
+                TyK.Tuple(v)
+        else if .eat("[")
+            t := .ty()?
+            if .eat("]")
+                return Ok(TypeExpr(kind: TyK.Slice(Box.new(t)), span: lo.to(.prev())))
+            .expect(";")?
+            n := when .tok().t
+                T.Int(n) -> n.to_int()
+                _ ->
+                    .expected("dizi uzunluğu (tamsayı)")
+                    return Err(())
+            .i += 1
+            .expect("]")?
+            TyK.Array(Box.new(t), n)
+        else if .is_word("Fn") and .is_at(1, "(")
+            .i += 2
+            ps := .list(")", p => p.ty())?
+            r := .fn_ret()?
+            TyK.Fn(ps, Box.new(r))
+        else if .is_word("_")
+            .i += 1
+            TyK.Infer
+        else
+            .path_ty()?.kind
+        var t = TypeExpr(kind:, span: lo.to(.prev()))
+        loop
+            w := if .is("?")
+                "Option"
+            else if .is("!")
+                "Result"
+            else
+                return Ok(t)
+            .i += 1
+            span := lo.to(.prev())
+            var args = [t]
+            if w == "Result"
+                args.push(TypeExpr(kind: TyK.Path(["Error"], []), span:))
+            t = TypeExpr(kind: TyK.Path([w], args), span:)
+
+    path_ty(~self) -> Result[TypeExpr, ()]
+        lo := .span()
+        var path = [when &.tok().t
+            T.Ident(_) -> .ident()?.name
+            _ ->
+                .expected("tip")
+                return Err(())]
+        while .is(".") and not .tok().nl and .ident_at(1)
+            .i += 1
+            path.push(.ident()?.name)
+        args := if .is("[") and not .tok().nl
+            .i += 1
+            .list("]", p =>
+                if p.tok().t is T.Ident(_) and p.is_at(1, "=")
+                    n := p.ident()?
+                    p.i += 1
+                    t := p.ty()?
+                    span := n.span.to(p.prev())
+                    return Ok(TypeExpr(kind: TyK.Bind(n, Box.new(t)), span:))
+                p.ty())?
+        else
+            []
+        Ok(TypeExpr(kind: TyK.Path(path, args), span: lo.to(.prev())))
+
+    // ---------------------------------------------------------------- deyimler
+
+    /// Girintili blok; sıradaki satır daha içeride olmalı.
+    pub block(~self) -> Block
+        lo := .span()
+        var stmts = []
+        var ok = false
+        .layout(false, p =>
+            ok = false
+            stmts.push(p.stmt()?)
+            ok = true
+            Ok(()))
+        .finish_block(stmts, ok, lo)
+
+    finish_block(self, var stmts: List[Stmt], ok: Bool, lo: Span) -> Block
+        var tail = None
+        if ok and stmts.last() is Some(Stmt.Expr(_))
+            if Some(Stmt.Expr(e)) := stmts.pop()
+                // `()` boş bloktur.
+                bos := (when &e.kind: ExprK.Tuple(v) -> v.is_empty(), _ -> false)
+                if not bos: tail = Some(Box.new(e))
+        Block(stmts:, tail:, span: lo.to(.prev()))
+
+    /// Gövde: alt satırda girintili blok ya da `sep`ten sonra aynı satırda tek deyim.
+    body(~self, sep: String) -> Result[Block, ()]
+        if .opens_block(): return Ok(.block())
+        if (.tok().nl and .paren == 0) or (not sep.is_empty() and not .eat(sep))
+            .expected(&if sep.is_empty(): "girintili blok" else "'{sep}' veya girintili blok")
+            return Err(())
+        if .opens_block(): return Ok(.block())
+        lo := .span()
+        s := .stmt()?
+        Ok(.finish_block([s], true, lo))
+    body_expr(~self, sep: String) -> Result[Expr, ()]
+        b := .body(sep)?
+        Ok(Expr(span: b.span, kind: ExprK.Block(b)))
+    /// Kapanış ve `when` dalı gövdesi: ifade ya da girintili blok.
+    arrow_body(~self) -> Result[Expr, ()]
+        if .let_ahead(false): return .body_expr("")
+        if not .opens_block(): return .expr()
+        b := .block()
+        Ok(Expr(span: b.span, kind: ExprK.Block(b)))
+
+    /// Sırada `desen :=` (ya da `typed` ise `desen : T`) var mı?
+    let_ahead(self, typed: Bool) -> Bool
+        var n = 0
+        loop
+            if n > 0 and .at(n).nl: return false
+            when .at(n).t
+                T.Ident(_) | T.Int(_) | T.Char(_) | T.Str(_) | T.Float(_) -> ()
+                T.Sym("." | "|" | "-" | ".." | "..=" | "true" | "false" | "var") -> ()
+                T.Sym("(") -> when .close_at(n)
+                    Some(m) -> n = m
+                    None -> return false
+                T.Sym(":=") -> return true
+                T.Sym(":") -> return typed and n > 0
+                _ -> return false
+            n += 1
+    /// `n`. tokendaki `(` parantezinin kapanışı.
+    close_at(self, var n: Int) -> Int?
+        var d = 0
+        loop
+            when .at(n).t
+                T.Sym("(" | "[") -> d += 1
+                T.Sym(")" | "]") -> d -= 1
+                T.Eof -> return None
+                _ -> ()
+            if d == 0: return Some(n)
+            n += 1
+
+    stmt(~self) -> Result[Stmt, ()]
+        lo := .span()
+        mutable := .is("var")
+        if mutable or .let_ahead(true)
+            .i += mutable as Int
+            pat := .pat_single()?
+            ty := if .eat(":"): Some(.ty()?) else None
+            .expect(if mutable or ty.is_some(): "=" else ":=")?
+            init := .expr()?
+            els := if .cont() and .eat("else"): Some(.body_expr("")?) else None
+            return Ok(Stmt.Let(pat, mutable, ty, init, els, lo.to(.prev())))
+        Ok(Stmt.Expr(.expr()?))
+
+    // ---------------------------------------------------------------- ifadeler
+
+    pub expr(~self) -> Result[Expr, ()]
+        .depth += 1
+        if .depth > 200
+            s := .span()
+            .errors.push(Diag.error("E0002", s, "ifade çok derin iç içe geçmiş"))
+            .depth -= 1
+            .i = .toks.len() - 1
+            return Err(())
+        r := .assign()
+        .depth -= 1
+        r
+
+    mk(self, lo: Span, kind: ExprK) -> Expr = Expr(kind:, span: lo.to(.prev()))
+
+    assign(~self) -> Result[Expr, ()]
+        lo := .span()
+        l := .range()?
+        op := when .tok().t
+            T.Sym("=") -> None
+            T.Sym("+=") -> Some(BinOp.Add)
+            T.Sym("-=") -> Some(BinOp.Sub)
+            T.Sym("*=") -> Some(BinOp.Mul)
+            T.Sym("/=") -> Some(BinOp.Div)
+            T.Sym("%=") -> Some(BinOp.Rem)
+            T.Sym("&=") -> Some(BinOp.BitAnd)
+            T.Sym("|=") -> Some(BinOp.BitOr)
+            T.Sym("^=") -> Some(BinOp.BitXor)
+            T.Sym("<<=") -> Some(BinOp.Shl)
+            T.Sym(">>=") -> Some(BinOp.Shr)
+            _ -> return Ok(l)
+        if not .cont(): return Ok(l)
+        .i += 1
+        r := .expr()?
+        Ok(.mk(lo, ExprK.Assign(op, Box.new(l), Box.new(r))))
+
+    range(~self) -> Result[Expr, ()]
+        lo := .span()
+        l := .binary(0)?
+        if .cont() and (.is("..") or .is("..="))
+            inc := .is("..=")
+            .i += 1
+            r := .binary(0)?
+            return Ok(.mk(lo, ExprK.Range(Box.new(l), Box.new(r), inc)))
+        Ok(l)
+
+    binop(self) -> Option[(BinOp, Int)]
+        T.Sym(s) := &.tok().t else return None
+        Some(when s
+            "or" -> (BinOp.Or, 1)
+            "and" -> (BinOp.And, 2)
+            "==" -> (BinOp.Eq, 4),
+            "!=" -> (BinOp.Ne, 4),
+            "<" -> (BinOp.Lt, 4),
+            "<=" -> (BinOp.Le, 4),
+            ">" -> (BinOp.Gt, 4),
+            ">=" -> (BinOp.Ge, 4)
+            "|" -> (BinOp.BitOr, 5)
+            "^" -> (BinOp.BitXor, 6)
+            "&" -> (BinOp.BitAnd, 7)
+            "<<" -> (BinOp.Shl, 8),
+            ">>" -> (BinOp.Shr, 8)
+            "+" -> (BinOp.Add, 9),
+            "-" -> (BinOp.Sub, 9)
+            "*" -> (BinOp.Mul, 10),
+            "/" -> (BinOp.Div, 10),
+            "%" -> (BinOp.Rem, 10)
+            _ -> return None)
+
+    binary(~self, min: Int) -> Result[Expr, ()]
+        lo := .span()
+        var l = if min <= 3 and .is("not")
+            .i += 1
+            e := .binary(3)?
+            .mk(lo, ExprK.Unary(UnOp.Not, Box.new(e)))
+        else
+            .cast()?
+        while Some((op, p)) := .binop()
+            if p < min or not .cont(): break
+            os := .span()
+            .i += 1
+            r := .binary(p + 1)?
+            if op.is_cmp()
+                if Some((o2, _)) := .binop()
+                    if o2.is_cmp() and .cont()
+                        .errors.push(
+                            Diag.error("E0002", os, "karşılaştırmalar zincirlenemez")
+                                .help("`a < b and b < c` biçiminde yazın"),
+                        )
+                        return Err(())
+            l = .mk(lo, ExprK.Binary(op, Box.new(l), Box.new(r)))
+        Ok(l)
+
+    cast(~self) -> Result[Expr, ()]
+        lo := .span()
+        var e = .unary()?
+        while .cont()
+            if .eat("as")
+                t := .ty()?
+                e = .mk(lo, ExprK.Cast(Box.new(e), t))
+            else if .is_word("is")
+                // `x is Desen` == `when x: Desen -> true, _ -> false`
+                .i += 1
+                pat := .pat()?
+                span := lo.to(.prev())
+                arm := (kind, val) => Arm(pat: Pat(kind:, span:), guard: None, body: Expr(kind: ExprK.Bool(val), span:))
+                arms := [Arm(pat:, ..arm(PatK.Wild, true)), arm(PatK.Wild, false)]
+                e = .mk(lo, ExprK.Match(Box.new(e), arms))
+            else
+                break
+        Ok(e)
+
+    unary(~self) -> Result[Expr, ()]
+        lo := .span()
+        kind := if .eat("-")
+            e := .unary()?
+            when e.kind
+                ExprK.Int(n) if n > Buyuk.of(0) -> ExprK.Int(-n)
+                ExprK.Float(n) if n > 0.0 -> ExprK.Float(-n)
+                _ -> ExprK.Unary(UnOp.Neg, Box.new(e))
+        else if .eat("^")
+            ExprK.Unary(UnOp.BitNot, Box.new(.unary()?))
+        else if .eat("not")
+            ExprK.Unary(UnOp.Not, Box.new(.unary()?))
+        else if .eat("&")
+            ExprK.Ref(false, Box.new(.unary()?))
+        else if .eat("~")
+            ExprK.Ref(true, Box.new(.unary()?))
+        else if .eat("*")
+            ExprK.Deref(Box.new(.unary()?))
+        else
+            return .postfix()
+        Ok(.mk(lo, kind))
+
+    postfix(~self) -> Result[Expr, ()]
+        lo := .span()
+        var e = if .eat("await")
+            // `await f(x)?` == `(await f(x))?`
+            p := .primary()?
+            inner := .postfix_ops(lo, p, false)?
+            .mk(lo, ExprK.Await(Box.new(inner)))
+        else
+            .primary()?
+        e = .postfix_ops(lo, e, true)?
+        Ok(e)
+
+    postfix_ops(~self, lo: Span, var e: Expr, allow_try: Bool) -> Result[Expr, ()]
+        loop
+            if not .cont(): return Ok(e)
+            if .eat(".")
+                f := if T.Int(n) := &.tok().t
+                    id := Ident(name: "{n}", span: .span())
+                    .i += 1
+                    id
+                else if T.Float(_) := .tok().t
+                    // `(t.0).1` lexer'da ondalık görünür.
+                    s := .span()
+                    .errors.push(Diag.error("E0002", s, "iç içe demet erişiminde parantez kullanın: (t.0).1"))
+                    return Err(())
+                else
+                    .ident()?
+                e = .mk(lo, ExprK.Field(Box.new(e), f))
+                continue
+            if .is("(")
+                .i += 1
+                args := .list(")", p => p.expr())?
+                e = .mk(lo, ExprK.Call(Box.new(e), args))
+            else if .is("[")
+                .i += 1
+                var v = .list("]", p => p.expr())?
+                if v.len() != 1
+                    .errors.push(Diag.error("E0002", lo.to(.prev()), "indeks tek bir ifade olmalı"))
+                    return Err(())
+                e = .mk(lo, ExprK.Index(Box.new(e), Box.new(v.pop().unwrap())))
+            else if allow_try and .is("?")
+                .i += 1
+                e = .mk(lo, ExprK.Try(Box.new(e)))
+            else
+                return Ok(e)
+
+    /// `Ad[...]` ifadesinde köşeli parantezin tip argümanı olup olmadığını dener.
+    try_type_args(~self) -> TypeExpr?
+        (i, ne, pd, ns) := (.i, .errors.len(), .paren, .head)
+        r := .path_ty()
+        ok := r.is_ok() and not .tok().nl and (.is(".") or .struct_ahead(0))
+        if ok
+            if Ok(TypeExpr(kind: TyK.Path(_, a), ..)) := &r
+                if not a.is_empty(): return r.ok()
+        .i = i
+        .errors.truncate(ne)
+        .paren = pd
+        .head = ns
+        None
+
+    /// `(alan:`, `(..taban` ya da `()`: struct değeri.
+    struct_ahead(self, n: Int) -> Bool
+        .is_at(n, "(") and
+            not .at(n).nl and
+            (.is_at(n + 1, ")") or .is_at(n + 1, "..") or (.ident_at(n + 1) and .is_at(n + 2, ":")))
+
+    struct_lit(~self, t: TypeExpr) -> Result[Expr, ()]
+        lo := t.span
+        var base = None
+        .expect("(")?
+        fields := .list(")", p =>
+            if p.eat("..")
+                base = Some(Box.new(p.expr()?))
+                return Ok(None)
+            n := p.ident()?
+            p.expect(":")?
+            // `x:` == `x: x`
+            v := if p.is(",") or p.is(")")
+                Expr(kind: ExprK.String(n.name.clone()), span: n.span)
+            else
+                p.expr()?
+            Ok(Some((n, v))))?
+        Ok(.mk(lo, ExprK.Struct(t, fields.into_iter().flatten(), base)))
+
+    cond(~self) -> Result[Expr, ()]
+        head := replace(~.head, true)
+        paren := replace(~.paren, 0)
+        r := .expr()
+        .head = head
+        .paren = paren
+        r
+    /// `[desen :=] ifade` başlığı.
+    baslik(~self) -> Result[(Pat?, Box[Expr]), ()]
+        var pat = None
+        if .let_ahead(false)
+            pat = Some(.pat()?)
+            .expect(":=")?
+        Ok((pat, Box.new(.cond()?)))
+
+    /// `x =>`, `(a, b) =>`, `(a: Int) -> Int =>`
+    closure_ahead(~self) -> Bool
+        if .is("move") or (.ident_at(0) and .is_at(1, "=>")): return true
+        if not .is("("): return false
+        Some(n) := .close_at(0) else return false
+        if not .is_at(n + 1, "->"): return .is_at(n + 1, "=>")
+        (i, ne) := (.i, .errors.len())
+        .i += n + 2
+        r := .ty().is_ok() and .is("=>")
+        .i = i
+        .errors.truncate(ne)
+        r
+    closure(~self) -> Result[Expr, ()]
+        lo := .span()
+        mv := .eat("move")
+        var ret = None
+        params := if .eat("(")
+            v := .list(")", p =>
+                pt := p.pat_single()?
+                t := if p.eat(":"): Some(p.ty()?) else None
+                Ok((pt, t)))?
+            if .eat("->"): ret = Some(.ty()?)
+            v
+        else
+            id := .ident()?
+            span := id.span
+            kind := if id.name == "_": PatK.Wild else PatK.Bind(id.name, false)
+            [(Pat(kind:, span:), None)]
+        .expect("=>")?
+        body := Box.new(.arrow_body()?)
+        Ok(.mk(lo, ExprK.Closure(mv, params, ret, body)))
+
+    arm(~self) -> Result[Arm, ()]
+        pat := .pat()?
+        guard := if .eat("if"): Some(.expr()?) else None
+        .expect("->")?
+        Ok(Arm(pat:, guard:, body: .arrow_body()?))
+
+    primary(~self) -> Result[Expr, ()]
+        lo := .span()
+        if .closure_ahead(): return .closure()
+        t := .tok().t.clone()
+        kind := when t
+            T.Int(n) ->
+                .i += 1
+                ExprK.Int(n)
+            T.Float(n) ->
+                .i += 1
+                ExprK.Float(n)
+            T.Char(c) ->
+                .i += 1
+                ExprK.Char(c)
+            T.Str(parts) ->
+                .i += 1
+                return .string(lo, parts)
+            T.Ident(n) ->
+                if .is_at(1, "!") and .is_at(2, "(") and not .toks[.i + 1].nl
+                    id := .ident()?
+                    .i += 1
+                    args := .macro_args()?
+                    return Ok(.mk(lo, ExprK.Macro(id, args)))
+                if .is_at(1, "[") and upper(&n)
+                    if Some(t) := .try_type_args()
+                        if .struct_ahead(0): return .struct_lit(t)
+                        return Ok(.mk(lo, ExprK.Type(t)))
+                // modül.Tip(x: ...) ya da Tip(x: ...)
+                var k = 1
+                while .is_at(k, ".") and not .at(k).nl and .ident_at(k + 1): k += 2
+                tip := (when &.at(k - 1).t: T.Ident(x) -> upper(x), _ -> false)
+                if tip and .struct_ahead(k)
+                    t := .path_ty()?
+                    return .struct_lit(t)
+                .i += 1
+                ExprK.String(n)
+            T.Sym(s) -> when s
+                "true" | "false" ->
+                    .i += 1
+                    ExprK.Bool(s == "true")
+                "self" ->
+                    .i += 1
+                    ExprK.SelfVal
+                "Self" ->
+                    .i += 1
+                    t := TypeExpr(kind: TyK.SelfTy, span: lo)
+                    if .struct_ahead(0): return .struct_lit(t)
+                    ExprK.Type(t)
+                "(" ->
+                    .i += 1
+                    var trailing = false
+                    var v = .list(")", p =>
+                        e := p.expr()?
+                        trailing = p.is(",")
+                        Ok(e))?
+                    if v.len() == 1 and not trailing
+                        var e = v.pop().unwrap()
+                        e.span = lo.to(.prev())
+                        return Ok(e)
+                    ExprK.Tuple(v)
+                "[" ->
+                    .i += 1
+                    var rep = None
+                    var v = .list("]", p =>
+                        e := p.expr()?
+                        if p.eat(";")
+                            if T.Int(n) := p.tok().t
+                                rep = Some(n.to_int())
+                                p.i += 1
+                            else
+                                p.expected("dizi uzunluğu (tamsayı)")
+                                return Err(())
+                        Ok(e))?
+                    when rep
+                        Some(n) if v.len() == 1 -> ExprK.Repeat(Box.new(v.pop().unwrap()), n)
+                        _ -> ExprK.List(v)
+                // `.x` == `self.x`
+                "." if not .at(1).nl and .at(1).t is T.Ident(_) | T.Int(_) ->
+                    .i += 1
+                    name := (when &.tok().t: T.Ident(n) -> n.clone(), T.Int(n) -> "{n}", _ -> panic("ulaşılamaz"))
+                    f := Ident(name:, span: .span())
+                    .i += 1
+                    ExprK.Field(Box.new(Expr(kind: ExprK.SelfVal, span: lo)), f)
+                "do" ->
+                    .i += 1
+                    return .body_expr(":")
+                "unsafe" ->
+                    .i += 1
+                    ExprK.Unsafe(.body(":")?)
+                "if" ->
+                    .i += 1
+                    (pat, c) := .baslik()?
+                    ne := replace(~.no_else, true)
+                    th := .body_expr(":")
+                    .no_else = ne
+                    th := Box.new(th?)
+                    mine := not .tok().nl or .paren > 0 or (not ne and .tok().col >= .indent)
+                    el := if mine and .eat("else")
+                        Some(Box.new(if .is("if") and not .tok().nl: .primary()? else .body_expr("")?))
+                    else
+                        None
+                    when pat
+                        Some(p) -> ExprK.IfLet(p, c, th, el)
+                        None -> ExprK.If(c, th, el)
+                "while" ->
+                    .i += 1
+                    (pat, c) := .baslik()?
+                    b := Box.new(.body_expr(":")?)
+                    when pat
+                        Some(p) -> ExprK.WhileLet(p, c, b)
+                        None -> ExprK.While(c, b)
+                "loop" ->
+                    .i += 1
+                    ExprK.Loop(Box.new(.body_expr(":")?))
+                "for" ->
+                    .i += 1
+                    p := .pat()?
+                    .expect("in")?
+                    it := Box.new(.cond()?)
+                    ExprK.For(p, it, Box.new(.body_expr(":")?))
+                "when" ->
+                    .i += 1
+                    s := Box.new(.cond()?)
+                    var arms = []
+                    if .opens_block()
+                        .layout(true, p =>
+                            arms.push(p.arm()?)
+                            Ok(()))
+                    else
+                        .expect(":")?
+                        loop
+                            arms.push(.arm()?)
+                            if not .eat(","): break
+                    ExprK.Match(s, arms)
+                "return" | "break" ->
+                    .i += 1
+                    end := .tok().nl or .tok().t is T.Eof | T.Sym(")" | "," | "]" | "else")
+                    v := if end: None else Some(Box.new(.expr()?))
+                    if s == "return"
+                        ExprK.Return(v)
+                    else
+                        ExprK.Break(v)
+                "continue" ->
+                    .i += 1
+                    ExprK.Continue
+                _ ->
+                    .expected("ifade")
+                    return Err(())
+            T.Eof ->
+                .expected("ifade")
+                return Err(())
+        Ok(.mk(lo, kind))
+
+    string(~self, lo: Span, parts: List[StrPart]) -> Result[Expr, ()]
+        if parts.iter().all(p => p is StrPart.Lit(_))
+            s := parts.iter().map(p => if StrPart.Lit(s) := p: s.clone() else "").join("")
+            return Ok(Expr(kind: ExprK.Str(s), span: lo))
+        var out = []
+        for p in parts.into_iter()
+            out.push(when p
+                StrPart.Lit(s) -> InterpPart.Lit(s)
+                StrPart.Expr(toks, f) -> InterpPart.Expr(.sub_expr(toks)?, f))
+        Ok(Expr(kind: ExprK.Interp(out), span: lo))
+
+    sub_expr(~self, toks: List[Token]) -> Result[Expr, ()]
+        var p = Parser.new(toks)
+        p.paren = 1
+        p.depth = .depth
+        r := p.expr()
+        if r.is_ok() and not p.at_eof(): p.expected("'\}'")
+        bad := not p.errors.is_empty()
+        .errors.append(mem.take(~p.errors))
+        if bad: return Err(())
+        r
+
+    macro_args(~self) -> Result[List[List[Token]], ()]
+        start := .i + 1
+        .skip_balanced()?
+        end := .i - 1
+        (var out, var cur, var d) := ([], [], 0)
+        for t in &.toks[start..end]
+            when t.t
+                T.Sym("(" | "[") -> d += 1
+                T.Sym(")" | "]") -> d -= 1
+                T.Sym(",") if d == 0 ->
+                    out.push(mem.take(~cur))
+                    continue
+                _ -> ()
+            cur.push(t.clone())
+        if not cur.is_empty(): out.push(cur)
+        Ok(out)
+
+    // ---------------------------------------------------------------- desenler
+
+    pub pat(~self) -> Result[Pat, ()]
+        lo := .span()
+        p := .pat_single()?
+        if not .is("|"): return Ok(p)
+        var v = [p]
+        while .eat("|"): v.push(.pat_single()?)
+        Ok(Pat(kind: PatK.Or(v), span: lo.to(.prev())))
+
+    /// Varyant alanlarının desenleri; en çok bir `..` içerebilir.
+    variant_pats(~self) -> Result[List[Pat], ()]
+        var rest = false
+        .list(")", p =>
+            if not p.is(".."): return p.pat()
+            span := p.span()
+            if rest
+                p.errors.push(Diag.error("E0002", span, "desende yalnızca bir '..' olabilir"))
+                return Err(())
+            rest = true
+            p.i += 1
+            Ok(Pat(kind: PatK.Rest, span:)))
+
+    pat_int(~self) -> Option[(Buyuk, Bool)]
+        neg := .is("-")
+        on := neg as Int
+        when .toks[(.i + on).min(.toks.len() - 1)].t
+            T.Int(n) ->
+                .i += 1 + on
+                Some((if neg: -n else n, false))
+            T.Char(c) if not neg ->
+                .i += 1
+                Some((Buyuk.of(*c as Int), true))
+            _ -> None
+
+    pat_single(~self) -> Result[Pat, ()]
+        lo := .span()
+        kind := if Some((n, ch)) := .pat_int()
+            if .is("..") or .is("..=")
+                inc := .is("..=")
+                .i += 1
+                Some((m, c2)) := .pat_int() else
+                    .expected("aralık üst sınırı")
+                    return Err(())
+                if ch != c2
+                    .errors.push(Diag.error("E0002", lo, "aralık sınırları aynı türde olmalı"))
+                PatK.Range(n, if inc: m else m.arti(-1), ch, inc)
+            else if ch
+                PatK.Char(Char.from(n.to_int()).unwrap())
+            else
+                PatK.Int(n)
+        else if .eat("(")
+            var v = .list(")", p => p.pat())?
+            if v.len() == 1: return Ok(v.pop().unwrap())
+            PatK.Tuple(v)
+        else if .is("true") or .is("false")
+            b := .is("true")
+            .i += 1
+            PatK.Bool(b)
+        else if .eat("var")
+            PatK.Bind(.ident()?.name, true)
+        else
+            when .tok().t.clone()
+                T.Float(f) ->
+                    .i += 1
+                    PatK.Float(f)
+                T.Sym("-") if .toks[.i + 1].t is T.Float(_) ->
+                    T.Float(f) := .toks[.i + 1].t else panic("ulaşılamaz")
+                    .i += 2
+                    PatK.Float(-f)
+                T.Str(p) ->
+                    .i += 1
+                    when duz_metin(p)
+                        Some(s) -> PatK.Str(s)
+                        None ->
+                            .errors.push(Diag.error("E0002", lo, "desende metin içi ifade kullanılamaz"))
+                            return Err(())
+                T.Ident(_) if .is_word("_") ->
+                    .i += 1
+                    PatK.Wild
+                T.Ident(_) ->
+                    var path: List[String] = [.ident()?.name]
+                    while .is(".") and not .tok().nl
+                        .i += 1
+                        path.push(.ident()?.name)
+                    buyuk := upper(path.last().unwrap())
+                    ac := .is("(") and not .tok().nl
+                    if buyuk and ac and .ident_at(1) and .is_at(2, ":")
+                        .i += 1
+                        var rest = false
+                        fs := .list(")", p =>
+                            if p.eat("..")
+                                rest = true
+                                return Ok(None)
+                            n := p.ident()?
+                            p.expect(":")?
+                            q := if p.is(",") or p.is(")")
+                                Pat(kind: PatK.Bind(n.name.clone(), false), span: n.span)
+                            else
+                                p.pat()?
+                            Ok(Some((n, q))))?
+                        PatK.Struct(path, fs.into_iter().flatten(), rest)
+                    else if ac
+                        .i += 1
+                        PatK.Variant(path, Some(.variant_pats()?))
+                    else if buyuk or path.len() > 1
+                        PatK.Variant(path, None)
+                    else
+                        PatK.Bind(path.pop().unwrap(), false)
+                _ ->
+                    .expected("desen")
+                    return Err(())
+        Ok(Pat(kind:, span: lo.to(.prev())))
+
+/// Makro çağrısını token düzeyinde açar: parametreler yerine argüman tokenları
+/// konur, gövdede `x :=`, `var x`, `for x`, `x =>` ile tanımlanan isimler hijyen için yeniden adlandırılır.
+pub expand_macro(m: &MacroDecl, args: &[List[Token]], n: Int, call: Span) -> Result[Expr, List[Diag]]
+    fixed := m.params.len() - m.variadic as Int
+    if args.len() < fixed or (not m.variadic and args.len() > fixed)
+        return Err([Diag.error(
+            "E0003",
+            call,
+            "'{m.name.name}!' makrosu {m.params.len()} argüman bekliyor, {args.len()} verildi",
+        )])
+    var renames: List[String] = []
+    for (i, t) in m.body.iter().enumerate()
+        when t.t
+            T.Sym("var" | "for") -> if Some(t) := m.body.get(i + 1): tanimla(m, t, ~renames)
+            T.Sym(":=" | "=>") if i > 0 ->
+                // `x`, `(a, b)` ya da `Some(x)`: soldaki desenin adları.
+                var j = i
+                var d = 0
+                while j > 0
+                    j -= 1
+                    when &m.body[j].t
+                        T.Sym(")") -> d += 1
+                        T.Sym("(") -> d -= 1
+                        T.Ident(x) if not upper(x) -> tanimla(m, &m.body[j], ~renames)
+                        _ -> ()
+                    if d <= 0: break
+            _ -> ()
+    var out = []
+    subst(&m.body, m, args, fixed, &renames, n, ~out)
+    out.push(Token(t: T.Eof, span: call, nl: true, col: 0))
+    var p = Parser.new(out)
+    b := p.block()
+    if not p.at_eof(): p.expected("makro gövdesinin sonu")
+    if not p.errors.is_empty()
+        return Err(p.errors.into_iter().map(d => d.label(call, "bu makro çağrısında")).collect())
+    Ok(Expr(span: call, kind: ExprK.Block(b)))
+
+tanimla(m: &MacroDecl, t: &Token, renames: ~List[String])
+    if T.Ident(x) := &t.t
+        if not m.params.contains(x) and not renames.contains(x): renames.push(x.clone())
+
+ad_tipi(n: &Ident, args: List[TypeExpr]) -> TypeExpr = TypeExpr(kind: TyK.Path([n.name.clone()], args), span: n.span)
+
+/// Argümanı, makro satırından daha içeride sayılacak biçimde yerleştirir.
+paste(a: &[Token], col: Int, out: ~List[Token])
+    for t in a: out.push(Token(col: t.col + col, ..t.clone()))
+
+/// Eski sözdiziminden kalan sözcükler için öneri.
+old_word(w: &String) -> String? = Some(when w
+    "fn" -> "fonksiyon anahtar kelimesiz yazılır: `topla(a, b: Int) -> Int = a + b`"
+    "let" -> "değişken `x := değer` ile tanımlanır"
+    "struct" | "enum" -> "tipler `type Ad` ile tanımlanır"
+    "impl" -> "trait uygulaması `Tip: Trait`, metotlar `type` gövdesine yazılır"
+    "match" -> "`match` yerine `when` yazın"
+    "mut" -> "`&mut x` yerine `~x` yazın"
+    _ -> return None)
+
+sym(s: String, span: Span) -> Token = Token(t: T.Sym(s), span:, nl: false, col: 1)
+
+subst(body: &[Token], m: &MacroDecl, args: &[List[Token]], fixed: Int, renames: &[String], n: Int, out: ~List[Token])
+    for t in body
+        when &t.t
+            T.Ident(x) ->
+                if Some(k) := m.params.iter().position(p => p == x)
+                    if m.variadic and k == fixed
+                        for (j, a) in args[fixed..args.len()].iter().enumerate()
+                            if j > 0: out.push(sym(",", t.span))
+                            paste(a, t.col, out)
+                    else
+                        var open = sym("(", t.span)
+                        open.nl = t.nl
+                        open.col = t.col
+                        out.push(open)
+                        paste(&args[k], t.col, out)
+                        out.push(sym(")", t.span))
+                else if renames.contains(x)
+                    out.push(Token(t: T.Ident("{x}#{n}"), ..t.clone()))
+                else
+                    out.push(t.clone())
+            T.Str(parts) ->
+                parts := parts
+                    .iter()
+                    .map(p => when p
+                        StrPart.Lit(s) -> StrPart.Lit(s.clone())
+                        StrPart.Expr(ts, f) ->
+                            var v = []
+                            subst(ts, m, args, fixed, renames, n, ~v)
+                            StrPart.Expr(v, f.clone()))
+                    .collect()
+                out.push(Token(t: T.Str(parts), ..t.clone()))
+            _ -> out.push(t.clone())

@@ -1,0 +1,682 @@
+use ast.BinOp
+use check.(is_place, pure_place)
+use diag.(Diag, Span)
+use ek.*
+use hir
+use hir.(BindMode, Expr, Pat, EK, PK)
+use mir.*
+use std.mem
+use types.*
+use walk
+
+// HIR -> MIR indirgeme: ifadeler düzleştirilir, desenler dallara açılır,
+// kapsam çıkışlarında yok etme (Drop) deyimleri yerleştirilir.
+
+type Loop
+    brk,
+    cont: Int
+    /// Döngü dışındaki kapsam derinliği.
+    depth: Int
+    dest: Place
+
+type Lower
+    p: &Program
+    env: &[(Ty, Bound)]
+    h: &hir.Body
+    b: Body
+    cur: Int
+    /// Her kapsamda ömrü biten yereller.
+    scopes: List[List[Int]]
+    loops: List[Loop]
+    vars: Map[Int, Place]
+    /// `A(x) | B(x)` desenlerinin değişkenleri: her dal aynı yerele yazar.
+    or_vars: Set[Int]
+    /// Koşullu dalda: parçalar taşınmaz, kopyalanır.
+    clone_binds: Bool
+    diags: List[Diag]
+
+/// Fonksiyonun ve içindeki kapanışların MIR gövdeleri.
+pub lower_fn(p: &Program, id: Int, h: &hir.Body) -> (Body, List[(Int, Body)], List[Diag])
+    f := &p.fns[id]
+    env := &f.generics.bounds
+    var diags = []
+    b := do
+        var l = Lower.new(p, env, h, h.span, f.is_async, None)
+        l.b.locals[0].ty = f.body_ret.clone()
+        for lid in &h.params: l.degisken(*lid)
+        l.b.nargs = h.params.len()
+        l.run(&h.value)
+        diags.append(mem.take(~l.diags))
+        l.b
+    var out = []
+    for (cid, params, body) in &h.closures
+        c := &p.closures[*cid]
+        var l = Lower.new(p, env, h, c.span, false, Some(*cid))
+        l.b.locals[0].ty = c.ret.clone()
+        gs := f.generics.identity()
+        ct := Ty.Closure(*cid, gs)
+        // FnOnce kapanışı ortamını sahiplenir, diğerleri ~ile alır.
+        (et, ep) := if c.once: (ct, []) else (Ty.rf(true, ct), [Proj.Deref])
+        e := l.new_local(et, Some("<ortam>"), c.span)
+        l.scopes[0].push(e)
+        for (i, cap) in c.captures.iter().enumerate()
+            var pr = ep.clone()
+            pr.push(Proj.Field(i))
+            if cap.by_ref.is_some(): pr.push(Proj.Deref)
+            l.vars.insert(cap.local, Place(local: e, proj: pr))
+        for lid in params: l.degisken(*lid)
+        l.b.nargs = 1 + params.len()
+        l.run(body)
+        diags.append(mem.take(~l.diags))
+        out.push((*cid, l.b))
+    (b, out, diags)
+
+Lower
+    new(p: &Program, env: &[(Ty, Bound)], h: &hir.Body, span: Span, is_async: Bool, closure: Int?) -> Self
+        ret := LocalDecl(ty: Ty.unit(), name: None, span:)
+        bb := Block(stmts: [], term: Term.Unreachable, span:)
+        Lower(
+            p:, env:, h:, cur: 0, scopes: [[]], loops: [], vars: Map.new(), or_vars: Set.new(), clone_binds: false, diags: [],
+            b: Body(locals: [ret], nargs: 0, blocks: [bb], is_async:, closure:, span:, notes: [], heavy: [])
+        )
+
+    run(~self, e: &Expr)
+        .scopes.push([])
+        .into(Place.local(0), e)
+        .pop_scope(e.span)
+        .unwind(0, e.span)
+        .set_term(Term.Return, e.span)
+
+    // ------------------------------------------------------------ inşa yardımcıları
+
+    new_local(~self, ty: Ty, name: String?, span: Span) -> Int
+        .b.locals.push(LocalDecl(ty:, name:, span:))
+        .b.locals.len() - 1
+    /// Kullanıcı değişkeni; geçerli kapsamın sonunda yok edilir.
+    degisken(~self, id: Int) -> Int
+        d := &.h.locals[id]
+        n := if d.name.starts_with("$"): None else Some(d.name.clone())
+        l := .new_local(d.ty.clone(), n, d.span)
+        .vars.insert(id, Place.local(l))
+        .scopes.last_mut().push(l)
+        l
+    temp(~self, ty: Ty, span: Span) -> Int
+        l := .new_local(ty, None, span)
+        .scopes.last_mut().push(l)
+        l
+    /// İfadeyi geçiciye hesaplar. Geçici ancak başlatma bittikten sonra kapsama girer:
+    /// ifadenin içinden `return`/`break` ile çıkılırsa başlatılmamış bellek yok edilmemeli.
+    temp_of(~self, e: &Expr) -> Int
+        l := .new_local(e.ty.clone(), None, e.span)
+        .into(Place.local(l), e)
+        .scopes.last_mut().push(l)
+        l
+    block(~self, span: Span) -> Int
+        .b.blocks.push(Block(stmts: [], term: Term.Unreachable, span:))
+        .b.blocks.len() - 1
+    push(~self, k: StmtK, span: Span)
+        c := .cur
+        .b.blocks[c].stmts.push(Stmt(k:, span:))
+    assign(~self, p: Place, r: Rvalue, s: Span) = .push(StmtK.Assign(p, r), s)
+    set_term(~self, t: Term, s: Span)
+        c := .cur
+        .b.blocks[c].term = t
+        .b.blocks[c].span = s
+    goto(~self, b: Int, s: Span) = .set_term(Term.Goto(b), s)
+    /// Bundan sonraki kod erişilemez; yeni (öncülsüz) bloğa geç.
+    dead(~self, s: Span) = .cur = .block(s)
+
+    end_locals(~self, v: &[Int], s: Span)
+        end := Span(lo: s.hi.eksi(1).max(s.lo), ..s)
+        for l in v.iter().rev()
+            if .p.needs_drop(&.b.locals[*l].ty, .env)
+                .push(StmtK.Drop(Place.local(*l)), end)
+            .push(StmtK.StorageDead(*l), end)
+    pop_scope(~self, s: Span)
+        v := .scopes.pop().unwrap()
+        .end_locals(&v, s)
+    /// Kapsamları kapatmadan `depth`e kadar temizlik kodu üretir (break/return).
+    unwind(~self, depth: Int, s: Span)
+        v: List[Int] = .scopes[depth..self.scopes.len()].iter().flat_map(v => v.iter()).cloned()
+        .end_locals(&v, s)
+
+    is_copy(self, t: &Ty) -> Bool = .p.is_copy(t, .env)
+
+    // ------------------------------------------------------------ ifadeler
+
+    place(~self, e: &Expr) -> Place = when &e.k
+        EK.Local(l) -> when .vars.get(l)
+            Some(p) -> p.clone()
+            None -> Place.local(.degisken(*l))
+        EK.Field(b, i) -> .place(b).with(Proj.Field(*i))
+        EK.Deref(b) -> .place(b).with(Proj.Deref)
+        EK.ArrIndex(b, i) ->
+            p := .place(b)
+            n := if Ty.Array(_, n) := &b.ty: *n else 0
+            t := .temp_of(i)
+            .push(StmtK.Bounds(t, n), e.span)
+            p.with(Proj.Index(t))
+        _ ->
+            t := .temp_of(e)
+            Place.local(t)
+
+    use_place(self, p: Place, t: &Ty) -> Operand
+        if .is_copy(t): Operand.Copy(p) else Operand.Move(p)
+
+    operand(~self, e: &Expr) -> Operand = when &e.k
+        EK.Int(n) ->
+            .check_lit(*n, &e.ty, e.span)
+            if Ty.Float(_) := e.ty
+                Operand.Float(n.to_float(), e.ty.clone())
+            else
+                Operand.Int(*n, e.ty.clone())
+        EK.Float(f) -> Operand.Float(*f, e.ty.clone())
+        EK.Bool(b) -> Operand.Bool(*b)
+        EK.Char(c) -> Operand.Char(*c)
+        EK.Str(s) -> Operand.Str(s.clone())
+        EK.Zst -> Operand.Zst(e.ty.clone())
+        _ if is_place(e) ->
+            p := .place(e)
+            .use_place(p, &e.ty)
+        _ ->
+            t := .temp_of(e)
+            .use_place(Place.local(t), &e.ty)
+
+    check_lit(~self, n: Buyuk, t: &Ty, s: Span)
+        if Ty.Int(k) := t
+            (lo, hi) := k.range()
+            if n < lo or n > hi
+                .diags.push(Diag.error("E0227", s, "{n} sayısı {k.name()} tipine sığmıyor ({lo}..={hi})"))
+
+    /// Argümanları soldan sağa değerlendirir. Sonraki argüman yan etkili olabilirse
+    /// yer operandları geçiciye alınır. Alıcı ödüncü (`~x`) en son yapılır ki
+    /// `liste.push(liste.len())` çalışsın.
+    operands(~self, v: &[&Expr]) -> List[Operand]
+        simple := (e: &Expr) => e.k is EK.Int(_) | EK.Float(_) | EK.Bool(_) | EK.Char(_) | EK.Str(_) | EK.Zst | EK.Local(_)
+        late := (v.len() > 1 and
+            when &v[0].k
+                EK.Ref(true, _) -> receiver(v[0])
+                _ -> .p.slice_of(&v[0].ty).is_some() and receiver(v[0])) and
+            not v[1..v.len()].iter().all(e => simple(e))
+        var out: List[Operand?] = List.filled(None, v.len())
+        for (i, e) in v.iter().enumerate().skip(late as Int)
+            var o = .operand(e)
+            if Operand.Copy(p) | Operand.Move(p) := &o
+                if is_place(e) and v[i + 1..v.len()].iter().any(e => not simple(e))
+                    p := p.clone()
+                    t := .temp(e.ty.clone(), e.span)
+                    u := .use_place(p, &e.ty)
+                    .assign(Place.local(t), Rvalue.Use(u), e.span)
+                    o = .use_place(Place.local(t), &e.ty)
+            out[i] = Some(o)
+        if late: out[0] = Some(.operand(v[0]))
+        out.into_iter().map(x => x.unwrap()).collect()
+
+    /// Değeri yok sayılan ifade.
+    stmt_expr(~self, e: &Expr)
+        .scopes.push([])
+        if is_place(e): .place(e) else .temp_of(e)
+        .pop_scope(e.span)
+
+    into(~self, d: Place, e: &Expr)
+        s := e.span
+        when &e.k
+            EK.Error -> ()
+            EK.Int(_) | EK.Float(_) | EK.Bool(_) | EK.Char(_) | EK.Str(_) | EK.Zst ->
+                o := .operand(e)
+                .assign(d, Rvalue.Use(o), s)
+            EK.Local(_) | EK.Field(..) | EK.Deref(_) | EK.ArrIndex(..) ->
+                p := .place(e)
+                o := .use_place(p, &e.ty)
+                .assign(d, Rvalue.Use(o), s)
+            EK.Ref(m, x) ->
+                p := .place(x)
+                .assign(d, Rvalue.Ref(*m, p), s)
+            EK.Call(f, sub, args) ->
+                if .b.is_async and .p.fns[*f].ext == Some("intrinsic") and .p.fns[*f].name == "async_suspend"
+                    (next, cancel) := (.block(s), .block(s))
+                    .set_term(Term.Suspend(next, cancel), s)
+                    .cur = cancel
+                    .unwind(0, s)
+                    .set_term(Term.Return, s)
+                    .cur = next
+                    .assign(d, Rvalue.Use(Operand.Zst(Ty.unit())), s)
+                    return
+                v: List[&Expr] = args.iter().collect()
+                args := .operands(&v)
+                .push(StmtK.Call(*f, sub.clone(), args, d), s)
+                if .p.fns[*f].ret == Ty.Never
+                    .set_term(Term.Unreachable, s)
+                    .dead(s)
+            EK.CallValue(f, args, once) ->
+                v: List[&Expr] = args.iter().collect()
+                args := .operands(&v)
+                fp := .place(f)
+                .push(StmtK.CallValue(fp, f.ty.clone(), args, d, *once), s)
+                if e.ty == Ty.Never
+                    .set_term(Term.Unreachable, s)
+                    .dead(s)
+            EK.Unary(op, x) ->
+                o := .operand(x)
+                .assign(d, Rvalue.Unary(*op, o, x.ty.clone()), s)
+            EK.Binary(op, a, b) if *op is BinOp.And | BinOp.Or ->
+                c := .cond(a)
+                (more, done, end) := (.block(s), .block(s), .block(s))
+                ve := *op == BinOp.And
+                .set_term(if ve: Term.If(c, more, done) else Term.If(c, done, more), s)
+                .cur = done
+                .assign(d.clone(), Rvalue.Use(Operand.Bool(not ve)), s)
+                .goto(end, s)
+                .cur = more
+                .scoped_into(d, b)
+                .goto(end, s)
+                .cur = end
+            EK.Binary(op, a, b) ->
+                var v = .operands(&[&**a, &**b])
+                (y, x) := (v.pop().unwrap(), v.pop().unwrap())
+                .assign(d, Rvalue.Binary(*op, x, y, a.ty.clone()), s)
+            EK.Cast(x) ->
+                o := .operand(x)
+                .assign(d, Rvalue.Cast(o, x.ty.clone()), s)
+            EK.Assign(l, r) ->
+                o := .operand(r)
+                // Değer hedefe yazılmadan önce tamamen hesaplanmış olmalı.
+                o := when o
+                    Operand.Copy(_) | Operand.Move(_) if is_place(r) ->
+                        t := .temp(r.ty.clone(), r.span)
+                        .assign(Place.local(t), Rvalue.Use(o), s)
+                        .use_place(Place.local(t), &r.ty)
+                    o -> o
+                p := .place(l)
+                if .p.needs_drop(&l.ty, .env): .push(StmtK.Drop(p.clone()), s)
+                .assign(p, Rvalue.Use(o), s)
+                .assign(d, Rvalue.Use(Operand.Zst(Ty.unit())), s)
+            EK.AssignOp(op, l, r) ->
+                o := when .operand(r)
+                    // `v[i] += v[0]`: sağ taraf, hedef ödünç alınmadan önce okunmuş olmalı.
+                    Operand.Copy(p) ->
+                        t := .temp(r.ty.clone(), r.span)
+                        .assign(Place.local(t), Rvalue.Use(Operand.Copy(p)), s)
+                        Operand.Copy(Place.local(t))
+                    o -> o
+                p := .place(l)
+                .assign(p.clone(), Rvalue.Binary(*op, Operand.Copy(p), o, l.ty.clone()), s)
+                .assign(d, Rvalue.Use(Operand.Zst(Ty.unit())), s)
+            EK.Adt(v, fs, base) ->
+                ex: List[&Expr] = fs.iter().map(f => &f.1).collect()
+                ops := .operands(&ex)
+                n := when &e.ty
+                    Ty.Adt(i, _) -> .p.adts[*i].variants[*v].fields.len()
+                    _ -> return
+                var all: List[Operand?] = List.filled(None, n)
+                for ((i, _), o) in fs.iter().zip(ops.into_iter())
+                    all[*i] = Some(o)
+                if Some(b) := base
+                    bp := .place(b)
+                    for (i, o) in all.iter_mut().enumerate()
+                        if o.is_none()
+                            p := bp.with(Proj.Field(i))
+                            t := place_ty(.p, &.b.locals, &p)
+                            *o = Some(.use_place(p, &t))
+                if all.iter().all(x => x.is_some())
+                    .assign(d, Rvalue.Agg(Agg.Adt(*v), all.into_iter().flatten()), s)
+            EK.Tuple(v) ->
+                v: List[&Expr] = v.iter().collect()
+                ops := .operands(&v)
+                .assign(d, Rvalue.Agg(Agg.Tuple, ops), s)
+            EK.Repeat(x, n) ->
+                o := .operand(x)
+                .assign(d, Rvalue.Repeat(o, *n), s)
+            EK.If(c, a, b) ->
+                c := .cond(c)
+                (t, f, end) := (.block(s), .block(s), .block(s))
+                .set_term(Term.If(c, t, f), s)
+                .cur = t
+                .scoped_into(d.clone(), a)
+                .goto(end, s)
+                .cur = f
+                when b
+                    Some(b) -> .scoped_into(d, b)
+                    None -> .assign(d, Rvalue.Use(Operand.Zst(Ty.unit())), s)
+                .goto(end, s)
+                .cur = end
+            EK.While(c, b) ->
+                (head, body, end) := (.block(s), .block(s), .block(s))
+                .goto(head, s)
+                .cur = head
+                c := .cond(c)
+                .set_term(Term.If(c, body, end), s)
+                .cur = body
+                .loops.push(Loop(brk: end, cont: head, depth: .scopes.len(), dest: d.clone()))
+                .stmt_expr(b)
+                .loops.pop()
+                .goto(head, s)
+                .cur = end
+                .assign(d, Rvalue.Use(Operand.Zst(Ty.unit())), s)
+            EK.Loop(b) ->
+                (head, end) := (.block(s), .block(s))
+                .goto(head, s)
+                .cur = head
+                .loops.push(Loop(brk: end, cont: head, depth: .scopes.len(), dest: d.clone()))
+                .stmt_expr(b)
+                .loops.pop()
+                .goto(head, s)
+                .cur = end
+            EK.Match(sc, arms) -> .match_(d, sc, arms, s)
+            EK.Block(ss, tail) ->
+                .scopes.push([])
+                for st in ss: .stmt(st)
+                when tail
+                    Some(t) -> .scoped_into(d, t)
+                    None if e.ty != Ty.Never -> .assign(d, Rvalue.Use(Operand.Zst(Ty.unit())), s)
+                    None -> ()
+                .pop_scope(s)
+            EK.Closure(id) ->
+                var ops = []
+                for c in &.p.closures[*id].captures
+                    p := when .vars.get(&c.local)
+                        Some(p) -> p.clone()
+                        None -> continue
+                    ops.push(when c.by_ref
+                        None -> .use_place(p, &c.ty)
+                        Some(m) ->
+                            t := .temp(c.ty.clone(), s)
+                            .assign(Place.local(t), Rvalue.Ref(m, p), s)
+                            .use_place(Place.local(t), &c.ty))
+                .assign(d, Rvalue.Agg(Agg.Closure(*id), ops), s)
+            EK.Return(v) ->
+                when v
+                    Some(v) -> .scoped_into(Place.local(0), v)
+                    None -> .assign(Place.local(0), Rvalue.Use(Operand.Zst(Ty.unit())), s)
+                .unwind(0, s)
+                .set_term(Term.Return, s)
+                .dead(s)
+            EK.Break(v) ->
+                l := .loops.last().unwrap()
+                (brk, depth, dest) := (l.brk, l.depth, l.dest.clone())
+                when v
+                    Some(v) -> .scoped_into(dest, v)
+                    None -> .assign(dest, Rvalue.Use(Operand.Zst(Ty.unit())), s)
+                .unwind(depth, s)
+                .goto(brk, s)
+                .dead(s)
+            EK.Continue ->
+                l := .loops.last().unwrap()
+                (cont, depth) := (l.cont, l.depth)
+                .unwind(depth, s)
+                .goto(cont, s)
+                .dead(s)
+            EK.ToDyn(x) ->
+                o := .operand(x)
+                .assign(d, Rvalue.ToDyn(o, x.ty.clone()), s)
+            EK.ToDynFn(x) ->
+                o := .operand(x)
+                .assign(d, Rvalue.ToDynFn(o, x.ty.clone()), s)
+            EK.Await(x) ->
+                f := .temp_of(x)
+                r := .temp(Ty.Bool, s)
+                (head, wait, done, cancel) := (.block(s), .block(s), .block(s), .block(s))
+                .goto(head, s)
+                .cur = head
+                .push(StmtK.Poll(Place.local(f), Place.local(r)), s)
+                .set_term(Term.If(Operand.Copy(Place.local(r)), done, wait), s)
+                .cur = wait
+                .set_term(Term.Suspend(head, cancel), s)
+                // İptal: tüm canlı yereller yok edilir.
+                .cur = cancel
+                .unwind(0, s)
+                .set_term(Term.Return, s)
+                .cur = done
+                .push(StmtK.Take(Place.local(f), d), s)
+
+    scoped_into(~self, d: Place, e: &Expr)
+        .scopes.push([])
+        .into(d, e)
+        .pop_scope(e.span)
+
+    /// Koşul: geçiciler koşul hesaplanır hesaplanmaz bırakılır.
+    cond(~self, e: &Expr) -> Operand
+        if EK.Bool(b) := e.k: return Operand.Bool(b)
+        t := .new_local(Ty.Bool, None, e.span)
+        .scoped_into(Place.local(t), e)
+        Operand.Copy(Place.local(t))
+
+    stmt(~self, s: &hir.Stmt) = when s
+        hir.Stmt.Expr(e) -> .stmt_expr(e)
+        hir.Stmt.Let(p, e, els) ->
+            if (PK.Bind(l, BindMode.Value), None) := (&p.k, els)
+                // Değişken, başlatıcısı bittikten sonra kapsama girer.
+                d := &.h.locals[*l]
+                n := if d.name.starts_with("$"): None else Some(d.name.clone())
+                x := .new_local(d.ty.clone(), n, d.span)
+                .scopes.push([])
+                .into(Place.local(x), e)
+                tmps := .scopes.pop().unwrap()
+                if extends(e)
+                    // `r := &geçici()`: geçici, blok sonuna dek yaşar.
+                    .scopes.last_mut().append(tmps)
+                else
+                    .end_locals(&tmps, e.span)
+                .scopes.last_mut().push(x)
+                .vars.insert(*l, Place.local(x))
+                return
+            pl := if is_place(e)
+                .place(e)
+            else
+                t := .temp_of(e)
+                Place.local(t)
+            fail := els.as_ref().map(_ => .block(p.span))
+            .sina(p, &pl, fail)
+            .bind(p, &pl)
+            if (Some(x), Some(f)) := (els, fail)
+                ok := .cur
+                .cur = f
+                // Bağlamalar else kolunda henüz yok; yalnızca önceki kapsam geçerli.
+                bound: List[Int] = pat_locals(p).iter().filter_map(l => .vars.get(l).map(p => p.local))
+                sc := .scopes.last_mut()
+                saved := sc.clone()
+                sc.retain(l => not bound.contains(l))
+                t := .new_local(Ty.unit(), None, x.span)
+                .scoped_into(Place.local(t), x)
+                *.scopes.last_mut() = saved
+                .cur = ok
+
+    // ------------------------------------------------------------ desenler
+
+    match_(~self, d: Place, sc: &Expr, arms: &[hir.Arm], s: Span)
+        .scopes.push([])
+        pl := if is_place(sc)
+            .place(sc)
+        else
+            t := .temp_of(sc)
+            Place.local(t)
+        end := .block(s)
+        for a in arms
+            next := .block(a.span)
+            .scopes.push([])
+            .sina(&a.pat, &pl, Some(next))
+            if Some(g) := &a.guard
+                moves := walk.pat_use(.p, .env, &a.pat) == walk.Use.Move
+                .clone_binds = moves and .parts_cloneable(&a.pat)
+                if moves and not .clone_binds
+                    .diags.push(
+                        Diag.error("E0302", a.span, "koşullu (if'li) dalda değer taşınarak bağlanamaz")
+                            .help("eşleşeni ödünç alın: `when &değer`"),
+                    )
+                .bind(&a.pat, &pl)
+                .clone_binds = false
+                c := .cond(g)
+                ok := .block(g.span)
+                no := .block(g.span)
+                .set_term(Term.If(c, ok, no), g.span)
+                .cur = no
+                n := .scopes.len() - 1
+                .unwind(n, g.span)
+                .goto(next, g.span)
+                .cur = ok
+            else
+                .bind(&a.pat, &pl)
+            .scoped_into(d.clone(), &a.body)
+            .pop_scope(a.body.span)
+            .goto(end, s)
+            .cur = next
+        .set_term(Term.Unreachable, s)
+        .cur = end
+        .pop_scope(s)
+
+    test_bool(~self, r: Rvalue, fail: Int, s: Span)
+        t := .new_local(Ty.Bool, None, s)
+        .assign(Place.local(t), r, s)
+        ok := .block(s)
+        .set_term(Term.If(Operand.Copy(Place.local(t)), ok, fail), s)
+        .cur = ok
+
+    /// Desen uymuyorsa `fail`e dallanır. `fail` yoksa desen çürütülemezdir.
+    sina(~self, p: &Pat, pl: &Place, fail: Int?)
+        Some(f) := fail else return
+        s := p.span
+        cp := () => Operand.Copy(pl.clone())
+        eq := (k: Operand) => Rvalue.Binary(BinOp.Eq, cp(), k, p.ty.clone())
+        when &p.k
+            PK.Wild | PK.Bind(..) -> ()
+            PK.Int(n) ->
+                .check_lit(*n, &p.ty, s)
+                .test_bool(eq(Operand.Int(*n, p.ty.clone())), f, s)
+            PK.Float(n) -> .test_bool(eq(Operand.Float(*n, p.ty.clone())), f, s)
+            PK.Bool(b) -> .test_bool(eq(Operand.Bool(*b)), f, s)
+            PK.Char(c) -> .test_bool(eq(Operand.Char(*c)), f, s)
+            PK.Range(a, b) ->
+                mk := (n: Buyuk) => when p.ty
+                    Ty.Char -> Operand.Char(Char.from(n.to_int()).unwrap_or('\0'))
+                    _ -> Operand.Int(n, p.ty.clone())
+                .check_lit(*a, &p.ty, s)
+                .check_lit(*b, &p.ty, s)
+                .test_bool(Rvalue.Binary(BinOp.Ge, cp(), mk(*a), p.ty.clone()), f, s)
+                .test_bool(Rvalue.Binary(BinOp.Le, cp(), mk(*b), p.ty.clone()), f, s)
+            PK.Str(x) ->
+                st := p.ty.clone()
+                rt := Ty.rf(false, st.clone())
+                lit := .new_local(st, None, s)
+                .assign(Place.local(lit), Rvalue.Use(Operand.Str(x.clone())), s)
+                (a, b) := (.new_local(rt.clone(), None, s), .new_local(rt, None, s))
+                .assign(Place.local(a), Rvalue.Ref(false, pl.clone()), s)
+                .assign(Place.local(b), Rvalue.Ref(false, Place.local(lit)), s)
+                r := .new_local(Ty.Bool, None, s)
+                args := [Operand.Copy(Place.local(a)), Operand.Copy(Place.local(b))]
+                .push(StmtK.Call(.p.lang.fns["str_eq"], [], args, Place.local(r)), s)
+                ok := .block(s)
+                .set_term(Term.If(Operand.Copy(Place.local(r)), ok, f), s)
+                .cur = ok
+            PK.Deref(q) -> .sina(q, &pl.with(Proj.Deref), fail)
+            PK.Tuple(v) ->
+                for (i, q) in v.iter().enumerate()
+                    .sina(q, &pl.with(Proj.Field(i)), fail)
+            PK.Variant(v, ps) ->
+                Ty.Adt(i, _) := &p.ty else return
+                a := &.p.adts[*i]
+                if a.is_enum and a.variants.len() > 1
+                    t := .new_local(INT, None, s)
+                    .assign(Place.local(t), Rvalue.Discr(pl.clone()), s)
+                    c := Rvalue.Binary(BinOp.Eq, Operand.Copy(Place.local(t)), Operand.Int(Buyuk.of(*v), INT), INT)
+                    .test_bool(c, f, s)
+                for (k, q) in ps.iter().enumerate()
+                    .sina(q, &pl.with(if a.is_enum: Proj.Variant(*v, k) else Proj.Field(k)), fail)
+            PK.Or(v) ->
+                ok := .block(s)
+                for q in v
+                    next := .block(s)
+                    .sina(q, pl, Some(next))
+                    .goto(ok, s)
+                    .cur = next
+                .goto(f, s)
+                .cur = ok
+
+    /// Eşleşmiş desenin değişkenlerini bağlar.
+    bind(~self, p: &Pat, pl: &Place)
+        moves := walk.pat_use(.p, .env, p) == walk.Use.Move
+        .bind_rec(p, pl, moves)
+        if moves and not .clone_binds
+            // Taşınmayan parçaları burada bırak, sonra bütünü geçersiz say.
+            .drop_rest(p, pl)
+            .push(StmtK.Consumed(pl.clone()), p.span)
+
+    bind_rec(~self, p: &Pat, pl: &Place, moves: Bool) = when &p.k
+        PK.Bind(l, m) ->
+            v := if .or_vars.contains(l): .vars[l].local else .degisken(*l)
+            r := when m
+                BindMode.Value if .clone_binds and not .p.is_copy(&p.ty, .env) ->
+                    r := .new_local(Ty.rf(false, p.ty.clone()), None, p.span)
+                    .assign(Place.local(r), Rvalue.Ref(false, pl.clone()), p.span)
+                    f := .p.traits[.p.lang.traits["Clone"]].methods[0]
+                    .push(StmtK.Call(f, [p.ty.clone()], [Operand.Copy(Place.local(r))], Place.local(v)), p.span)
+                    .b.notes.push((p.span, .p.show(&p.ty)))
+                    return
+                BindMode.Value -> Rvalue.Use(.use_place(pl.clone(), &p.ty))
+                BindMode.Ref(m) -> Rvalue.Ref(*m, pl.clone())
+            .assign(Place.local(v), r, p.span)
+        PK.Deref(q) -> .bind_rec(q, &pl.with(Proj.Deref), moves)
+        PK.Tuple(v) -> v.iter().enumerate().for_each(((i, q)) => .bind_rec(q, &pl.with(Proj.Field(i)), moves))
+        PK.Variant(v, ps) ->
+            en := (when &p.ty: Ty.Adt(i, _) if .p.adts[*i].is_enum -> true, _ -> false)
+            for (k, q) in ps.iter().enumerate()
+                .bind_rec(q, &pl.with(if en: Proj.Variant(*v, k) else Proj.Field(k)), moves)
+        PK.Or(v) if not pat_locals(p).is_empty() ->
+            // Hangi dalın uyduğu bilinmez: bağlarken yeniden sınanır; son dal kesindir.
+            for l in pat_locals(p)
+                if .or_vars.insert(l): .degisken(l)
+            ok := .block(p.span)
+            for (i, q) in v.iter().enumerate()
+                next := if i + 1 < v.len(): Some(.block(p.span)) else None
+                .sina(q, pl, next)
+                .bind_rec(q, pl, moves)
+                if moves and not .clone_binds: .drop_rest(q, pl)
+                .goto(ok, p.span)
+                .cur = next.unwrap_or(ok)
+        _ -> ()
+
+    parts_cloneable(self, p: &Pat) -> Bool = when &p.k
+        PK.Bind(_, BindMode.Value) -> .p.is_copy(&p.ty, .env) or .p.cloneable(&p.ty, .env, &[])
+        PK.Deref(q) -> .parts_cloneable(q)
+        PK.Tuple(v) | PK.Variant(_, v) | PK.Or(v) -> v.iter().all(q => .parts_cloneable(q))
+        _ -> true
+
+    drop_rest(~self, p: &Pat, pl: &Place) = when &p.k
+        PK.Bind(..) | PK.Deref(_) -> ()
+        PK.Or(_) if not pat_locals(p).is_empty() -> ()
+        PK.Tuple(v) -> v.iter().enumerate().for_each(((i, q)) => .drop_rest(q, &pl.with(Proj.Field(i))))
+        PK.Variant(v, ps) ->
+            Ty.Adt(i, _) := &p.ty else return
+            if .p.adts[*i].drop_impl.is_some()
+                t := .p.show(&p.ty)
+                .diags.push(Diag.error("E0303", p.span, "'{t}' tipi Drop uyguladığı için parçalarına ayrılamaz"))
+                return
+            en := .p.adts[*i].is_enum
+            for (k, q) in ps.iter().enumerate()
+                .drop_rest(q, &pl.with(if en: Proj.Variant(*v, k) else Proj.Field(k)))
+        _ ->
+            if .p.needs_drop(&p.ty, .env): .push(StmtK.Drop(pl.clone()), p.span)
+
+// Dilim alıcıları da (`~[T]` kurulumu) alıcı ödüncü sayılır.
+receiver(e: &Expr) -> Bool = when &e.k
+    EK.Ref(true, x) -> pure_place(x)
+    EK.Adt(_, fs, None) -> fs.first().is_some_and(f => f.1.k is EK.Ref(true, _) and receiver(&f.1))
+    EK.Call(_, _, a) -> a.len() == 1 and e.ty is Ty.Adt(..) and a[0].k is EK.Ref(true, _) and receiver(&a[0])
+    _ -> false
+
+pat_locals(p: &Pat) -> List[Int] = when &p.k
+    PK.Bind(l, _) -> [*l]
+    PK.Deref(q) -> pat_locals(q)
+    PK.Or(v) -> pat_locals(&v[0])
+    PK.Tuple(v) | PK.Variant(_, v) -> v.iter().flat_map(q => pat_locals(q).into_iter()).collect()
+    _ -> []
+
+/// `let` başlatıcısındaki geçicilerin ömrü blok sonuna uzatılmalı mı?
+extends(e: &Expr) -> Bool = when &e.k
+    EK.Ref(_, x) ->
+        var x = x
+        // Bir çağrı sonucunun içinden yeniden ödünç (`f(..)`) uzatılmaz.
+        while EK.Field(b, _) := &x.k: x = b
+        not x.k is EK.Deref(_)
+    EK.Adt(_, fs, _) -> fs.iter().any(f => extends(&f.1))
+    EK.Tuple(v) -> v.iter().any(extends)
+    _ -> false

@@ -8,7 +8,8 @@ Bu güvence **biçimsel olarak kanıtlanmamıştır**. Dayandığı güvenilir p
 
 ## Nasıl sınandı?
 
-- `tests/fail/`: reddedilmesi gereken 163 program (110'i sahiplik; `swap` ile ömür kaçırma, trait/fonksiyon öğesi üzerinden sızdırma, kapanıştan kaçış gibi denetleyiciyi atlatma denemeleri dahil).
+- `tests/fail/`: katı kipte (`NET_KATI=1`) reddedilmesi gereken 181 program (116 tanesi sahiplik; `swap` ile ömür kaçırma, trait/fonksiyon öğesi üzerinden sızdırma, kapanıştan kaçış gibi denetleyiciyi atlatma denemeleri dahil).
+- `crates/net/tests/anlik.rs`: aynı sahiplik programları normal kipte derlenir; derleyicinin kopyayla çözüp kabul ettikleri (şu an 38) AddressSanitizer altında çalıştırılır.
 - `tests/pass/` hata ayıklama, release ve **AddressSanitizer** altında çalışır.
 - Ön yüz bulandırması: 2800 bozulmuş programda çökme yok (`NET_FUZZ`, `NET_SEED` ile sürdürülebilir).
 - Bellek büyümesi: 10.000 yinelemelik karma yükte 24 KB (sızıntı yok).
@@ -17,7 +18,7 @@ Bu güvence **biçimsel olarak kanıtlanmamıştır**. Dayandığı güvenilir p
 
 ### Geliştirme sırasında bulunan önemli hatalar
 
-**`& &mut T` üzerinden yazma.** Tip denetleyicisi, `&self` arkasındaki `&mut` alanı değiştirilebilir sayıyordu. `unsafe` içermeyen bir program aynı listeye iki `&mut` alıp serbest bırakılmış bellek okuyabiliyordu. Tip denetimi düzeltildi. Ayrıca aynı kuralı MIR üzerinde bağımsız denetleyen ikinci bir geçiş (`verify_mut`) eklendi ve kaçış yolları `tests/fail/odunc.nt`'a yazıldı.
+**`& ~T` üzerinden yazma.** Tip denetleyicisi, `&self` arkasındaki `~` alanı değiştirilebilir sayıyordu. `unsafe` içermeyen bir program aynı listeye iki `~` alıp serbest bırakılmış bellek okuyabiliyordu. Tip denetimi düzeltildi. Ayrıca aynı kuralı MIR üzerinde bağımsız denetleyen ikinci bir geçiş (`verify_mut`) eklendi ve kaçış yolları `tests/fail/odunc.nt`'a yazıldı.
 
 **Erken dönüş.** `f(g()?)` gibi ifadelerde erken dönüş, henüz başlatılmamış geçiciyi yok ediyordu (geçersiz `free`). Düzeltildi, `tests/pass/erken.nt` eklendi ve aynı türden hataları derleme anında yakalayan MIR doğrulayıcısı yazıldı.
 
@@ -27,7 +28,7 @@ Bu güvence **biçimsel olarak kanıtlanmamıştır**. Dayandığı güvenilir p
 - `Map` tohumu her haritada rastgeledir; karma fonksiyonu kriptografik **değildir**.
 - `json.parse` derinliği 256 ile sınırlar, `read_line` (ağ) satırı 1 MB ile.
 - `random.Random` kriptografik değildir; `random.secure_int` işletim sistemi kaynağını kullanır.
-- `Send`, "başka iş parçacığına taşınabilir" ile birlikte "ortak okunabilir" anlamına da gelir. `unsafe impl Send` yazan ikisini de garanti etmelidir.
+- `Send`, "başka iş parçacığına taşınabilir" ile birlikte "ortak okunabilir" anlamına da gelir. `unsafe Tip: Send` yazan ikisini de garanti etmelidir.
 - `net` şifresizdir. TLS yoktur; gizli veri göndermeyin.
 - Paket yöneticisi git'te yalnızca `https, http, ssh, git, file` taşıyıcılarına izin verir (`ext::` komut çalıştırma engelli), `-` ile başlayan adresleri reddeder, commit'i `net.lock` ile sabitler. Paketlerde derleme betiği yoktur; yine de bağımlılık kodu programınızın yetkileriyle çalışır.
 

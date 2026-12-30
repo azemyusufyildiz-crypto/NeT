@@ -1,8 +1,8 @@
 /// Basit iki boyutlu geometri paketi.
 pub use donusum.kaydir
 
-pub struct Nokta with Copy, Show, Eq { pub x: Float, pub y: Float }
+pub type Nokta(pub x: Float, pub y: Float): Copy, Show, Eq
 
-pub fn uzaklik(a: Nokta, b: Nokta) -> Float { ((a.x - b.x).pow(2) + (a.y - b.y).pow(2)).sqrt() }
+pub uzaklik(a, b: Nokta) -> Float = ((a.x - b.x).pow(2) + (a.y - b.y).pow(2)).sqrt()
 
-test "3-4-5 üçgeni" { assert_eq(uzaklik(Nokta { x: 0, y: 0 }, Nokta { x: 3, y: 4 }), 5.0) }
+test "3-4-5 üçgeni": assert_eq(uzaklik(Nokta(x: 0, y: 0), Nokta(x: 3, y: 4)), 5.0)

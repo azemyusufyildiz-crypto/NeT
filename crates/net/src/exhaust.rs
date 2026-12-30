@@ -20,8 +20,8 @@ pub fn check(p: &mut Program, root: &Expr) {
             if arms.iter().all(|a| !has_err(&a.pat)) && s.ty != Ty::Error {
                 if let Some(w) = useful(p, &rows, &[wild(&s.ty, s.span)]) {
                     ds.push(
-                        Diag::error("E0301", s.span, format!("match tüm durumları kapsamıyor: '{}' ele alınmamış", w[0]))
-                            .help("eksik dalı ya da `_ => ...` dalını ekleyin"),
+                        Diag::error("E0301", s.span, format!("`when` tüm durumları kapsamıyor: '{}' ele alınmamış", w[0]))
+                            .help("eksik dalı ya da `_ -> ...` dalını ekleyin"),
                     );
                 }
             }
@@ -32,8 +32,8 @@ pub fn check(p: &mut Program, root: &Expr) {
                     if !has_err(pt) && !matches!(pt.k, PK::Bind(..)) {
                         if let Some(w) = useful(p, &[vec![pt.clone()]], &[wild(&pt.ty, pt.span)]) {
                             ds.push(
-                                Diag::error("E0301", pt.span, format!("let deseni her değere uymaz: '{}' ele alınmamış", w[0]))
-                                    .help("`let desen = değer else { return }` ya da `match` kullanın"),
+                                Diag::error("E0301", pt.span, format!("desen her değere uymaz: '{}' ele alınmamış", w[0]))
+                                    .help("`desen := değer else return` ya da `when` kullanın"),
                             );
                         }
                     }
@@ -163,7 +163,7 @@ fn describe(p: &Program, t: &Ty, c: &Ctor, sub: &[String]) -> String {
         (Ctor::Variant(i), Ty::Adt(a, _)) => {
             let ad = &p.adts[*a];
             if !ad.is_enum {
-                return format!("{} {{ .. }}", ad.name);
+                return format!("{}(..)", ad.name);
             }
             let n = &ad.variants[*i].name;
             if sub.is_empty() { n.to_string() } else { format!("{n}({})", sub.join(", ")) }

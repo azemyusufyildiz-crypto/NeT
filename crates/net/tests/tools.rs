@@ -25,7 +25,7 @@ fn git(d: &Path, args: &[&str]) {
 #[test]
 fn debug_info() {
     let dir = dir("dwarf");
-    let src = "fn topla(a: Int, b: Int) -> Int {\n    let x = a + b\n    let ad = \"iç\" + \"x\"\n    { let x = 1.5; print(x) }\n    print(\"{x} {ad}\")\n    x\n}\nfn main() { print(topla(40, 2)) }\n";
+    let src = "topla(a, b: Int) -> Int\n    x := a + b\n    ad := \"iç\" + \"x\"\n    for x in [1.5]: print(x)\n    print(\"{x} {ad}\")\n    x\nmain() = print(topla(40, 2))\n";
     std::fs::write(dir.join("d.nt"), src).unwrap();
     let run = |c: &mut Command| c.current_dir(&dir).output().ok().map(|o| (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)));
     let (ok, o) = run(Command::new(env!("CARGO_BIN_EXE_net")).args(["build", "d.nt", "-o", "d"])).unwrap();
@@ -66,7 +66,7 @@ fn new_run_test() {
     assert!(o.contains("1 geçti, 0 kaldı"));
     // Bağımlılık ekle, kullan, kaldır.
     assert_eq!(net(&p, &["add", "kitap", "--path", "../kitap"]).0, 0);
-    std::fs::write(p.join("src/main.nt"), "use kitap\nfn main() { print(kitap.add(2, 2)) }\n").unwrap();
+    std::fs::write(p.join("src/main.nt"), "use kitap\nmain() = print(kitap.add(2, 2))\n").unwrap();
     assert_eq!(net(&p, &["run", "--release"]), (0, "4\n".into()));
     assert_eq!(net(&p, &["add", "yok", "--path", "../yok"]).0, 1);
     assert!(!std::fs::read_to_string(p.join("net.toml")).unwrap().contains("yok"), "başarısız ekleme bildirimi değiştirmemeli");
@@ -87,10 +87,10 @@ fn git_dependency_is_locked() {
     let url = format!("file://{}", lib.display());
     let (c, o) = net(&app, &["add", "kutup", "--git", &url]);
     assert_eq!(c, 0, "{o}");
-    std::fs::write(app.join("src/main.nt"), "use kutup\nfn main() { print(kutup.add(1, 1)) }\n").unwrap();
+    std::fs::write(app.join("src/main.nt"), "use kutup\nmain() = print(kutup.add(1, 1))\n").unwrap();
     assert_eq!(net(&app, &["run"]), (0, "2\n".into()));
     // Yukarı akış değişse de kilit eski sürümü korur; update yeniler.
-    std::fs::write(lib.join("src/lib.nt"), "pub fn add(a: Int, b: Int) -> Int { a + b + 100 }\n").unwrap();
+    std::fs::write(lib.join("src/lib.nt"), "pub add(a, b: Int) -> Int = a + b + 100\n").unwrap();
     git(&lib, &["commit", "-q", "-am", "2"]);
     assert_eq!(net(&app, &["run"]), (0, "2\n".into()));
     assert_eq!(net(&app, &["update"]).0, 0);
@@ -116,10 +116,51 @@ fn std_unit_tests() {
     assert_eq!(c, 0, "{o}");
 }
 
+/// Kütüphane gövdeleri normalde kullanıldıkça işlenir; burada hepsi denetlenir.
+#[test]
+fn whole_std_checks() {
+    let r = root();
+    std::fs::create_dir_all(r.join("build/test/tools")).unwrap();
+    let f = r.join("build/test/tools/std_hepsi.nt");
+    let uses: String = std::fs::read_dir(r.join("std")).unwrap().flatten().filter_map(|e| {
+        let n = e.file_name().into_string().unwrap();
+        n.strip_suffix(".nt").filter(|n| !n.starts_with("prelude")).map(|n| format!("use std.{n}\n"))
+    }).collect();
+    std::fs::write(&f, uses + "main() = ()\n").unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_net")).arg("check").arg(&f).env("NET_STD", "1").output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+#[test]
+fn copies_are_listed_and_builds_are_cached() {
+    let d = dir("kopya");
+    std::fs::write(d.join("a.nt"), "oku(l: List[Int]) -> Int = l.len()\nmain()\n    a := [1]\n    print(oku(a))\n    b := a\n    print(a.len() + b.len())\n").unwrap();
+    assert_eq!(net(&d, &["check", "--kopyalar", "a.nt"]), (0, "a.nt:5:10: List[Int] kopyalanıyor\n1 kopya\n".into()));
+    assert_eq!(net(&d, &["run", "a.nt"]), (0, "1\n2\n".into()));
+    let exe = d.join("build/debug/a");
+    let first = std::fs::metadata(&exe).unwrap().modified().unwrap();
+    assert_eq!(net(&d, &["run", "a.nt"]), (0, "1\n2\n".into()));
+    assert_eq!(std::fs::metadata(&exe).unwrap().modified().unwrap(), first, "değişmeyen program yeniden derlenmemeli");
+    std::fs::write(d.join("a.nt"), "main() = print(3)\n").unwrap();
+    assert_eq!(net(&d, &["run", "a.nt"]), (0, "3\n".into()));
+}
+
+#[test]
+fn fmt_shows_mutation_and_loops_warn() {
+    let d = dir("degisim");
+    let src = "ekle(l: ~List[Int]) = l.push(1)\nmain()\n    var a = [1]\n    ekle(a)\n    for _ in 0..2\n        b := a\n        print(b.len() + a.len())\n";
+    std::fs::write(d.join("a.nt"), src).unwrap();
+    let (c, o) = net(&d, &["check", "a.nt"]);
+    assert!(c == 0 && o.contains("U0005") && o.contains("a.nt:6:14"), "{o}");
+    assert_eq!(net(&d, &["fmt", "a.nt"]).0, 0);
+    assert_eq!(std::fs::read_to_string(d.join("a.nt")).unwrap(), src.replace("ekle(a)", "ekle(~a)"));
+    assert_eq!(net(&d, &["fmt", "--check", "a.nt"]).0, 0);
+}
+
 #[test]
 fn failing_test_reports() {
     let d = dir("fail");
-    std::fs::write(d.join("a.nt"), "test \"iyi\" {}\ntest \"kötü\" { assert_eq(1, 2) }\n").unwrap();
+    std::fs::write(d.join("a.nt"), "test \"iyi\": ()\ntest \"kötü\": assert_eq(1, 2)\n").unwrap();
     let (c, o) = net(&d, &["test", "a.nt"]);
     assert_eq!(c, 1);
     assert!(o.contains("KALDI   kötü") && o.contains("sol: 1") && o.contains("1 geçti, 1 kaldı"), "{o}");
@@ -127,12 +168,12 @@ fn failing_test_reports() {
 
 #[test]
 fn fmt_is_idempotent_and_safe() {
-    let ugly = "fn   main( ){\nlet x=1+2*-3 // yorum\n\n\n\nif x>1{print( x )}else{\nprint(\"a{x+1}b\")\n}\nlet f=|(a,b),c|a+b&c\n[1,2]\n.iter()\n.map(|x|x*2)\n}\n";
+    let ugly = "[T:Show]List[T] :K\n   a( ~self,x:~T )=.b+=0.. .n\nmain( )\n  x:=1+2*-3 // yorum\n\n\n\n  if x>1:print( x )else\n     print(\"a{x+1}b\")\n     // son\n  f:=((a,b),c)=>a+b&^c\n  g(P(x :1,y:),y=>\n        y\n      )\n  [1,2]\n      .iter()\n      .map(x=>x*2)\n";
     let a = net::fmt::format(ugly).unwrap();
     assert_eq!(net::fmt::format(&a).unwrap(), a, "ikinci biçimleme bir şey değiştirmemeli");
     assert_eq!(
         a,
-        "fn main() {\n    let x = 1 + 2 * -3  // yorum\n\n    if x > 1 { print(x) } else {\n        print(\"a{x+1}b\")\n    }\n    let f = |(a, b), c| a + b & c\n    [1, 2]\n        .iter()\n        .map(|x| x * 2)\n}\n"
+        "[T: Show] List[T]: K\n    a(~self, x: ~T) = .b += 0.. .n\nmain()\n    x := 1 + 2 * -3  // yorum\n\n    if x > 1: print(x) else\n        print(\"a{x + 1}b\")\n        // son\n    f := ((a, b), c) => a + b & ^c\n    g(P(x: 1, y:), y =>\n        y\n        )\n    [1, 2]\n        .iter()\n        .map(x => x * 2)\n"
     );
     for d in ["std", "examples", "tests/pass", "bench"] {
         for e in std::fs::read_dir(root().join(d)).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "nt")) {
@@ -159,7 +200,7 @@ fn front_end_never_panics() {
         .iter()
         .map(|f| std::fs::read_to_string(root().join(f)).unwrap())
         .collect();
-    let bits = ["{", "}", "(", ")", "[", "]", "|", "&", "&mut ", "*", "?", ".", "let ", "match ", "self", "0", "\"", "=>", " ", "\n", "fn ", "move ", "None", "x", "-", "..", "as "];
+    let bits = ["{", "}", "(", ")", "[", "]", "|", "&", "~", "*", "?", ".", ":=", ":", "=", "when ", "if ", "else ", "self", "0", "\"", "=>", "->", " ", "\n", "\n    ", "\n        ", "do ", "move ", "None", "x", "-", "..", "as "];
     for k in 0..env("NET_FUZZ", 200) as usize {
         let t: Vec<char> = src[k % src.len()].chars().collect();
         let mut t = t;
@@ -178,6 +219,7 @@ fn front_end_never_panics() {
         let f = PathBuf::from("/bulanik/main.nt");
         let pk = net::resolve::Package { name: "t".into(), src: "/bulanik".into(), deps: Default::default() };
         let r = std::panic::catch_unwind(|| {
+            let _ = net::fmt::format(&text);
             let (p, _) = net::driver::analyze(&f, vec![pk], [(f.clone(), text.clone())].into(), k % 2 == 0);
             p.diags.iter().map(|d| p.sm.render(d, false)).collect::<String>()
         });
@@ -228,19 +270,19 @@ fn lsp() {
         o
     };
     let uri = "file:///lsp%20deneme/a.nt";
-    let src = "struct P { pub ad: String }\nfn f(p: &P) -> Int { p.ad.len() }\nfn main() {\n    let çç = [1, 2]\n    print(f(P { ad: \"x\" }) + çç.yok())\n}\n";
+    let src = "type P(pub ad: String)\nf(p: &P) -> Int = p.ad.len()\nmain()\n    çç := [1, 2]\n    print(f(P(ad: \"x\")) + çç.yok())\n";
     s.send(&format!(r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{uri}","text":{}}}}}}}"#, doc(src)));
     let d = s.recv();
     let ds = d.get("params").get("diagnostics");
     assert_eq!(ds.idx(0).get("code").str(), "E0213", "{ds:?}");
-    assert_eq!(ds.idx(0).get("range").get("start").get("character").num(), 32, "UTF-16 sütunu");
+    assert_eq!(ds.idx(0).get("range").get("start").get("character").num(), 29, "UTF-16 sütunu");
     let at = |l: usize, c: usize| format!(r#"{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":{l},"character":{c}}}}}"#);
-    assert!(s.ask("textDocument/hover", &at(4, 30)).get("contents").get("value").str().contains("çç: List[Int]"));
+    assert!(s.ask("textDocument/hover", &at(4, 26)).get("contents").get("value").str().contains("çç: List[Int]"));
     assert_eq!(s.ask("textDocument/definition", &at(4, 10)).get("range").get("start").get("line").num(), 1);
     let fixed = src.replace("çç.yok()", "çç.");
     s.send(&format!(r#"{{"jsonrpc":"2.0","method":"textDocument/didChange","params":{{"textDocument":{{"uri":"{uri}"}},"contentChanges":[{{"text":{}}}]}}}}"#, doc(&fixed)));
     s.recv();
-    let l = s.ask("textDocument/completion", &at(4, 32));
+    let l = s.ask("textDocument/completion", &at(4, 29));
     let net::json::J::Arr(v) = &l else { panic!() };
     assert!(v.iter().any(|x| x.get("label").str() == "push"), "{} öneri", v.len());
     assert!(!v.iter().any(|x| x.get("label").str() == "grow"), "özel metotlar önerilmemeli");

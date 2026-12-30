@@ -4,6 +4,7 @@ use crate::diag::{Diag, Level};
 use crate::resolve::{Loader, Package};
 use crate::types::*;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
@@ -12,6 +13,7 @@ use std::rc::Rc;
 pub fn analyze(root: &Path, packages: Vec<Package>, overlay: HashMap<PathBuf, String>, hovers: bool) -> (Program, Option<Mirs>) {
     let mut l = Loader::new(packages, overlay);
     l.p.want_hovers = hovers;
+    l.p.strict = std::env::var_os("NET_KATI").is_some();
     let mut p = l.load(root);
     if p.has_errors() && !hovers {
         finish_diags(&mut p);
@@ -22,27 +24,78 @@ pub fn analyze(root: &Path, packages: Vec<Package>, overlay: HashMap<PathBuf, St
         finish_diags(&mut p);
         return (p, None);
     }
-    let mut mirs = Mirs { fns: HashMap::new(), closures: HashMap::new() };
+    let mirs = Mirs::default();
     let mut reqs = HashMap::new();
-    let mut ids: Vec<FnId> = p.bodies.keys().copied().collect();
+    // Standart kütüphane gövdeleri kod üretiminde, kullanıldıkça işlenir. NET_STD=1 hepsini denetler.
+    let all = std::env::var_os("NET_STD").is_some();
+    let mut ids: Vec<FnId> = p.bodies.keys().copied().filter(|f| all || !p.modules[p.fns[*f].module].is_std).collect();
     ids.sort();
     let mut ds: Vec<Diag> = vec![];
+    let mut fns = vec![];
+    let mut inner = vec![];
     for id in ids {
-        let (mut b, cl, d) = crate::lower::lower_fn(&p, id, &p.bodies[&id]);
+        let (b, cl, d) = crate::lower::lower_fn(&p, id, &p.bodies[&id]);
         ds.extend(d);
+        fns.push((id, b));
+        inner.push(cl);
+    }
+    // Sahiplik geçişi. Standart kütüphane kopyalarını açıkça yazar, ona uygulanmaz.
+    let ro = crate::own::read_only(&p, &fns);
+    let mut lends = crate::own::Lends::new(&p);
+    for ((id, b), cl) in fns.iter_mut().zip(&mut inner) {
+        let f = &p.fns[*id];
+        if !p.modules[f.module].is_std {
+            for b in cl.iter_mut().map(|c| &mut c.1).chain([b]) {
+                crate::own::resolve(&p, &f.generics.bounds, b, &ro, &mut lends);
+            }
+        }
+    }
+    lends.declare(&mut p);
+    let mut copies = vec![];
+    let mut heavy = vec![];
+    for ((id, mut b), cl) in fns.into_iter().zip(inner) {
         let env = &p.fns[id].generics.bounds;
         // Kapanışlar içten dışa denetlenir; gerekleri kurucuya aktarılır.
         for (cid, mut cb) in cl {
-            ds.extend(crate::borrowck::check_body(&p, id, env, &mut cb, &mut reqs));
-            mirs.closures.insert(cid, Rc::new(cb));
+            ds.extend(crate::borrowck::check_or_snapshot(&p, id, env, &mut cb, &mut reqs));
+            copies.extend(cb.notes.iter().cloned());
+            heavy.extend(cb.heavy.iter().cloned());
+            mirs.closures.borrow_mut().insert(cid, Rc::new(cb));
         }
-        ds.extend(crate::borrowck::check_body(&p, id, env, &mut b, &mut reqs));
-        mirs.fns.insert(id, Rc::new(b));
+        ds.extend(crate::borrowck::check_or_snapshot(&p, id, env, &mut b, &mut reqs));
+        copies.extend(b.notes.iter().cloned());
+        heavy.extend(b.heavy.iter().cloned());
+        mirs.fns.borrow_mut().insert(id, Rc::new(b));
+    }
+    for (s, t) in heavy {
+        let d = Diag::warning("U0005", s, format!("döngünün her turunda '{t}' kopyalanıyor"));
+        ds.push(d.help("`&` ile ödünç alın ya da kopyayı döngüden önce yapın; bilerek ise `.clone()` yazın"));
     }
     p.diags.extend(ds);
     finish_diags(&mut p);
+    copies.sort_by_key(|c| (c.0.file, c.0.lo));
+    copies.dedup();
+    p.copies = copies;
     let ok = !p.has_errors();
+    if ok {
+        lends.build(&mut p, &mut mirs.fns.borrow_mut());
+    }
     (p, ok.then_some(mirs))
+}
+
+/// Bir standart kütüphane fonksiyonunu ve kapanışlarını indirger, denetler, `m`ye ekler.
+pub fn lower_std(p: &Program, id: FnId, m: &Mirs) -> Option<Vec<Diag>> {
+    let (mut b, cl, mut ds) = crate::lower::lower_fn(p, id, p.bodies.get(&id)?);
+    let env = &p.fns[id].generics.bounds;
+    let mut reqs = HashMap::new();
+    for (cid, mut cb) in cl {
+        ds.extend(crate::borrowck::check_body(p, id, env, &mut cb, &mut reqs, &mut Default::default()));
+        m.closures.borrow_mut().insert(cid, Rc::new(cb));
+    }
+    ds.extend(crate::borrowck::check_body(p, id, env, &mut b, &mut reqs, &mut Default::default()));
+    m.fns.borrow_mut().insert(id, Rc::new(b));
+    ds.retain(|d| d.level == Level::Error);
+    Some(ds)
 }
 
 /// Tek dosyalık programı bellekte WebAssembly'ye derler (deneme sayfası). Hata yoksa ikinci
@@ -73,6 +126,8 @@ pub struct Options {
     pub wasm: bool,
     pub mode: Mode,
     pub link: Vec<String>,
+    /// Değişmeyen programı yeniden derleme (yalnızca `build/` klasöründe).
+    pub cache: bool,
 }
 
 pub fn build(p: &mut Program, m: &Mirs, o: &Options) -> Result<(), String> {
@@ -85,17 +140,29 @@ pub fn build(p: &mut Program, m: &Mirs, o: &Options) -> Result<(), String> {
         let w = crate::wasm::translate(&ir)?;
         return std::fs::write(&o.out, w).map_err(|e| format!("{} yazılamadı: {e}", o.out.display()));
     }
+    let rt = if o.emit_ir { PathBuf::new() } else { runtime_lib()? };
+    let cc = std::env::var("NET_CC").unwrap_or_else(|_| "clang".into());
+    let san = std::env::var_os("NET_SANITIZE").is_some();
+    // Üretilen kod ve seçenekler son derlemeyle aynıysa dosya olduğu gibi kullanılır.
+    let stamp = |f: &Path| std::fs::metadata(f).ok().map(|m| (m.len(), m.modified().ok()));
+    let mark = o.out.with_extension("iz");
+    let key = |out: &Path| {
+        let mut h = std::hash::DefaultHasher::new();
+        (env!("CARGO_PKG_VERSION"), &ir, o.release, &o.link, &cc, san, &rt, stamp(&rt), stamp(out)).hash(&mut h);
+        format!("{:016x}", h.finish())
+    };
+    if o.cache && !o.emit_ir && o.out.exists() && std::fs::read_to_string(&mark).is_ok_and(|k| k == key(&o.out)) {
+        return Ok(());
+    }
     let ll = o.out.with_extension("ll");
-    std::fs::write(&ll, ir).map_err(|e| format!("{} yazılamadı: {e}", ll.display()))?;
+    std::fs::write(&ll, &ir).map_err(|e| format!("{} yazılamadı: {e}", ll.display()))?;
     if o.emit_ir {
         return Ok(());
     }
-    let rt = runtime_lib()?;
-    let cc = std::env::var("NET_CC").unwrap_or_else(|_| "clang".into());
     let mut c = Command::new(&cc);
     c.arg(if o.release { "-O2" } else { "-O0" }).arg("-Wno-override-module").arg(&ll).arg(&rt).arg("-o").arg(&o.out);
     c.args(["-lm", "-ldl", "-Wl,--gc-sections"]);
-    if std::env::var_os("NET_SANITIZE").is_some() {
+    if san {
         c.arg("-fsanitize=address");
     } else if o.release {
         c.arg("-Wl,-s");
@@ -109,6 +176,9 @@ pub fn build(p: &mut Program, m: &Mirs, o: &Options) -> Result<(), String> {
         return Err(format!("bağlama/kod üretimi başarısız:\n{}", String::from_utf8_lossy(&r.stderr)));
     }
     let _ = std::fs::remove_file(&ll);
+    if o.cache {
+        let _ = std::fs::write(&mark, key(&o.out));
+    }
     Ok(())
 }
 
@@ -119,7 +189,7 @@ fn main_fn(p: &Program, mode: Mode) -> Result<Option<FnId>, String> {
     // Kök modül en son std'den sonra yüklenen ilk kullanıcı modülüdür.
     let root = p.modules.iter().position(|m| !m.is_std).ok_or("kök modül yok")?;
     let Some((Def::Fn(f), _)) = p.modules[root].scope.get("main") else {
-        return Err("'main' fonksiyonu bulunamadı: `fn main() { ... }` ekleyin".into());
+        return Err("'main' fonksiyonu bulunamadı: `main() = ...` ekleyin".into());
     };
     let i = &p.fns[*f];
     let ok_ret = i.body_ret.is_unit() || i.body_ret == p.adt("Result", vec![Ty::unit(), p.adt("Error", vec![])]);

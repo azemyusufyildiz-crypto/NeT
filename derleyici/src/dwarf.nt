@@ -1,0 +1,124 @@
+use diag.(SourceMap, Span)
+use ek.*
+use mir.(Body, StmtK)
+use std.os
+use types.Ty
+
+// DWARF hata ayıklama bilgisi: LLVM metadata düğümleri üretir.
+//
+// Hata ayıklama derlemesinde her fonksiyon için satır tablosu, kullanıcı kodundaki adlı
+// değişkenler için de konum ve tip yazılır; `gdb`/`lldb` ile kaynak düzeyinde izlenir.
+
+/// Derleyici sürümü.
+pub const SURUM: String = "0.1.0"
+
+pub type Dwarf: Default
+    nodes: List[String]
+    files: Map[Int, Int]
+    /// Tip -> düğüm; `None` sıfır boyutlu (gösterilmeyen) tiptir.
+    pub types: Map[Ty, Int?]
+    locs: Map[(Int, Int, Int), Int]
+    /// Başka dosyadan gelen (makro, sabit) deyimler için kapsam.
+    foreign: Map[(Int, Int), Int]
+    unit: Int
+
+/// Metadata metni: yalnızca tırnak, ters bölü ve denetim karakterleri kaçırılır.
+pub quote(s: &String) -> String
+    var o = "\""
+    for b in s.chars()
+        if b == '"' or b == '\\' or (b as Int) < 32 or b as Int >= 127 and (b as Int) < 160
+            o.push("\\{onaltilik(b as U64, 2)}")
+        else
+            o.push_char(b)
+    o.push("\"")
+    o
+
+Dwarf
+    pub new(sm: &SourceMap, root: Int) -> Dwarf
+        var d = Dwarf.default()
+        f := d.file(sm, root)
+        d.unit = d.node("distinct !DICompileUnit(language: DW_LANG_C99, file: !{f}, producer: \"net {SURUM}\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)")
+        d
+    pub node(~self, s: String) -> Int
+        .nodes.push(s)
+        .nodes.len() - 1
+    /// Kendine başvuran tipler için önce numara ayrılır.
+    pub reserve(~self) -> Int = .node("")
+    pub fill(~self, i: Int, s: String) = .nodes[i] = s
+    pub list(v: &[Int]) -> String = "!\{{v.iter().map(i => "!{i}").join(", ")}\}"
+    pub file(~self, sm: &SourceMap, f: Int) -> Int
+        if Some(i) := .files.get(&f): return *i
+        dir := os.current_dir().unwrap_or("")
+        i := .node("!DIFile(filename: {quote(&sm.files[f].path)}, directory: {quote(&dir)})")
+        .files.insert(f, i)
+        i
+    pub function(~self, sm: &SourceMap, name, link: &String, s: Span, types: List[Int?]) -> Int
+        f := .file(sm, s.file)
+        line := sm.line_col(s.file, s.lo).0
+        t: List[String] = types.iter().map(t => t.map_or("null", i => "!{i}")).collect()
+        t := .node("!\{{t.join(", ")}\}")
+        t := .node("!DISubroutineType(types: !{t})")
+        u := .unit
+        .node("distinct !DISubprogram(name: {quote(name)}, linkageName: {quote(link)}, scope: !{f}, file: !{f}, line: {line}, type: !{t}, scopeLine: {line}, spFlags: DISPFlagLocalToUnit | DISPFlagDefinition, unit: !{u})")
+    pub block(~self, sm: &SourceMap, scope: Int, s: Span) -> Int
+        f := .file(sm, s.file)
+        (l, c) := sm.line_col(s.file, s.lo)
+        .node("distinct !DILexicalBlock(scope: !{scope}, file: !{f}, line: {l}, column: {c})")
+    /// `home`: kapsamın ait olduğu dosya.
+    pub loc(~self, sm: &SourceMap, scope, home: Int, s: Span) -> Int
+        scope := if s.file == home
+            scope
+        else if Some(i) := .foreign.get(&(scope, s.file))
+            *i
+        else
+            f := .file(sm, s.file)
+            i := .node("!DILexicalBlockFile(scope: !{scope}, file: !{f}, discriminator: 0)")
+            .foreign.insert((scope, s.file), i)
+            i
+        (l, c) := sm.line_col(s.file, s.lo)
+        if Some(i) := .locs.get(&(scope, l, c)): return *i
+        i := .node("!DILocation(line: {l}, column: {c}, scope: !{scope})")
+        .locs.insert((scope, l, c), i)
+        i
+    /// `arg`: 1'den başlayan parametre sırası; 0 ise yerel değişken.
+    pub variable(~self, sm: &SourceMap, scope: Int, name: &String, arg: Int, s: Span, ty: Int) -> Int
+        f := .file(sm, s.file)
+        l := sm.line_col(s.file, s.lo).0
+        a := if arg > 0: "arg: {arg}, " else ""
+        .node("!DILocalVariable(name: {quote(name)}, {a}scope: !{scope}, file: !{f}, line: {l}, type: !{ty})")
+    pub finish(var self) -> String
+        v := .node("!\{i32 7, !\"Dwarf Version\", i32 4\}")
+        d := .node("!\{i32 2, !\"Debug Info Version\", i32 3\}")
+        var o = "\n!llvm.dbg.cu = !\{!{.unit}\}\n!llvm.module.flags = !\{!{v}, !{d}\}\n"
+        for (i, n) in .nodes.iter().enumerate(): o.push("!{i} = {n}\n")
+        o
+
+/// Bir yerelin kaynakta göründüğü aralık ve sözcük kapsamı.
+pub type Var
+    pub local: Int
+    pub lo: Int
+    pub hi: Int
+    pub block: Int
+
+/// Adlı değişkenler, tanım sırasıyla. Kapsam sonu `StorageDead` deyimlerinden okunur
+/// böylece gölgelenen adlar doğru değere çözülür.
+pub variables(b: &Body) -> List[Var]
+    var hi: Map[Int, Int] = Map.new()
+    for s in b.blocks.iter().flat_map(x => x.stmts.iter())
+        if StmtK.StorageDead(l) := s.k
+            if s.span.file == b.span.file
+                h := hi.get_or_insert(l, () => 0)
+                *h = (*h).max(s.span.hi)
+    var v: List[Var] = b
+        .locals
+        .iter()
+        .enumerate()
+        .skip(b.nargs + 1)
+        .filter(((_, l)) => l.span.file == b.span.file and l.name.as_ref().is_some_and(n => shown(n)))
+        .map(((i, l)) => Var(local: i, lo: l.span.lo, hi: hi.get(&i).cloned().filter(h => *h > l.span.lo).unwrap_or(0xFFFF_FFFF), block: 0))
+        .collect()
+    v.sort_by_key(x => x.lo)
+    v
+
+/// Derleyicinin ürettiği geçici adlar gösterilmez.
+pub shown(n: &String) -> Bool = not n.contains("$") and not n.contains("#") and not n.contains("<")

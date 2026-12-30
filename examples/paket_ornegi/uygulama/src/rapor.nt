@@ -1,1 +1,1 @@
-pub fn yaz(baslik: &String, deger: Float) { print("{baslik:<10}: {deger:.1}") }
+pub yaz(baslik: &String, deger: Float) = print("{baslik:<10}: {deger:.1}")

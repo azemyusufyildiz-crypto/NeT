@@ -3,14 +3,13 @@
 Parametre ve dönüş tipleri yazılır. Son ifade dönüş değeridir:
 
 ```net
-fn alan(en: Int, boy: Int) -> Int { en * boy }
+alan(en, boy: Int) -> Int = en * boy
 
-fn mutlak(n: Int) -> Int {
-    if n < 0 { return -n }
+mutlak(n: Int) -> Int
+    if n < 0: return -n
     n
-}
 
-fn main() { print("{alan(3, 4)} {mutlak(-5)}") }
+main() = print("{alan(3, 4)} {mutlak(-5)}")
 ```
 ```çıktı
 12 5
@@ -20,20 +19,19 @@ fn main() { print("{alan(3, 4)} {mutlak(-5)}") }
 
 | Yazım | Anlamı | Çağrı |
 |---|---|---|
-| `x: T` | sahipliği alır | `f(x)` |
+| `x: T` | değeri alır; yalnızca okuyorsa ödünç alır | `f(x)` |
 | `x: &T` | okumak için ödünç alır | `f(x)` |
-| `x: &mut T` | değiştirmek için ödünç alır | `f(&mut x)` |
+| `x: ~T` | değiştirmek için ödünç alır | `f(~x)` ya da `f(x)` |
 | `var x: T` | sahipliği alır, içeride değiştirebilir | `f(x)` |
 
 ```net
-fn uzunluk(s: &String) -> Int { s.len() }
-fn unlem(s: &mut String) { s.push("!") }
+uzunluk(s: &String) -> Int = s.len()
+unlem(s: ~String) = s.push("!")
 
-fn main() {
+main()
     var mesaj = "selam"
-    unlem(&mut mesaj)
+    unlem(~mesaj)
     print("{mesaj} {uzunluk(mesaj)}")
-}
 ```
 ```çıktı
 selam! 6
@@ -44,35 +42,33 @@ selam! 6
 Kapanış, çevresindeki değişkenleri kullanabilen adsız fonksiyondur:
 
 ```net
-fn main() {
-    let carpan = 3
-    let carp = |x| x * carpan
+main()
+    carpan := 3
+    carp := x => x * carpan
     print(carp(5))
 
     var sayac = 0
-    let artir = || { sayac += 1 }
+    artir := () => sayac += 1
     artir()
     artir()
     print(sayac)
-}
 ```
 ```çıktı
 15
 2
 ```
 
-Kapanış, yakaladığı değişkenleri gerektiği kadar ödünç alır. `move |x| ...` yazarsanız sahipliklerini alır.
+Kapanış, yakaladığı değişkenleri gerektiği kadar ödünç alır. `move x => ...` yazarsanız sahipliklerini alır.
 
 ## Fonksiyon alan fonksiyonlar
 
 ```net
-fn iki_kez[F: Fn(Int) -> Int](f: F, x: Int) -> Int { f(f(x)) }
-fn arttir(x: Int) -> Int { x + 1 }
+iki_kez[F: Fn(Int) -> Int](f: F, x: Int) -> Int = f(f(x))
+arttir(x: Int) -> Int = x + 1
 
-fn main() {
-    print(iki_kez(|x| x * 10, 5))
+main()
+    print(iki_kez(x => x * 10, 5))
     print(iki_kez(arttir, 5))
-}
 ```
 ```çıktı
 500
@@ -81,21 +77,20 @@ fn main() {
 
 - `F: Fn(..) -> ..` sınırı ek yük getirmez; her kapanış için ayrı kod üretilir.
 - `F: FnOnce(..) -> ..` yalnızca bir kez çağrılacak kapanış içindir. Yakaladığı değeri dışarı verebilir.
-- `Fn(Int) -> Int` bir **tip** olarak da yazılabilir. O zaman kapanış heap'te saklanır ve listelere, struct alanlarına konabilir:
+- `Fn(Int) -> Int` bir **tip** olarak da yazılabilir. O zaman kapanış heap'te saklanır ve listelere, tip alanlarına konabilir:
 
 ```net
-fn toplayici(n: Int) -> Fn(Int) -> Int { move |x| x + n }
+toplayici(n: Int) -> Fn(Int) -> Int = move x => x + n
 
-fn main() {
-    let islemler: List[Fn(Int) -> Int] = [toplayici(1), toplayici(10), |x| x * x]
+main()
+    islemler: List[Fn(Int) -> Int] = [toplayici(1), toplayici(10), x => x * x]
     var l = islemler
     var x = 3
-    for f in &mut l { x = f(x) }
+    for f in ~l: x = f(x)
     print(x)
-}
 ```
 ```çıktı
 196
 ```
 
-Çağrı, kapanışın sakladığı durumu değiştirebileceği için `&mut` erişim ister.
+Çağrı, kapanışın sakladığı durumu değiştirebileceği için `~` erişim ister.

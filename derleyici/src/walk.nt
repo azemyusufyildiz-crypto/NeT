@@ -1,0 +1,165 @@
+use check.is_place
+use diag.Span
+use ek.*
+use hir.*
+use types.*
+
+// HIR üzerinde gezinme yardımcıları ve kapanış yakalama kullanımı analizi.
+
+pub children[F: Fn(&Expr) -> ()](e: &Expr, f: ~F) = when &e.k
+    EK.Field(a, _) | EK.Deref(a) | EK.Ref(_, a) | EK.Unary(_, a) | EK.Cast(a) | EK.Repeat(a, _) | EK.Loop(a)
+    | EK.ToDyn(a) | EK.ToDynFn(a) | EK.Await(a) -> f(a)
+    EK.ArrIndex(a, b) | EK.Binary(_, a, b) | EK.Assign(a, b) | EK.AssignOp(_, a, b) | EK.While(a, b) ->
+        f(a)
+        f(b)
+    EK.Call(_, _, v) | EK.Tuple(v) -> for x in v: f(x)
+    EK.CallValue(g, args, _) ->
+        f(g)
+        for x in args: f(x)
+    EK.Adt(_, v, b) ->
+        v.iter().for_each(x => f(&x.1))
+        if Some(b) := b: f(b)
+    EK.If(a, b, c) ->
+        f(a)
+        f(b)
+        if Some(c) := c: f(c)
+    EK.Match(s, arms) ->
+        f(s)
+        for a in arms
+            if Some(g) := &a.guard: f(g)
+            f(&a.body)
+    EK.Block(ss, t) ->
+        for s in ss
+            when s
+                Stmt.Let(_, e, els) ->
+                    f(e)
+                    if Some(x) := els: f(x)
+                Stmt.Expr(e) -> f(e)
+        if Some(t) := t: f(t)
+    EK.Return(Some(a)) | EK.Break(Some(a)) -> f(a)
+    _ -> ()
+
+pub each[F: Fn(&Expr) -> ()](e: &Expr, f: ~F)
+    f(e)
+    children(e, ~(c => each(c, f)))
+
+pat_types[F: Fn(~Ty, Span) -> ()](p: ~Pat, f: ~F)
+    f(~p.ty, p.span)
+    when ~p.k
+        PK.Deref(q) -> pat_types(q, f)
+        PK.Variant(_, v) | PK.Tuple(v) | PK.Or(v) -> v.iter_mut().for_each(q => pat_types(q, f))
+        _ -> ()
+
+/// Ağaçtaki tüm tiplere `f` uygular (çıkarım sonuçlarını yerleştirmek için).
+pub types_mut[F: Fn(~Ty, Span) -> ()](e: ~Expr, f: ~F)
+    s := e.span
+    f(~e.ty, s)
+    when ~e.k
+        EK.Field(a, _) | EK.Deref(a) | EK.Ref(_, a) | EK.Unary(_, a) | EK.Cast(a) | EK.Repeat(a, _) | EK.Loop(a)
+        | EK.ToDyn(a) | EK.ToDynFn(a) | EK.Await(a) -> types_mut(a, f)
+        EK.ArrIndex(a, b) | EK.Binary(_, a, b) | EK.Assign(a, b) | EK.AssignOp(_, a, b) | EK.While(a, b) ->
+            types_mut(a, f)
+            types_mut(b, f)
+        EK.Call(_, sub, v) ->
+            sub.iter_mut().for_each(t => f(t, s))
+            v.iter_mut().for_each(x => types_mut(x, f))
+        EK.Tuple(v) -> v.iter_mut().for_each(x => types_mut(x, f))
+        EK.CallValue(g, args, _) ->
+            types_mut(g, f)
+            args.iter_mut().for_each(x => types_mut(x, f))
+        EK.Adt(_, v, b) ->
+            v.iter_mut().for_each(x => types_mut(~x.1, f))
+            if Some(b) := b: types_mut(b, f)
+        EK.If(a, b, c) ->
+            types_mut(a, f)
+            types_mut(b, f)
+            if Some(c) := c: types_mut(c, f)
+        EK.Match(sc, arms) ->
+            types_mut(sc, f)
+            for a in arms
+                pat_types(~a.pat, f)
+                if Some(g) := ~a.guard: types_mut(g, f)
+                types_mut(~a.body, f)
+        EK.Block(ss, t) ->
+            for st in ss
+                when st
+                    Stmt.Let(p, e, els) ->
+                        pat_types(p, f)
+                        types_mut(e, f)
+                        if Some(x) := els: types_mut(x, f)
+                    Stmt.Expr(e) -> types_mut(e, f)
+            if Some(t) := t: types_mut(t, f)
+        EK.Return(Some(a)) | EK.Break(Some(a)) -> types_mut(a, f)
+        _ -> ()
+
+pub type Use: Copy, Clone, Eq, Ord
+    Read
+    Mut
+    Move
+
+/// Yerel değişkenlerin nasıl kullanıldığını (okuma, değiştirme, taşıma) bildirir.
+pub uses[F: Fn(Int, Use, Span) -> ()](p: &Program, env: &[(Ty, Bound)], e: &Expr, f: ~F)
+    if is_place(e)
+        u := if p.is_copy(&e.ty, env): Use.Read else Use.Move
+        return place(p, env, e, u, f)
+    when &e.k
+        EK.Ref(m, a) -> sub(p, env, a, if *m: Use.Mut else Use.Read, f)
+        EK.Assign(a, b) ->
+            uses(p, env, b, f)
+            sub(p, env, a, Use.Mut, f)
+        EK.AssignOp(_, a, b) ->
+            uses(p, env, b, f)
+            sub(p, env, a, Use.Mut, f)
+        EK.CallValue(g, args, once) ->
+            args.iter().for_each(x => uses(p, env, x, f))
+            sub(p, env, g, if *once: Use.Move else Use.Mut, f)
+        EK.Match(s, arms) ->
+            u := arms.iter().map(a => pat_use(p, env, &a.pat)).max().unwrap_or(Use.Read)
+            sub(p, env, s, u, f)
+            for a in arms
+                if Some(g) := &a.guard: uses(p, env, g, f)
+                uses(p, env, &a.body, f)
+        EK.Block(ss, t) ->
+            for s in ss
+                when s
+                    Stmt.Let(q, e, els) ->
+                        sub(p, env, e, pat_use(p, env, q), f)
+                        if Some(x) := els: uses(p, env, x, f)
+                    Stmt.Expr(e) ->
+                        if is_place(e)
+                            place(p, env, e, Use.Read, f)
+                        else
+                            uses(p, env, e, f)
+            if Some(t) := t: uses(p, env, t, f)
+        EK.Closure(id) ->
+            for c in &p.closures[*id].captures
+                u := when c.by_ref
+                    Some(true) -> Use.Mut
+                    Some(false) -> Use.Read
+                    None if p.is_copy(&c.ty, env) -> Use.Read
+                    None -> Use.Move
+                f(c.local, u, e.span)
+        // Yer olmayan taban üzerinde alan erişimi (geçici değer).
+        EK.Field(a, _) -> uses(p, env, a, f)
+        _ -> children(e, ~(c => uses(p, env, c, f)))
+
+sub[F: Fn(Int, Use, Span) -> ()](p: &Program, env: &[(Ty, Bound)], e: &Expr, u: Use, f: ~F)
+    if is_place(e): place(p, env, e, u, f) else uses(p, env, e, f)
+
+place[F: Fn(Int, Use, Span) -> ()](p: &Program, env: &[(Ty, Bound)], e: &Expr, u: Use, f: ~F) = when &e.k
+    EK.Local(l) -> f(*l, u, e.span)
+    EK.Field(b, _) -> sub(p, env, b, u, f)
+    EK.ArrIndex(b, i) ->
+        sub(p, env, b, u, f)
+        uses(p, env, i, f)
+    EK.Deref(b) ->
+        u2 := if b.ty is Ty.Ref(true, _) and u == Use.Mut: Use.Mut else Use.Read
+        sub(p, env, b, u2, f)
+    _ -> uses(p, env, e, f)
+
+pub pat_use(p: &Program, env: &[(Ty, Bound)], q: &Pat) -> Use = when &q.k
+    PK.Bind(_, BindMode.Value) -> if p.is_copy(&q.ty, env): Use.Read else Use.Move
+    PK.Bind(_, BindMode.Ref(m)) -> if *m: Use.Mut else Use.Read
+    PK.Deref(x) -> pat_use(p, env, x)
+    PK.Variant(_, v) | PK.Tuple(v) | PK.Or(v) -> v.iter().map(x => pat_use(p, env, x)).max().unwrap_or(Use.Read)
+    _ -> Use.Read

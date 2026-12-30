@@ -1,41 +1,38 @@
 # 4. Değişkenler
 
-İki sözcük vardır: `let` değişmez, `var` değişebilir.
+`x := değer` değişmez, `var x = değer` değişebilir bir değişken tanımlar.
 
 ```net
-fn main() {
-    let sabit = 10
+main()
+    sabit := 10
     var sayac = 0
     sayac += sabit
     sayac = sayac * 2
     print(sayac)
-}
 ```
 ```çıktı
 20
 ```
 
-`let` ile tanımlanan değer sonradan değiştirilemez:
+`:=` ile tanımlanan değer sonradan değiştirilemez:
 
 ```net-hata E0207
-fn main() {
-    let x = 1
+main()
+    x := 1
     x = 2
-}
 ```
 
-Bu bir kısıtlama değil, kolaylıktır: `let` gördüğünüzde değerin hep aynı kalacağını bilirsiniz.
+Bu bir kısıtlama değil, kolaylıktır: `:=` gördüğünüzde değerin hep aynı kalacağını bilirsiniz.
 
 ## Tip yazmak
 
 Tipler çoğunlukla kendiliğinden bulunur. İsterseniz açıkça yazabilirsiniz:
 
 ```net
-fn main() {
-    let oran: Float = 1
-    let harfler: List[Char] = []
+main()
+    oran: Float = 1
+    harfler: List[Char] = []
     print("{oran} {harfler.len()}")
-}
 ```
 ```çıktı
 1.0 0
@@ -43,14 +40,13 @@ fn main() {
 
 ## Aynı adı yeniden kullanmak
 
-Yeni bir `let`, eski adı gölgeler. Değeri dönüştürürken yeni ad bulmanız gerekmez:
+Aynı adla yeni bir `:=`, eskisini gölgeler. Değeri dönüştürürken yeni ad bulmanız gerekmez:
 
 ```net
-fn main() {
-    let girdi = " 42 "
-    let girdi = girdi.trim().to_int().unwrap()
+main()
+    girdi := " 42 "
+    girdi := girdi.trim().to_int().unwrap()
     print(girdi + 1)
-}
 ```
 ```çıktı
 43
@@ -59,10 +55,9 @@ fn main() {
 ## Birden çok değişken
 
 ```net
-fn main() {
-    let (en, boy) = (3, 4)
+main()
+    (en, boy) := (3, 4)
     print(en * boy)
-}
 ```
 ```çıktı
 12
@@ -75,7 +70,7 @@ fn main() {
 ```net
 const KDV = 0.20
 
-fn main() { print(100.0 * KDV) }
+main() = print(100.0 * KDV)
 ```
 ```çıktı
 20.0

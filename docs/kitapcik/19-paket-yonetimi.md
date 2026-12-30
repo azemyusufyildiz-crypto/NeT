@@ -43,12 +43,11 @@ Kodda bağımlılığın adıyla ulaşılır: `use arac` ya da `use arac.Oge`. `
 Test, kodun yanına yazılır:
 
 ```net
-fn iki_kat(n: Int) -> Int { n * 2 }
+iki_kat(n: Int) -> Int = n * 2
 
-test "iki kat" {
+test "iki kat"
     assert_eq(iki_kat(4), 8)
     assert(iki_kat(0) == 0)
-}
 ```
 
 ```sh

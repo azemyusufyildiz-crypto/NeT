@@ -1,0 +1,91 @@
+// Ödünçteki değer değişirse referans, ödüncün alındığı andaki değeri gösterir.
+use std.thread
+
+type Kisi(ad: String, yas: Int): Show
+
+type Bakis(metin: &String, no: Int)
+    ozet(self) -> String = "{.no}:{.metin}"
+
+yaslilar(l: List[Kisi]) -> List[Kisi] = l.iter().filter(k => k.yas > 30).collect()
+adlar(l: List[Kisi]) -> List[String] = l.iter().map(k => k.ad).collect()
+bul(l: List[Kisi], ad: String) -> Kisi? = l.iter().find(k => k.ad == ad)
+ilk(l: List[Kisi]) -> Kisi? = l.get(0)
+uzun(a, b: String) -> &String = if a.len() > b.len(): a else b
+bas(s: String) -> StringView = s.split_views(",").next().unwrap()
+
+main()
+    var l = ["bir", "iki"]
+    r := &l[0]
+    ilki := l.get(0)
+    l.push("üç")
+    l[0] = "değişti"
+    print("{r} {ilki} {l}")
+
+    // Gezilirken değiştirmek
+    var s = [1, 2, 3]
+    for x in s.iter(): if x % 2 == 1: s.push(x * 10)
+    print(s)
+
+    // Sahibinden uzun yaşayan referans
+    var son = &"boş"
+    for i in 0..3
+        gecici := "geçici {i}"
+        son = &gecici
+    print(son)
+
+    // Taşınan değer
+    ad := "Ada"
+    ra := &ad
+    var ikinci = ad
+    ikinci.push("!")
+    print("{ra} {ikinci}")
+
+    // Döngüde her turda yeniden
+    var m = [1]
+    for i in 0..3
+        e := &m[m.len() - 1]
+        m.push(i)
+        print(e)
+
+    // Kapanış yakaladığı andaki değeri görür
+    var n = [1, 2]
+    f := () => n.len()
+    n.push(3)
+    print("{f()} {n.len()}")
+
+    // Tip içinde referans, `&` yazmadan
+    var metin = "ilk"
+    b := Bakis(metin:, no: 1)
+    metin.push(" son")
+    print("{b.ozet()} {metin}")
+
+    // `&` yazılmayan imzalar
+    k := [Kisi(ad: "Ada", yas: 36), Kisi(ad: "Can", yas: 20)]
+    print(yaslilar(k))
+    print(adlar(k))
+    print(bul(k, "Can"))
+    print(ilk(k))
+    print(uzun("kısa", "daha uzun"))
+    print(bas("a,b"))
+
+    // İş parçacıkları
+    var p = [3, 1, 2]
+    thread.scope(z =>
+        z.spawn(() => print(p.len()))
+        ())
+    var g: Map[String, Int] = Map.new()
+    g.insert("a", 1)
+    eski := g.get("a")
+    g.insert("a", 2)
+    print("{eski} {g.get("a")}")
+
+    // Dizi dilimi bütün diziyi tutar
+    var parcalar: List[&[Int]] = []
+    do
+        dizi := [7; 3]
+        parcalar.push(dizi[0..3])
+    print(parcalar)
+    var sabit = [4; 3]
+    orta := sabit[1..3]
+    sabit[2] = 9
+    print(orta)

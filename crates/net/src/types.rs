@@ -162,6 +162,7 @@ pub enum FromSrc {
     SelfInner,
 }
 
+#[derive(Clone)]
 pub struct FnInfo {
     pub name: Name,
     pub module: ModId,
@@ -324,6 +325,12 @@ pub struct Program {
     pub lang: Lang,
     pub hovers: Vec<Hover>,
     pub want_hovers: bool,
+    /// Derleyicinin eklediği kopyalar (`net check --kopyalar`).
+    pub copies: Vec<(Span, String)>,
+    /// `~` yazılmadan değiştirilebilir ödünç verilen argümanlar.
+    pub auto_mut: Vec<Span>,
+    /// `NET_KATI=1`: ödünç çakışmaları kopyayla çözülmez, denetleyicinin hatası gösterilir.
+    pub strict: bool,
 }
 
 impl Program {
@@ -395,20 +402,20 @@ impl Program {
             Ty::Adt(i, v) if self.is_lang(*i, "Option") => format!("{}?", self.show(&v[0])),
             Ty::Adt(..) if self.slice_of(t).is_some() => {
                 let (m, x) = self.slice_of(t).unwrap();
-                format!("&{}[{}]", if m { "mut " } else { "" }, self.show(x))
+                format!("{}[{}]", if m { "~" } else { "&" }, self.show(x))
             }
             Ty::Adt(i, v) if v.is_empty() => self.adts[*i].name.to_string(),
             Ty::Adt(i, v) => format!("{}[{}]", self.adts[*i].name, list(v)),
-            Ty::Ref(m, t) => format!("&{}{}", if *m { "mut " } else { "" }, self.show(t)),
+            Ty::Ref(m, t) => format!("{}{}", if *m { "~" } else { "&" }, self.show(t)),
             Ty::Ptr(t) => format!("*{}", self.show(t)),
             Ty::Array(t, n) => format!("[{}; {n}]", self.show(t)),
             Ty::Param(_, n) => n.to_string(),
             Ty::Infer(_) => "_".into(),
             Ty::Closure(i, _) => {
                 let c = &self.closures[*i];
-                format!("kapanış |{}| -> {}", list(&c.params), self.show(&c.ret))
+                format!("kapanış ({}) -> {}", list(&c.params), self.show(&c.ret))
             }
-            Ty::FnDef(i, _) => format!("fn {}", self.fns[*i].name),
+            Ty::FnDef(i, _) => format!("{}", self.fns[*i].name),
             Ty::DynFn(v, r) => format!("Fn({}) -> {}", list(v), self.show(r)),
             Ty::Dyn(i, v) => format!("dyn {}{}", self.traits[*i].name, self.show_targs(*i, v)),
             Ty::Error => "<hata>".into(),
@@ -438,7 +445,7 @@ impl Program {
         if f.is_unsafe {
             s += "unsafe ";
         }
-        s += &format!("fn {}", f.name);
+        s += &format!("{}", f.name);
         let own = &f.generics.names[f.nparent.min(f.generics.names.len())..];
         if own.iter().any(|n| !n.contains('.')) {
             let g: Vec<String> = own
@@ -462,9 +469,9 @@ impl Program {
             .iter()
             .enumerate()
             .map(|(i, (n, t))| match (i, f.self_kind) {
-                (0, Some(SelfKind::Value)) => "self".into(),
-                (0, Some(SelfKind::Ref)) => "&self".into(),
-                (0, Some(SelfKind::Mut)) => "&mut self".into(),
+                (0, Some(SelfKind::Value)) => "move self".into(),
+                (0, Some(SelfKind::Ref)) => "self".into(),
+                (0, Some(SelfKind::Mut)) => "~self".into(),
                 _ => format!("{n}: {}", self.show(t)),
             })
             .collect();
@@ -503,6 +510,26 @@ impl Program {
             }
             _ => false,
         }
+    }
+
+    /// `Clone` uygulaması var mı? `assume`: uyguladığı varsayılan tipler.
+    pub fn cloneable(&self, t: &Ty, env: &[(Ty, Bound)], assume: &[AdtId]) -> bool {
+        let Some(tr) = self.lang.traits.get("Clone").copied() else { return false };
+        match t {
+            Ty::Adt(i, v) if assume.contains(i) => return v.iter().all(|t| self.cloneable(t, env, assume)),
+            Ty::Param(..) => return env.iter().any(|(p, b)| p == t && matches!(b, Bound::Trait(x, _) if *x == tr)),
+            _ => {}
+        }
+        let Some((id, s)) = self.select_impl(tr, t) else { return false };
+        self.impls[id].generics.bounds.iter().all(|(x, b)| {
+            let x = x.subst(&s);
+            match b {
+                Bound::Trait(y, _) if *y == tr => self.cloneable(&x, env, assume),
+                Bound::Trait(y, _) => self.select_impl(*y, &x).is_some() || env.iter().any(|(p, b)| *p == x && matches!(b, Bound::Trait(z, _) if z == y)),
+                Bound::Copy => self.is_copy(&x, env),
+                _ => false,
+            }
+        })
     }
 
     /// Bu tipin yok edilmesi iş gerektirebilir mi? Param için evet varsayılır.

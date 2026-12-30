@@ -5,16 +5,13 @@
 Makro, derleme sırasında kod üretir ve `!` ile çağrılır:
 
 ```net
-macro kontrol(kosul, ileti) {
-    if not kosul { print("UYARI: {ileti}") }
-}
-macro topla(ilk, digerleri...) { [ilk, digerleri].iter().sum() }
+macro kontrol(kosul, ileti) = if not kosul: print("UYARI: {ileti}")
+macro topla(ilk, digerleri...) = [ilk, digerleri].iter().sum()
 
-fn main() {
-    let x = 3
+main()
+    x := 3
     kontrol!(x > 5, "x küçük")
     print(topla!(1, 2, 3))
-}
 ```
 ```çıktı
 UYARI: x küçük
@@ -22,27 +19,25 @@ UYARI: x küçük
 ```
 
 - Argüman yerine ifade olarak konur, öncelik sorunu yaşanmaz.
-- Makro içinde `let` ile tanımlanan adlar dışarıdakilerle karışmaz (hijyen).
+- Makro içinde `:=` ile tanımlanan adlar dışarıdakilerle karışmaz (hijyen).
 - `son...` kalan tüm argümanları alır.
-- Argüman gövdede kaç kez geçiyorsa o kadar kez hesaplanır. Yan etkisi varsa önce `let` ile bağlayın.
+- Argüman gövdede kaç kez geçiyorsa o kadar kez hesaplanır. Yan etkisi varsa önce `:=` ile bağlayın.
 
 Çoğu iş için fonksiyon ya da generic yeterlidir, makroyu en son düşünün.
 
 ## Kendi yineleyiciniz
 
 ```net
-struct Fib { a: Int, b: Int }
+type Fib(a, b: Int)
 
-impl Iterator[Int] for Fib {
-    fn next(&mut self) -> Int? {
-        let x = self.a
-        self.a = self.b
-        self.b += x
+Fib: Iterator[Int]
+    next(~self) -> Int?
+        x := .a
+        .a = .b
+        .b += x
         Some(x)
-    }
-}
 
-fn main() { print(Fib { a: 0, b: 1 }.take_while(|x| *x < 50).collect()) }
+main() = print(Fib(a: 0, b: 1).take_while(x => *x < 50).collect())
 ```
 ```çıktı
 [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]
@@ -52,17 +47,16 @@ fn main() { print(Fib { a: 0, b: 1 }.take_while(|x| *x < 50).collect()) }
 
 ## `unsafe` ve C kütüphaneleri
 
-Derleyicinin doğrulayamadığı işlemler yalnızca `unsafe` içinde yapılabilir: ham işaretçi (`*T`) okuma/yazma ve `extern` ya da `unsafe fn` çağrıları.
+Derleyicinin doğrulayamadığı işlemler yalnızca `unsafe` içinde yapılabilir: ham işaretçi (`*T`) okuma/yazma ve `extern` ya da `unsafe` fonksiyon çağrıları.
 
 ```net
-extern fn abs(x: I32) -> I32
-extern fn strlen(s: *Byte) -> Int
+extern abs(x: I32) -> I32
+extern strlen(s: *Byte) -> Int
 
-fn main() {
-    let n = unsafe { abs(-7) }
-    let s = "selam\0"
-    print("{n} {unsafe { strlen(s.as_ptr()) }}")
-}
+main()
+    n := unsafe: abs(-7)
+    s := "selam\0"
+    print("{n} {(unsafe: strlen(s.as_ptr()))}")
 ```
 ```çıktı
 7 5
@@ -72,19 +66,17 @@ fn main() {
 
 ```net
 /// Güvenli arayüz: iki konumun farklı ve geçerli olduğu önce denetlenir.
-fn iki_konum[T](l: &mut List[T], i: Int, j: Int) -> (&mut T, &mut T) {
+iki_konum[T](l: ~List[T], i, j: Int) -> (~T, ~T)
     assert(i != j)
-    let a = ptr_of(&l[i])
-    let b = ptr_of(&l[j])
-    unsafe { (&mut *a, &mut *b) }
-}
+    a := ptr_of(&l[i])
+    b := ptr_of(&l[j])
+    unsafe: (~*a, ~*b)
 
-fn main() {
+main()
     var l = [1, 2, 3]
-    let (a, b) = iki_konum(&mut l, 0, 2)
+    (a, b) := iki_konum(~l, 0, 2)
     swap(a, b)
     print(l)
-}
 ```
 ```çıktı
 [3, 2, 1]
@@ -102,12 +94,11 @@ C'ye yalnızca sayılar ve işaretçiler geçirin. Struct'ların C ile aynı bi�
 
 ```net
 @track
-fn pozitif(n: Int) -> Int {
-    if n <= 0 { panic("pozitif olmalı: {n}") }
+pozitif(n: Int) -> Int
+    if n <= 0: panic("pozitif olmalı: {n}")
     n
-}
 
-fn main() { print(pozitif(3)) }
+main() = print(pozitif(3))
 ```
 ```çıktı
 3
@@ -126,7 +117,7 @@ gdb ./program
 (gdb) bt
 ```
 
-Tipler C görünümündedir: `String` ve `List` iç alanlarıyla (`ptr`, `len`, `cap`), değer taşıyan enum'lar `varyant` ve `veri` alanlarıyla görünür.
+Tipler C görünümündedir: `String` ve `List` iç alanlarıyla (`ptr`, `len`, `cap`), değer taşıyan seçenekli tipler `varyant` ve `veri` alanlarıyla görünür.
 
 ## Üretilen kodu görmek
 

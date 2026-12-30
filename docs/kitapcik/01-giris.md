@@ -15,9 +15,9 @@ NeT'in üç sözü vardır:
 | `String` ve `&str` | tek tip: `String` (sabitler bellek ayırmaz) |
 | `Vec<T>`, `HashMap<K, V>` | `List[T]`, `Map[K, V]` |
 | `foo(&x)` | `foo(x)`; paylaşımlı ödünç kendiliğinden alınır |
-| `foo(&mut x)` | `foo(&mut x)`; değiştirme her zaman görünür |
-| `fn f<'a>(a: &'a T, b: &T) -> &'a T` | `fn f(a: &T, b: &T) -> &T from a` |
-| `struct P<'a> { t: &'a str }` | `struct P { t: &String }` |
+| `foo(&mut x)` | `foo(~x)` ya da `foo(x)` |
+| `fn f<'a>(a: &'a T, b: &T) -> &'a T` | `f(a, b: &T) -> &T from a` |
+| `struct P<'a> { t: &'a str }` | `type P(t: &String)` |
 | `Box<dyn Trait>` | `dyn Trait` |
 | `Arc<T>` ve `Rc<T>` | `Shared[T]` |
 | `a::b::c` | `a.b.c` |

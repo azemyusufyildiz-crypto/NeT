@@ -1,47 +1,52 @@
-use std.{thread, json, time, fs, os, random, task, math, net}
-use std.json.{Json, ToJson}
-use std.thread.{Mutex, Atomic}
+use std.(thread, json, time, fs, os, random, task, math, net)
+use std.json.(Json, ToJson)
+use std.thread.(Mutex, Atomic)
 use std.time.DateTime
 
-struct T { n: Int }
-impl Drop for T { fn drop(&mut self) { print("drop T{self.n}") } }
-async fn work(name: String, ms: Int) -> Int {
-    let t = T { n: ms }
+type T(n: Int)
+T: Drop
+    drop(~self) = print("drop T{.n}")
+async work(name: String, ms: Int) -> Int
+    t := T(n: ms)
     task.sleep(ms)
     await task.sleep(ms)
     print("{name} bitti")
     t.n * 2
-}
-async fn amain() -> ()! {
-    let r = await task.all([work("a", 30), work("b", 10)])
+async amain() -> ()!
+    r := await task.all([work("a", 30), work("b", 10)])
     print(r)
-    let (x, y) = await task.both(work("c", 60), work("d", 1))
+    (x, y) := await task.both(work("c", 60), work("d", 1))
     print("{x} {y}")
     print(await task.timeout(20, work("yavaş", 5000)))
     fail("bilerek")
-}
-fn main() {
-    let total = Shared.new(Mutex.new(0))
+main()
+    total := Shared.new(Mutex.new(0))
     var ts = List.new()
-    for i in 0..4 {
-        let t2 = total.clone()
-        ts.push(thread.spawn(move || { for _ in 0..1000 { *t2.lock() += 1 }; i * 10 }))
-    }
-    print(ts.into_iter().map(|t| t.join()).collect())
+    for i in 0..4
+        t2 := total.clone()
+        ts.push(thread.spawn(move () =>
+            for _ in 0..1000: *t2.lock() += 1
+            i * 10))
+    print(ts.into_iter().map(t => t.join()).collect())
     print(*total.lock())
-    let (tx, rx) = thread.channel()
-    for i in 0..3 { let tx = tx.clone(); thread.spawn(move || tx.send("m{i}")) }
+    (tx, rx) := thread.channel()
+    for i in 0..3
+        tx := tx.clone()
+        thread.spawn(move () => tx.send("m{i}"))
     drop(tx)
     print(rx.sorted())
-    let j = json.parse(`{"ad": "Ali \u00e7 😀", "yas": 30, "l": [1, 2.5, -3e2, null, true], "o": {}}`)
-    match j {
-        Ok(v) => { print(v); print(v.pretty()); print(v.get("ad")); print(v.get("l").and_then(|l| l.at(1)).and_then(|x| x.as_number())) }
-        Err(e) => print(e)
-    }
+    j := json.parse(`{"ad": "Ali \u00e7 😀", "yas": 30, "l": [1, 2.5, -3e2, null, true], "o": {}}`)
+    when j
+        Ok(v) ->
+            print(v)
+            print(v.pretty())
+            print(v.get("ad"))
+            print(v.get("l").and_then(l => l.at(1)).and_then(x => x.as_number()))
+        Err(e) -> print(e)
     print(json.parse("[1,\n 2,, 3]"))
     print(json.parse("[1, 2").is_err())
     print([1, 2].to_json())
-    let d = DateTime.date(2024, 2, 29).unwrap()
+    d := DateTime.date(2024, 2, 29).unwrap()
     print("{d} {d.weekday_name()} {d.add_days(1)} {d.to_unix()}")
     print(DateTime.from_unix(-1))
     print(DateTime.parse("2023-13-01 10:00:00"))
@@ -52,20 +57,18 @@ fn main() {
     print(fs.extension("a/b.tar.gz"))
     print(os.run("echo", ["a b", "c"]))
     var r = random.Random.seeded(42)
-    print((0..5).map(|_| r.int(0, 100)).collect())
+    print((0..5).map(_ => r.int(0, 100)).collect())
     print("{math.gcd(12, 18)} {math.sine(math.PI / 2)} {math.factorial(20)} {math.factorial(21)}")
-    let l = net.Listener.bind("127.0.0.1", 0).unwrap()
-    let port = l.port().unwrap()
-    let srv = thread.spawn(move || {
+    l := net.Listener.bind("127.0.0.1", 0).unwrap()
+    port := l.port().unwrap()
+    srv := thread.spawn(move () =>
         var c = l.accept().unwrap()
-        let first = c.read_line().unwrap()
-        while let Some(h) = c.read_line().unwrap() { if h.is_empty() { break } }
-        c.write("HTTP/1.0 200 OK\r\nX-Y: z\r\n\r\nselam {first.unwrap()}").unwrap()
-    })
-    let resp = net.http_get("http://127.0.0.1:{port}/yol").unwrap()
+        first := c.read_line().unwrap()
+        while Some(h) := c.read_line().unwrap(): if h.is_empty(): break
+        c.write("HTTP/1.0 200 OK\r\nX-Y: z\r\n\r\nselam {first.unwrap()}").unwrap())
+    resp := net.http_get("http://127.0.0.1:{port}/yol").unwrap()
     srv.join()
     print("{resp.status} {resp.headers} {resp.body}")
     print(task.run(amain()))
-    let z = [1]
+    z := [1]
     print(z[3])
-}

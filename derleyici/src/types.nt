@@ -1,0 +1,504 @@
+use ast
+use ast.SelfKind
+use diag.(Diag, Level, SourceMap, Span)
+use ek.*
+use hir
+
+// Tip gösterimi ve programın tüm tanım tabloları.
+
+pub type IntK: Copy, Clone, Eq, Hash, Ord
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64
+
+    pub bits(move self) -> Int = when self
+        I8 | U8 -> 8
+        I16 | U16 -> 16
+        I32 | U32 -> 32
+        I64 | U64 -> 64
+    pub signed(move self) -> Bool = self is I8 | I16 | I32 | I64
+    pub name(move self) -> String = when self
+        I8 -> "I8",
+        I16 -> "I16",
+        I32 -> "I32",
+        I64 -> "Int",
+        U8 -> "Byte",
+        U16 -> "U16",
+        U32 -> "U32",
+        U64 -> "U64"
+    pub range(move self) -> (Buyuk, Buyuk)
+        b := .bits()
+        if .signed()
+            yari: U64 = 1 << ((b - 1) as U64)
+            (Buyuk.pozitif(yari).ters(), Buyuk.pozitif(yari - 1))
+        else
+            (Buyuk.of(0), Buyuk.pozitif(0xFFFF_FFFF_FFFF_FFFF >> ((64 - b) as U64)))
+
+pub type Ty: Clone, Eq, Hash
+    Int(IntK)
+    /// 32 ya da 64 bit.
+    Float(Int)
+    Bool
+    Char
+    Never
+    /// Birim tip boş demettir.
+    Tuple(List[Ty])
+    Adt(Int, List[Ty])
+    Ref(Bool, Box[Ty])
+    Ptr(Box[Ty])
+    Array(Box[Ty], Int)
+    Param(Int, String)
+    Infer(Int)
+    Closure(Int, List[Ty])
+    /// Fonksiyonun kendisi (sıfır boyutlu değer).
+    FnDef(Int, List[Ty])
+    /// Heap'te tutulan, tipi silinmiş kapanış: `Fn(A) -> B`
+    DynFn(List[Ty], Box[Ty])
+    Dyn(Int, List[Ty])
+    Error
+
+pub const INT: Ty = Ty.Int(IntK.I64)
+pub const FLOAT: Ty = Ty.Float(64)
+
+Ty
+    pub unit() -> Ty = Ty.Tuple([])
+    pub is_unit(self) -> Bool = (when self: Ty.Tuple(v) if v.is_empty() -> true, _ -> false)
+    pub rf(m: Bool, t: Ty) -> Ty = Ty.Ref(m, Box.new(t))
+    /// Tüm alt tipleri dönüştürerek yeni tip kurar; `f` Some dönerse o kullanılır.
+    pub map[F: Fn(&Ty) -> Ty?](self, f: ~F) -> Ty
+        if Some(t) := f(self): return t
+        var go = (v: &List[Ty]) => v.iter().map(t => t.map(f)).collect()
+        when self
+            Ty.Tuple(v) -> Ty.Tuple(go(v))
+            Ty.Adt(i, v) -> Ty.Adt(*i, go(v))
+            Ty.Ref(m, t) -> Ty.Ref(*m, Box.new(t.map(f)))
+            Ty.Ptr(t) -> Ty.Ptr(Box.new(t.map(f)))
+            Ty.Array(t, n) -> Ty.Array(Box.new(t.map(f)), *n)
+            Ty.Closure(i, v) -> Ty.Closure(*i, go(v))
+            Ty.FnDef(i, v) -> Ty.FnDef(*i, go(v))
+            Ty.DynFn(v, r) ->
+                v := go(v)
+                Ty.DynFn(v, Box.new(r.map(f)))
+            Ty.Dyn(i, v) -> Ty.Dyn(*i, go(v))
+            t -> t.clone()
+    pub subst(self, s: &[Ty]) -> Ty
+        .map(~(t => when t
+            Ty.Param(i, _) -> Some(s.get(*i).cloned().unwrap_or_else(() => t.clone()))
+            _ -> None))
+    pub any[F: Fn(&Ty) -> Bool](self, f: ~F) -> Bool
+        if f(self): return true
+        when self
+            Ty.Tuple(v) | Ty.Adt(_, v) | Ty.Closure(_, v) | Ty.FnDef(_, v) | Ty.Dyn(_, v) -> v.iter().any(t => t.any(f))
+            Ty.Ref(_, t) | Ty.Ptr(t) | Ty.Array(t, _) -> t.any(f)
+            Ty.DynFn(v, r) -> v.iter().any(t => t.any(f)) or r.any(f)
+            _ -> false
+
+pub type Bound: Clone
+    Trait(Int, List[Ty])
+    Fn(once: Bool, params: List[Ty], ret: Ty)
+    Copy
+    /// Ödünç alınmış referans içermez.
+    Owned
+    /// Başka iş parçacığına geçebilir (Owned'ı da kapsar).
+    Send
+    /// Kapsamlı iş parçacığına geçebilir: Send gibidir ama ödünç referans içerebilir.
+    SendRef
+
+pub type Generics: Clone, Default
+    pub names: List[String]
+    pub bounds: List[(Ty, Bound)]
+
+    pub identity(self) -> List[Ty]
+        .names.iter().enumerate().map(((i, n)) => Ty.Param(i, n.clone())).collect()
+
+pub type Container: Copy, Clone, Eq
+    None
+    Impl(Int)
+    Trait(Int)
+
+/// `from` cümlesindeki bir kaynak: parametre sırası ya da `Self`in iç ödüncü.
+pub type FromSrc: Copy, Clone, Eq
+    Param(Int)
+    SelfInner
+
+pub type FnInfo
+    pub name: String
+    pub module: Int
+    pub generics: Generics
+    /// Kapsayıcı impl/trait'ten gelen generic sayısı.
+    pub nparent: Int
+    pub params: List[(String, Ty)]
+    pub self_kind: SelfKind?
+    /// Çağıranın gördüğü dönüş tipi (async için Future[T]).
+    pub ret: Ty
+    /// Gövdenin ürettiği tip.
+    pub body_ret: Ty
+    pub from: Option[List[FromSrc]]
+    pub is_async: Bool
+    pub is_unsafe: Bool
+    pub is_pub: Bool
+    pub ext: String?
+    pub track: Bool
+    /// İmzadaki ilişkili tiplerin karşılıkları.
+    pub assoc: List[Assoc]
+    pub decl: Shared[ast.FnDecl]
+    pub container: Container
+    pub span: Span
+
+pub type FieldInfo
+    pub name: String
+    pub ty: Ty
+    pub is_pub: Bool
+
+pub type VariantInfo
+    pub name: String
+    pub fields: List[FieldInfo]
+
+pub type AdtInfo
+    pub name: String
+    pub module: Int
+    pub generics: Generics
+    pub is_enum: Bool
+    pub variants: List[VariantInfo]
+    /// Alanlarında ödünç referans var mı (gizli yaşam süresi).
+    pub hidden: Bool
+    pub drop_impl: Int?
+    pub is_copy: Bool
+    pub span: Span
+    pub doc: String
+
+/// `sahip.ad` ilişkili tipinin bu kapsamdaki karşılığı.
+pub type Assoc: Clone
+    pub owner: String
+    pub tr: Int
+    pub name: String
+    pub ty: Ty
+
+pub type TraitInfo
+    pub name: String
+    pub module: Int
+    /// 0: Self, sonra trait parametreleri, sonra ilişkili tipler (`Self.Ad`).
+    /// İlişkili tip, her uygulamada tek değeri olan bir trait parametresidir.
+    pub generics: Generics
+    pub assoc: List[String]
+    /// İlişkili tiplerin sınırları.
+    pub assoc_bounds: List[(Ty, Bound)]
+    pub supers: List[(Int, List[Ty])]
+    pub methods: List[Int]
+    pub span: Span
+
+pub type ImplInfo
+    pub generics: Generics
+    pub self_ty: Ty
+    pub trait_ref: Option[(Int, List[Ty])]
+    pub methods: Map[String, Int]
+    pub module: Int
+    pub span: Span
+
+pub type Def: Copy, Clone, Eq
+    Fn(Int)
+    Adt(Int)
+    Trait(Int)
+    Const(Int)
+    Macro(Int)
+    Mod(Int)
+
+pub type Module
+    pub path: String
+    pub file: Int
+    pub scope: Map[String, (Def, Bool)]
+    pub items: List[ast.Item]
+    pub is_std: Bool
+
+pub type ConstInfo
+    pub module: Int
+    pub decl: Shared[ast.ConstDecl]
+    pub ty: Ty?
+
+pub type ClosureInfo
+    pub params: List[Ty]
+    pub ret: Ty
+    pub once: Bool
+    pub mv: Bool
+    /// `SendRef` beklenen yerde: Copy değerler ve referanslar kopyalanarak/taşınarak yakalanır.
+    pub scoped: Bool
+    pub captures: List[Capture]
+    pub span: Span
+
+pub type Capture: Clone
+    pub local: Int
+    pub name: String
+    /// Kapanış yapısındaki alanın tipi (referans olabilir).
+    pub ty: Ty
+    /// None: değer; Some(mut): ödünç.
+    pub by_ref: Bool?
+
+/// Derleyicinin ismen bildiği standart kütüphane tanımları.
+pub type Lang: Default
+    pub adts: Map[String, Int]
+    pub traits: Map[String, Int]
+    pub fns: Map[String, Int]
+
+/// LSP için: konum -> açıklama ve tanım yeri.
+pub type Hover
+    pub span: Span
+    pub text: String
+    pub def: Span?
+
+pub type Program: Default
+    pub sm: SourceMap
+    pub diags: List[Diag]
+    pub modules: List[Module]
+    pub fns: List[FnInfo]
+    pub adts: List[AdtInfo]
+    pub traits: List[TraitInfo]
+    pub impls: List[ImplInfo]
+    pub consts: List[ConstInfo]
+    pub macros: List[(Int, Shared[ast.MacroDecl])]
+    pub closures: List[ClosureInfo]
+    pub tests: List[(String, Int)]
+    pub bodies: Map[Int, hir.Body]
+    pub trait_impls: Map[Int, List[Int]]
+    pub inherent: Map[String, List[(Int, Int)]]
+    pub trait_methods: Map[String, List[(Int, Int)]]
+    pub lang: Lang
+    pub hovers: List[Hover]
+    pub want_hovers: Bool
+    /// `NET_KATI=1`: ödünç çakışmaları kopyayla çözülmez, denetleyicinin hatası gösterilir.
+    pub strict: Bool
+
+    pub err(~self, d: Diag) = .diags.push(d)
+    pub has_errors(self) -> Bool = .diags.iter().any(d => d.level == Level.Error)
+    pub string(self) -> Ty = Ty.Adt(.lang.adts["String"], [])
+    pub adt(self, name: &String, args: List[Ty]) -> Ty = Ty.Adt(.lang.adts[name], args)
+    pub is_lang(self, id: Int, name: &String) -> Bool = .lang.adts.get(name) == Some(&id)
+
+    /// `std.thread.Scope` mu?
+    pub is_scope(self, id: Int) -> Bool
+        a := &.adts[id]
+        a.name == "Scope" and .modules[a.module].path == "std.thread"
+    /// `std.thread.scope` fonksiyonu mu?
+    pub is_scope_fn(self, id: Int) -> Bool
+        f := &.fns[id]
+        f.name == "scope" and f.container is Container.None and .modules[f.module].path == "std.thread"
+    /// `Scope.spawn` mı?
+    pub is_scope_spawn(self, id: Int) -> Bool
+        f := &.fns[id]
+        f.name == "spawn" and (when f.container: Container.Impl(i) if (when .impls[i].self_ty: Ty.Adt(a, _) if .is_scope(a) -> true, _ -> false) -> true, _ -> false)
+
+    /// `Slice[T]` / `SliceMut[T]` ise (değiştirilebilir mi, T).
+    pub slice_of(self, t: &Ty) -> Option[(Bool, &Ty)] from t = when t
+        Ty.Adt(i, v) if .is_lang(*i, "Slice") -> Some((false, &v[0]))
+        Ty.Adt(i, v) if .is_lang(*i, "SliceMut") -> Some((true, &v[0]))
+        _ -> None
+
+    /// Trait argümanlarını yazar: `[A, Ad = B]`.
+    show_targs(self, t: Int, a: &[Ty]) -> String
+        tr := &.traits[t]
+        n := a.len().eksi(tr.assoc.len())
+        var v: List[String] = a[0..n].iter().map(t => .show(t)).collect()
+        for (n, t) in tr.assoc.iter().zip((&a[n..a.len()]).iter())
+            // Adı verilmemiş ilişkili tip (`I.Ad`, `_`) yazmaya değmez.
+            if not t is Ty.Infer(_) and not (when t: Ty.Param(_, p) if p.contains(".") -> true, _ -> false)
+                v.push("{n} = {.show(t)}")
+        if v.is_empty(): "" else "[{v.join(", ")}]"
+
+    pub show(self, t: &Ty) -> String
+        list := (v: &[Ty]) => v.iter().map(t => .show(t)).collect().join(", ")
+        when t
+            Ty.Int(k) -> k.name()
+            Ty.Float(64) -> "Float"
+            Ty.Float(_) -> "F32"
+            Ty.Bool -> "Bool"
+            Ty.Char -> "Char"
+            Ty.Never -> "Never"
+            Ty.Tuple(v) -> "({list(v)})"
+            Ty.Adt(i, v) if .is_lang(*i, "Option") -> "{.show(&v[0])}?"
+            Ty.Adt(..) if .slice_of(t).is_some() ->
+                (m, x) := .slice_of(t).unwrap()
+                "{(if m: "~" else "&")}[{.show(x)}]"
+            Ty.Adt(i, v) if v.is_empty() -> .adts[*i].name.to_string()
+            Ty.Adt(i, v) -> "{.adts[*i].name}[{list(v)}]"
+            Ty.Ref(m, t) -> "{(if *m: "~" else "&")}{.show(t)}"
+            Ty.Ptr(t) -> "*{.show(t)}"
+            Ty.Array(t, n) -> "[{.show(t)}; {n}]"
+            Ty.Param(_, n) -> n.to_string()
+            Ty.Infer(_) -> "_"
+            Ty.Closure(i, _) ->
+                c := &.closures[*i]
+                "kapanış ({list(&c.params)}) -> {.show(&c.ret)}"
+            Ty.FnDef(i, _) -> "{.fns[*i].name}"
+            Ty.DynFn(v, r) -> "Fn({list(v)}) -> {.show(r)}"
+            Ty.Dyn(i, v) -> "dyn {.traits[*i].name}{.show_targs(*i, v)}"
+            Ty.Error -> "<hata>"
+    pub show_bound(self, b: &Bound) -> String = when b
+        Bound.Trait(t, a) -> "{.traits[*t].name}{.show_targs(*t, a)}"
+        Bound.Fn(once, params, ret) -> "{(if *once: "FnOnce" else "Fn")}({params.iter().map(t => .show(t)).collect().join(", ")}) -> {.show(ret)}"
+        Bound.Copy -> "Copy"
+        Bound.Owned -> "Owned"
+        Bound.Send -> "Send"
+        Bound.SendRef -> "SendRef"
+    pub show_sig(self, id: Int) -> String
+        f := &.fns[id]
+        var s = ""
+        if f.is_async: s += "async "
+        if f.is_unsafe: s += "unsafe "
+        s += &"{f.name}"
+        own := &f.generics.names[f.nparent.min(f.generics.names.len())..f.generics.names.len()]
+        if own.iter().any(n => not n.contains("."))
+            g: List[String] = own
+                .iter()
+                .filter(n => not n.contains("."))
+                .map(n =>
+                    bs: List[String] = f
+                        .generics
+                        .bounds
+                        .iter()
+                        .filter(((t, _)) => (when t: Ty.Param(_, m) if m == n -> true, _ -> false))
+                        .map(((_, b)) => .show_bound(b))
+                        .collect()
+                    if bs.is_empty(): n.to_string() else "{n}: {bs.join(" + ")}")
+                .collect()
+            s += &"[{g.join(", ")}]"
+        ps: List[String] = f
+            .params
+            .iter()
+            .enumerate()
+            .map(((i, (n, t))) => when (i, f.self_kind)
+                (0, Some(SelfKind.Value)) -> "move self"
+                (0, Some(SelfKind.Ref)) -> "self"
+                (0, Some(SelfKind.Mut)) -> "~self"
+                _ -> "{n}: {.show(t)}")
+            .collect()
+        s += &"({ps.join(", ")})"
+        if not f.body_ret.is_unit(): s += &" -> {.show(&f.body_ret)}"
+        s
+
+    /// Tipte ödünç alınmış referans var mı? Param için `None` benzeri: `param` sonucu kullanılır.
+    pub has_refs[F: Fn(&Ty) -> Bool](self, t: &Ty, param: ~F) -> Bool
+        t.any(~(t => when t
+            Ty.Ref(..) -> true
+            Ty.Adt(i, _) -> .adts[*i].hidden
+            Ty.Param(..) -> param(t)
+            Ty.Closure(i, s) -> .closures[*i].captures.iter().any(c => .has_refs(&c.ty.subst(s), param))
+            _ -> false)) and not t is Ty.DynFn(..) | Ty.Dyn(..) | Ty.FnDef(..)
+
+    /// Generic param sınırları `env` ile verilir.
+    pub is_copy(self, t: &Ty, env: &[(Ty, Bound)]) -> Bool = when t
+        Ty.Int(_) | Ty.Float(_) | Ty.Bool | Ty.Char | Ty.Never | Ty.Ptr(_) | Ty.Ref(false, _) | Ty.FnDef(..) | Ty.Error -> true
+        Ty.Tuple(v) -> v.iter().all(t => .is_copy(t, env))
+        Ty.Array(t, _) -> .is_copy(t, env)
+        Ty.Adt(i, v) ->
+            a := &.adts[*i]
+            a.is_copy and a.variants.iter().flat_map(x => x.fields.iter()).all(f => .is_copy(&f.ty.subst(v), env))
+        Ty.Param(..) -> env.iter().any(((p, b)) => p == t and b is Bound.Copy)
+        Ty.Closure(i, s) ->
+            c := &.closures[*i]
+            not c.once and c.captures.iter().all(c => .is_copy(&c.ty.subst(s), env))
+        _ -> false
+
+    /// `Clone` uygulaması var mı? `assume`: uyguladığı varsayılan tipler.
+    pub cloneable(self, t: &Ty, env: &[(Ty, Bound)], assume: &[Int]) -> Bool
+        Some(tr) := .lang.traits.get("Clone").map(x => *x) else return false
+        when t
+            Ty.Adt(i, v) if assume.contains(i) -> return v.iter().all(t => .cloneable(t, env, assume))
+            Ty.Param(..) -> return env.iter().any(x => x.0 == t and (when &x.1: Bound.Trait(y, _) if *y == tr -> true, _ -> false))
+            _ -> ()
+        Some((id, s)) := .select_impl(tr, t) else return false
+        .impls[id].generics.bounds.iter().all(o =>
+            x := o.0.subst(&s)
+            when &o.1
+                Bound.Trait(y, _) if *y == tr -> .cloneable(&x, env, assume)
+                Bound.Trait(y, _) -> .select_impl(*y, &x).is_some() or env.iter().any(q => q.0 == x and (when &q.1: Bound.Trait(z, _) if z == y -> true, _ -> false))
+                Bound.Copy -> .is_copy(&x, env)
+                _ -> false)
+
+    /// Bu tipin yok edilmesi iş gerektirebilir mi? Param için evet varsayılır.
+    pub needs_drop(self, t: &Ty, env: &[(Ty, Bound)]) -> Bool = when t
+        Ty.Tuple(v) -> v.iter().any(t => .needs_drop(t, env))
+        Ty.Array(t, n) -> *n > 0 and .needs_drop(t, env)
+        Ty.Adt(i, v) ->
+            a := &.adts[*i]
+            if a.drop_impl.is_some(): return true
+            a.variants.iter().flat_map(x => x.fields.iter()).any(f => .needs_drop(&f.ty.subst(v), env))
+        Ty.Param(..) -> not .is_copy(t, env)
+        Ty.Closure(i, s) -> .closures[*i].captures.iter().any(c => .needs_drop(&c.ty.subst(s), env))
+        Ty.DynFn(..) | Ty.Dyn(..) -> true
+        _ -> false
+
+    // ------------------------------------------------ somut tipler için impl seçimi
+
+    /// `pat` içindeki parametreleri `t` ile eşleyerek bağlar.
+    pub match_ty(pat, t: &Ty, s: ~List[Ty?]) -> Bool
+        all := (a: &[Ty], b: &[Ty], s: ~List[Ty?]) => a.len() == b.len() and a.iter().zip(b.iter()).all(((x, y)) => Self.match_ty(x, y, s))
+        when (pat, t)
+            (Ty.Param(i, _), _) -> when &s[*i]
+                Some(x) -> x == t
+                None ->
+                    s[*i] = Some(t.clone())
+                    true
+            (Ty.Tuple(a), Ty.Tuple(b)) -> all(a, b, s)
+            (Ty.Adt(i, a), Ty.Adt(j, b)) | (Ty.Dyn(i, a), Ty.Dyn(j, b)) -> i == j and all(a, b, s)
+            (Ty.Ref(m, a), Ty.Ref(n, b)) -> m == n and Self.match_ty(a, b, s)
+            (Ty.Ptr(a), Ty.Ptr(b)) -> Self.match_ty(a, b, s)
+            (Ty.Array(a, n), Ty.Array(b, m)) -> n == m and Self.match_ty(a, b, s)
+            (Ty.DynFn(a, r), Ty.DynFn(b, q)) -> all(a, b, s) and Self.match_ty(r, q, s)
+            _ -> pat == t
+
+    /// Somut (ya da env ile sınırlı) `t` için trait uygulamasını ve impl generic'lerini bulur.
+    pub select_impl(self, tr: Int, t: &Ty) -> Option[(Int, List[Ty])]
+        for id in .trait_impls.get(&tr)?
+            im := &.impls[*id]
+            var s = List.filled(None, im.generics.names.len())
+            if not Self.match_ty(&im.self_ty, t, ~s): continue
+            .complete(&im.generics, ~s)
+            s: List[Ty] = s.into_iter().map(x => x.unwrap_or(Ty.Error)).collect()
+            return Some((*id, s))
+        None
+
+    /// Yalnızca sınırlardan belirlenebilen generic'leri (ör. `I: Iterator[T]` içindeki T) doldurur.
+    pub complete(self, g: &Generics, s: ~List[Ty?])
+        for _ in 0..g.names.len()
+            if s.iter().all(x => x.is_some()): return
+            for (t, b) in &g.bounds
+                Ty.Param(i, _) := t else continue
+                Some(st) := s[*i].clone() else continue
+                when b
+                    Bound.Trait(tr, args) ->
+                        if Some((id, is)) := .select_impl(*tr, &st)
+                            ta := .impls[id].trait_ref.as_ref().unwrap().1.clone()
+                            for (p, a) in args.iter().zip(ta.iter())
+                                Self.match_ty(p, &a.subst(&is), s)
+                    Bound.Fn(_, params, ret) ->
+                        if Some((ps, r)) := .callable_sig(&st)
+                            for (p, a) in params.iter().zip(ps.iter())
+                                Self.match_ty(p, a, s)
+                            Self.match_ty(ret, &r, s)
+                    _ -> ()
+
+    pub callable_sig(self, t: &Ty) -> Option[(List[Ty], Ty)] = when t
+        Ty.Closure(i, s) ->
+            c := &.closures[*i]
+            Some((c.params.iter().map(p => p.subst(s)).collect(), c.ret.subst(s)))
+        Ty.FnDef(i, s) ->
+            f := &.fns[*i]
+            Some((f.params.iter().map(p => p.1.subst(s)).collect(), f.ret.subst(s)))
+        Ty.DynFn(p, r) -> Some((p.clone(), (**r).clone()))
+        _ -> None
+
+    /// Trait metodu çağrısını somut fonksiyona çözer.
+    pub resolve_fn(self, id: Int, substs: &[Ty]) -> Option[(Int, List[Ty])]
+        f := &.fns[id]
+        Container.Trait(tr) := f.container else return Some((id, substs.to_list()))
+        if (when substs[0]: Ty.Dyn(t, _) if t == tr -> true, _ -> false)
+            return Some((id, substs.to_list()))
+        (im, is) := .select_impl(tr, &substs[0])?
+        margs := &substs[f.nparent..substs.len()]
+        when .impls[im].methods.get(&f.name)
+            Some(m) -> Some((*m, is.into_iter().chain(margs.iter().cloned().into_iter()).collect()))
+            None -> Some((id, substs.to_list()))

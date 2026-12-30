@@ -1,0 +1,169 @@
+// Derleyicinin her yerinde kullanılan küçük eklentiler: standart tiplere yeni metotlar.
+use std.mem
+
+pub trait SecimEk[T]
+    /// Değer varsa ve koşulu sağlıyorsa true.
+    is_some_and[F: FnOnce(T) -> Bool](move self, f: F) -> Bool
+    is_none_or[F: FnOnce(T) -> Bool](move self, f: F) -> Bool
+    map_or[U, F: FnOnce(T) -> U](move self, other: U, f: F) -> U
+    or_else[F: FnOnce() -> T?](move self, f: F) -> T?
+[T] Option[T]: SecimEk[T]
+    is_some_and[F: FnOnce(T) -> Bool](move self, f: F) -> Bool = when self: Some(x) -> f(x), None -> false
+    is_none_or[F: FnOnce(T) -> Bool](move self, f: F) -> Bool = when self: Some(x) -> f(x), None -> true
+    map_or[U, F: FnOnce(T) -> U](move self, other: U, f: F) -> U = when self: Some(x) -> f(x), None -> other
+    or_else[F: FnOnce() -> T?](move self, f: F) -> T? = when self: Some(x) -> Some(x), None -> f()
+
+pub trait ListeEk[T]
+    extend[I: Iterator[T]](~self, it: I)
+    last_mut(~self) -> ~T
+    /// `n`den sonrasını ayırıp döndürür.
+    split_off(~self, n: Int) -> List[T]
+    /// Koşulu sağlayan son elemanın sırası.
+    rposition[F: Fn(&T) -> Bool](self, f: F) -> Int?
+[T] List[T]: ListeEk[T]
+    extend[I: Iterator[T]](~self, it: I)
+        for x in it: .push(x)
+    last_mut(~self) -> ~T
+        n := .len() - 1
+        ~self[n]
+    split_off(~self, n: Int) -> List[T]
+        var r = List.with_capacity(.len() - n)
+        while .len() > n: r.push(.pop().unwrap())
+        r.reverse()
+        r
+    rposition[F: Fn(&T) -> Bool](self, f: F) -> Int?
+        for i in (0..self.len()).rev(): if f(&self[i]): return Some(i)
+        None
+
+pub trait TekilEk
+    dedup(~self)
+[T: Eq] List[T]: TekilEk
+    /// Art arda yinelenen elemanları siler.
+    dedup(~self)
+        eski := mem.take(self)
+        for x in eski.into_iter()
+            ayni := when .last(): Some(y) -> *y == x, None -> false
+            if not ayni: .push(x)
+
+pub trait YineleEk[T]
+    filter_map[U, F: Fn(T) -> U?](move self, f: F) -> List[U]
+    find_map[U, F: Fn(T) -> U?](move self, f: F) -> U?
+[T, I: Iterator[T]] I: YineleEk[T]
+    filter_map[U, F: Fn(T) -> U?](move self, f: F) -> List[U]
+        var r = []
+        for x in self: if Some(y) := f(x): r.push(y)
+        r
+    find_map[U, F: Fn(T) -> U?](move self, f: F) -> U?
+        for x in self: if Some(y) := f(x): return Some(y)
+        None
+/// `None`ları atıp değerleri toplar.
+pub trait DuzEk[T]
+    flatten(move self) -> List[T]
+[T, I: Iterator[T?]] I: DuzEk[T]
+    flatten(move self) -> List[T]
+        var r = []
+        for x in self: if Some(y) := x: r.push(y)
+        r
+/// Ödünç elemanların kopyalarını toplar.
+pub trait KopyaEk[T]
+    cloned(move self) -> List[T]
+[T: Clone, I: Iterator[&T]] I: KopyaEk[T]
+    cloned(move self) -> List[T]
+        var r = []
+        for x in self: r.push(x.clone())
+        r
+
+pub trait MetinEk
+    strip_prefix(self, p: &String) -> StringView?
+    strip_suffix(self, p: &String) -> StringView?
+    first_char(self) -> Char?
+    /// `i`. bayt; sınır denetlenir.
+    bayt(self, i: Int) -> U8
+String: MetinEk
+    bayt(self, i: Int) -> U8 = .byte_at(i).unwrap()
+    strip_prefix(self, p: &String) -> StringView?
+        if .starts_with(p): Some(self[p.len()..self.len()]) else None
+    strip_suffix(self, p: &String) -> StringView?
+        if .ends_with(p): Some(self[0..self.len() - p.len()]) else None
+    first_char(self) -> Char? = .chars().next()
+
+pub trait SayiEk
+    /// Çıkarma; sonuç eksi olacaksa 0.
+    eksi(move self, o: Int) -> Int
+    /// `n`nin katına yukarı yuvarlar.
+    katina(move self, n: Int) -> Int
+Int: SayiEk
+    eksi(move self, o: Int) -> Int = if self > o: self - o else 0
+    katina(move self, n: Int) -> Int = (self + n - 1) / n * n
+
+/// Kaynak koddaki tamsayı sabiti: `Int` ve `U64` aralığının ikisini de tutar.
+pub type Buyuk(eksi: Bool, mutlak: U64): Copy, Clone, Eq, Hash
+    pub of(n: Int) -> Buyuk
+        if n < 0
+            Buyuk(eksi: true, mutlak: (0 as U64).wrapping_sub(n as U64))
+        else
+            Buyuk(eksi: false, mutlak: n as U64)
+    pub pozitif(n: U64) -> Buyuk = Buyuk(eksi: false, mutlak: n)
+    pub ters(move self) -> Buyuk = Buyuk(eksi: not .eksi and .mutlak != 0, mutlak: .mutlak)
+    pub to_float(move self) -> Float
+        f := .mutlak as Float
+        if .eksi: -f else f
+    /// 64 bitlik değer; işaretsiz büyük sayılar sarar.
+    pub to_int(move self) -> Int = if .eksi: 0.wrapping_sub(.mutlak as Int) else .mutlak as Int
+    pub arti(move self, n: Int) -> Buyuk
+        b := Buyuk.of(n)
+        if .eksi == b.eksi: return Buyuk(eksi: .eksi, mutlak: .mutlak + b.mutlak)
+        if .mutlak == b.mutlak: return Buyuk.of(0)
+        if .mutlak > b.mutlak
+            Buyuk(eksi: .eksi, mutlak: .mutlak - b.mutlak)
+        else
+            Buyuk(eksi: b.eksi, mutlak: b.mutlak - .mutlak)
+Buyuk: Neg
+    neg(self) -> Buyuk = .ters()
+Buyuk: Ord
+    cmp(self, o: &Buyuk) -> Int
+        if .eksi != o.eksi: return if .eksi: -1 else 1
+        c := .mutlak.cmp(&o.mutlak)
+        if .eksi: -c else c
+Buyuk: Show
+    show(self, out: ~String)
+        if .eksi: out.push("-")
+        .mutlak.show(out)
+
+pub trait MetneEk
+    to_string(self) -> String
+[T: Show] T: MetneEk
+    to_string(self) -> String = "{self}"
+/// Değerlerin hepsi varsa liste, biri bile yoksa None.
+pub hepsi[T, I: Iterator[T?]](it: I) -> List[T]?
+    var r = []
+    for x in it: r.push(x?)
+    Some(r)
+
+/// İlk giren ilk çıkar.
+pub type Kuyruk[T](v: List[T], bas: Int)
+[T: Clone + Eq] Kuyruk[T]
+    pub new(v: List[T]) -> Kuyruk[T] = Kuyruk(v:, bas: 0)
+    pub push_back(~self, x: T) = .v.push(x)
+    pub pop_front(~self) -> T?
+        if .bas >= .v.len(): return None
+        .bas += 1
+        x := .v[.bas - 1].clone()
+        // Tüketilen baş kısım büyüyünce bırakılır.
+        if .bas > 64 and .bas * 2 > .v.len()
+            .v = .v.split_off(.bas)
+            .bas = 0
+        Some(x)
+    pub contains(self, x: &T) -> Bool = .v[.bas..self.v.len()].iter().any(y => y == x)
+
+/// En az `en` haneli, büyük harfli onaltılık gösterim.
+pub onaltilik(n: U64, en: Int) -> String
+    h := "0123456789ABCDEF"
+    var r = ""
+    var k = n
+    while k > 0
+        d := (k % 16) as Int
+        r = "{h[d..d + 1]}{r}"
+        k = k / 16
+    while r.len() < en: r = "0{r}"
+    r

@@ -1,0 +1,332 @@
+use diag.(Diag, Span)
+use ek.*
+use std.mem
+
+// Lexer: kaynak metni token dizisine çevirir. Satır sonları ayrı token değil,
+// token üzerindeki `nl` bayrağıdır; deyim sonlarına parser karar verir.
+
+pub type StrPart: Clone, Eq
+    Lit(String)
+    /// `{ifade}` ya da `{ifade:biçim}`: içerideki tokenlar ve biçim metni.
+    Expr(List[Token], String)
+
+pub type T: Clone, Eq
+    Ident(String)
+    Int(Buyuk)
+    Float(Float)
+    Str(List[StrPart])
+    Char(Char)
+    /// Anahtar kelimeler ve noktalama.
+    Sym(String)
+    Eof
+
+pub type Token: Clone, Eq
+    pub t: T
+    pub span: Span
+    /// Bu tokendan önce satır sonu var mı?
+    pub nl: Bool
+    /// Tokenın bulunduğu satırın girintisi (1'den başlar; sekme 4 sayılır).
+    pub col: Int
+
+pub type Comment
+    pub span: Span
+    pub text: String
+    /// Satırın sonunda, koddan sonra mı yazılmış?
+    pub trailing: Bool
+
+pub const KEYWORDS: List[String] = [
+    "var", "const", "trait", "for", "in", "if", "else", "while", "loop", "when", "do",
+    "return", "break", "continue", "use", "pub", "macro", "test", "async", "await", "unsafe", "extern", "move",
+    "and", "or", "not", "as", "true", "false", "self", "Self", "dyn",
+]
+
+// Uzun semboller önce gelmeli.
+const SYMS: List[String] = [
+    "<<=", ">>=", "..=", "...", ":=", "->", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>",
+    "..", "||", "+", "-", "*", "/", "%", "=", "<", ">", "!", "?", "&", "|", "^", "~", "(", ")", "[", "]", "\{", "\}", ",", ".",
+    ":", ";", "@",
+]
+
+pub type Lexed
+    pub tokens: List[Token]
+    pub comments: List[Comment]
+    pub errors: List[Diag]
+
+pub lex(file: Int, src: &String) -> Lexed
+    var lx = Lexer(file:, src:, pos: 0, out: Lexed(tokens: [], comments: [], errors: []))
+    lx.run(src.len())
+    var out = lx.out
+    n := src.len()
+    out.tokens.push(Token(t: T.Eof, span: Span(file:, lo: n, hi: n), nl: true, col: 0))
+    out
+
+type Lexer
+    file: Int
+    src: &String
+    pos: Int
+    out: Lexed
+
+ident_start(c: Char) -> Bool = c == '_' or c.is_letter()
+ident_cont(c: Char) -> Bool = c == '_' or c.is_letter() or c.is_number()
+rakam(c: Char) -> Bool = c >= '0' and c <= '9'
+harf(c: Char) -> Bool = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
+/// Verilen tabanda işaretsiz tamsayı; 64 bite sığmazsa None.
+tabanli(s: &String, taban: Int) -> U64?
+    if s.is_empty(): return None
+    var n: U64 = 0
+    for c in s.chars()
+        r := if rakam(c)
+            c as Int - 48
+        else if harf(c)
+            c.to_lower() as Int - 87
+        else
+            return None
+        if r >= taban: return None
+        n = n.checked_mul(taban as U64)?.checked_add(r as U64)?
+    Some(n)
+
+Lexer
+    span(self, lo: Int) -> Span = Span(file: .file, lo: lo, hi: .pos)
+    err(~self, lo: Int, msg: String)
+        s := .span(lo)
+        .out.errors.push(Diag.error("E0001", s, msg))
+    peek(self) -> Char? = .src[.pos..self.src.len()].first_char()
+    /// `i`deki bayt; ASCII karakterleri karşılaştırmak için.
+    b(self, i: Int) -> Char = .src.byte_at(i).unwrap() as Char
+    /// `lo` konumundaki satırın girintisi.
+    girinti(self, lo: Int) -> Int
+        var i = lo
+        var col = 1
+        while i > 0 and .b(i - 1) != '\n'
+            i -= 1
+            c := .src.byte_at(i).unwrap() as Int
+            if c == 9: col += 4 else if c < 128 or c >= 192: col += 1
+        col
+
+    run(~self, end: Int)
+        var nl = true
+        var col = 1
+        while .pos < end
+            lo := .pos
+            c := .peek().unwrap()
+            if c == '\n'
+                nl = true
+                .pos += 1
+                continue
+            if c.is_space() or c == '\u{feff}'
+                .pos += c.byte_len()
+                continue
+            rest := .src[lo..end]
+            if nl and not rest.starts_with("//") and not rest.starts_with("/*"): col = .girinti(lo)
+            if rest.starts_with("//")
+                .pos = lo + rest.find("\n").unwrap_or(rest.len())
+                text := .src[lo..self.pos].trim_end()
+                span := .span(lo)
+                .out.comments.push(Comment(span:, text:, trailing: not nl))
+                continue
+            if rest.starts_with("/*")
+                var depth = 0
+                while .pos < end
+                    kalan := .src[.pos..end]
+                    if kalan.starts_with("/*")
+                        depth += 1
+                        .pos += 2
+                    else if kalan.starts_with("*/")
+                        depth -= 1
+                        .pos += 2
+                        if depth == 0: break
+                    else
+                        .pos += 1
+                if depth > 0
+                    .pos = end
+                    .err(lo, "blok yorumu kapatılmamış")
+                text := .src[lo..self.pos].to_string()
+                has_nl := text.contains("\n")
+                span := .span(lo)
+                .out.comments.push(Comment(span:, text:, trailing: not nl))
+                nl = nl or has_nl
+                continue
+            t := if ident_start(c)
+                while .pos < end and .peek().is_some_and(ident_cont)
+                    .pos += .peek().unwrap().byte_len()
+                w := .src[lo..self.pos]
+                when KEYWORDS.iter().find(k => **k == *w)
+                    Some(k) -> T.Sym(k.clone())
+                    None -> T.Ident(w.to_string())
+            else if rakam(c)
+                .number(end)
+            else if c == '"'
+                .string(end)
+            else if c == '`'
+                .pos += 1
+                when .src[.pos..end].find("`")
+                    Some(n) ->
+                        s := .src[.pos..self.pos + n].to_string()
+                        .pos += n + 1
+                        T.Str([StrPart.Lit(s)])
+                    None ->
+                        .pos = end
+                        .err(lo, "ham metin kapatılmamış: '`' bekleniyordu")
+                        T.Str([])
+            else if c == '\''
+                .pos += 1
+                ch := when .peek()
+                    Some('\\') -> .escape()
+                    Some('\n') | None ->
+                        .err(lo, "karakter sabiti kapatılmamış")
+                        continue
+                    Some(c) ->
+                        .pos += c.byte_len()
+                        c
+                if .peek() == Some('\'')
+                    .pos += 1
+                else
+                    .err(lo, "karakter sabiti tek bir karakter içermeli ve ' ile bitmeli")
+                T.Char(ch)
+            else if Some(s) := SYMS.iter().find(s => rest.starts_with(*s))
+                .pos += s.len()
+                T.Sym(s.clone())
+            else
+                .pos += c.byte_len()
+                .err(lo, "beklenmeyen karakter: '{c}'")
+                continue
+            span := .span(lo)
+            .out.tokens.push(Token(t:, span:, nl:, col:))
+            nl = false
+
+    rakamlar(~self, end: Int)
+        while .pos < end and (rakam(.b(.pos)) or .b(.pos) == '_'): .pos += 1
+    number(~self, end: Int) -> T
+        lo := .pos
+        rest := .src[lo..end]
+        for (p, radix) in [("0x", 16), ("0b", 2), ("0o", 8)]
+            if rest.starts_with(p)
+                .pos += 2
+                while .pos < end and (rakam(.b(.pos)) or harf(.b(.pos)) or .b(.pos) == '_')
+                    .pos += 1
+                s := .src[lo + 2..self.pos].replace("_", "")
+                return when tabanli(s, radix)
+                    Some(v) -> T.Int(Buyuk.pozitif(v))
+                    None ->
+                        .err(lo, "geçersiz tamsayı sabiti")
+                        T.Int(Buyuk.of(0))
+        .rakamlar(end)
+        var float = false
+        if .pos + 1 < end and .b(.pos) == '.' and rakam(.b(.pos + 1))
+            float = true
+            .pos += 1
+            .rakamlar(end)
+        if .pos < end and .b(.pos) is 'e' | 'E'
+            save := .pos
+            .pos += 1
+            if .pos < end and .b(.pos) is '+' | '-': .pos += 1
+            if .pos < end and rakam(.b(.pos))
+                float = true
+                .rakamlar(end)
+            else
+                .pos = save
+        if .pos < end and .peek().is_some_and(ident_start)
+            .err(lo, "sayı sabitinin hemen ardından harf gelemez")
+        s := .src[lo..self.pos].replace("_", "")
+        if float: return T.Float(s.to_float().unwrap_or(0.0))
+        when tabanli(s, 10)
+            Some(v) -> T.Int(Buyuk.pozitif(v))
+            None ->
+                .err(lo, "tamsayı sabiti 64 bite sığmıyor")
+                T.Int(Buyuk.of(0))
+
+    escape(~self) -> Char
+        lo := .pos
+        .pos += 1
+        c := when .peek()
+            Some(c) -> c
+            None -> return ' '
+        .pos += c.byte_len()
+        when c
+            'n' -> '\n'
+            't' -> '\t'
+            'r' -> '\r'
+            '0' -> '\0'
+            'e' -> '\e'
+            '\\' | '"' | '\'' | '{' | '}' -> c
+            'u' if .peek() == Some('{') ->
+                close := .src[.pos..self.src.len()].find("\}").map(n => .pos + n)
+                ch := close
+                    .and_then(e => tabanli(.src[.pos + 1..e], 16))
+                    .and_then(n => if n < 1114112: Char.from(n as Int) else None)
+                when (close, ch)
+                    (Some(e), Some(ch)) ->
+                        .pos = e + 1
+                        ch
+                    _ ->
+                        .err(lo, "geçersiz unicode kaçışı; örnek: \\u\{1F600\}")
+                        ' '
+            _ ->
+                .err(lo, "bilinmeyen kaçış dizisi: \\{c}")
+                c
+
+    string(~self, end: Int) -> T
+        lo := .pos
+        .pos += 1
+        var parts = []
+        var cur = ""
+        loop
+            if .pos >= end
+                .err(lo, "metin kapatılmamış: '\"' bekleniyordu")
+                break
+            c := .peek().unwrap()
+            when c
+                '"' ->
+                    .pos += 1
+                    break
+                '\\' -> cur.push_char(.escape())
+                '{' ->
+                    open := .pos
+                    .pos += 1
+                    Some((expr_end, close)) := .find_interp(end) else
+                        .err(open, "metin içindeki '\{' kapatılmamış; süslü parantez yazmak için \\\{ kullanın")
+                        .pos = end
+                        break
+                    if not cur.is_empty()
+                        parts.push(StrPart.Lit(mem.take(~cur)))
+                    start := .pos
+                    var sub = Lexer(
+                        file: .file,
+                        src: .src,
+                        pos: start,
+                        out: Lexed(tokens: [], comments: [], errors: [])
+                    )
+                    sub.run(expr_end)
+                    .out.errors.append(mem.take(~sub.out.errors))
+                    var toks = sub.out.tokens
+                    .pos = close + 1
+                    if toks.is_empty()
+                        .err(open, "boş '\{\}': içine bir ifade yazın veya \\\{ \\\} kullanın")
+                    for t in ~toks: t.nl = false
+                    s := Span(file: .file, lo: expr_end, hi: expr_end)
+                    toks.push(Token(t: T.Eof, span: s, nl: true, col: 0))
+                    fmt := if expr_end < close: .src[expr_end + 1..close].to_string() else ""
+                    parts.push(StrPart.Expr(toks, fmt))
+                _ ->
+                    cur.push_char(c)
+                    .pos += c.byte_len()
+        if not cur.is_empty(): parts.push(StrPart.Lit(cur))
+        T.Str(parts)
+
+    /// `{` sonrasından başlayıp ifadenin sonunu (biçim ':' veya '}') ve kapanışı bulur.
+    find_interp(self, end: Int) -> Option[(Int, Int)]
+        (var depth, var i, var colon) := (0, .pos, None)
+        while i < end
+            when .b(i)
+                '(' | '[' | '{' -> depth += 1
+                '}' if depth == 0 -> return Some((colon.unwrap_or(i), i))
+                ')' | ']' | '}' -> depth -= 1
+                ':' if depth == 0 and colon.is_none() -> colon = Some(i)
+                '"' ->
+                    i += 1
+                    while i < end and .b(i) != '"'
+                        if .b(i) == '\\': i += 1
+                        i += 1
+                _ -> ()
+            i += 1
+        None

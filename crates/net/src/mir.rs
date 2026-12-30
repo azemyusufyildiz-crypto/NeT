@@ -141,6 +141,10 @@ pub struct Body {
     /// Kapanış gövdesi mi? (1. parametre: ortam işaretçisi)
     pub closure: Option<ClosureId>,
     pub span: Span,
+    /// Derleyicinin eklediği kopyalar: yer ve tip.
+    pub notes: Vec<(Span, String)>,
+    /// Bunlardan döngü içinde koleksiyon kopyalayanlar.
+    pub heavy: Vec<(Span, String)>,
 }
 
 /// Yerin tipi. `tys` yerel tiplerini verir.

@@ -1,0 +1,1252 @@
+use ast.SelfKind
+use diag.(Diag, Span)
+use ek.*
+use own
+use mir.*
+use std.mem
+use types.*
+
+// Sahiplik ve ödünç denetimi (MIR üzerinde, akışa duyarlı).
+//
+// 1. Taşıma analizi: taşınmış değerin kullanımı, ödünçten taşıma; gereksiz Drop'lar ayıklanır.
+// 2. Bölge (yaşam süresi) çıkarımı: her referans konumuna bir bölge değişkeni verilir,
+//    alt tip kısıtları ve canlılık ile çözülür (NLL yaklaşımı).
+// 3. Çakışma denetimi: canlı ödünçlerle çelişen okuma/yazma/taşımalar raporlanır.
+
+type RTy: Clone
+    Ref(Int, Bool, Box[RTy])
+    Adt(Int, Int?, List[RTy])
+    Tuple(List[RTy])
+    Array(Box[RTy], Int)
+    Ptr(Box[RTy])
+    /// yakalananlar, parametreler, dönüş
+    Closure(Int, List[Ty], List[RTy], List[RTy], Box[RTy])
+    FnDef(Int, List[RTy])
+    Leaf(Ty)
+
+/// Kapanış gövdesinin, kuran fonksiyondan istediği bölge ilişkileri (a ⊇ b).
+pub type ClosureReqs(m: Map[Int, List[(Int, Int, Span)]]): Default
+
+/// Tamsayı kümesi (bit dizisi).
+type Bits(v: List[Int]): Clone
+    new(n: Int) -> Bits = Bits(v: List.filled(0, (n + 63) / 64))
+    set(~self, i: Int) = .v[i / 64] = .v[i / 64] | (1 << (i % 64))
+    clear(~self, i: Int) = .v[i / 64] = .v[i / 64] & (-1 ^ (1 << (i % 64)))
+    has(self, i: Int) -> Bool = (.v[i / 64] >> (i % 64)) & 1 == 1
+    /// Birleşim; küme büyüdüyse true.
+    kat(~self, o: &Bits) -> Bool
+        var ch = false
+        for i in 0..self.v.len()
+            n := .v[i] | o.v[i]
+            if n != .v[i]
+                ch = true
+                .v[i] = n
+        ch
+    /// Kesişim; küme küçüldüyse true.
+    kes(~self, o: &Bits) -> Bool
+        var ch = false
+        for i in 0..self.v.len()
+            n := .v[i] & o.v[i]
+            if n != .v[i]
+                ch = true
+                .v[i] = n
+        ch
+    iter(self) -> ListInto[Int]
+        var r = []
+        for (i, w) in .v.iter().enumerate()
+            if *w != 0: for b in 0..64: if (*w >> b) & 1 == 1: r.push(i * 64 + b)
+        r.into_iter()
+
+/// Denetler; paylaşımlı ödüncün çakıştığı yerlerde ödünç alınanın o anki halini saklayıp
+/// yeniden denetler. Çözüm yine bu denetimden geçmek zorundadır.
+pub check_or_snapshot(p: &Program, fid: Int, env: &[(Ty, Bound)], body: ~Body, reqs: ~ClosureReqs) -> List[Diag]
+    before := body.clone()
+    var c = Conflicts(at: [], locals: [])
+    first := check_body(p, fid, env, body, reqs, ~c)
+    if first.is_empty() or p.strict or c.at.is_empty(): return first
+    var cur = before
+    for _ in 0..8
+        if not own.snapshot(p, env, ~cur, c.at.clone()): break
+        c = Conflicts(at: [], locals: [])
+        var b = cur.clone()
+        ds := check_body(p, fid, env, ~b, reqs, ~c)
+        if ds.is_empty()
+            *body = b
+            return ds
+        // Saklanan kopyanın kendisi de çakışıyorsa asıl hata daha açıklayıcıdır.
+        ozel: List[Span] = c.locals.iter().filter(l => **l >= body.locals.len()).map(l => cur.locals[*l].span).collect()
+        if not ozel.is_empty()
+            // Yalnızca çözülemeyen ödünçlerin hataları kalsın.
+            check_body(p, fid, env, body, reqs, ~Conflicts(at: [], locals: []))
+            v: List[Diag] = first.iter().filter(d => ozel.iter().any(s => d.span == *s or d.labels.iter().any(l => l.0 == *s))).collect()
+            return if v.is_empty(): first else v
+        if c.at.is_empty(): return ds
+    check_body(p, fid, env, body, reqs, ~Conflicts(at: [], locals: []))
+    first
+
+/// Çakışan paylaşımlı ödünçlerin alındığı deyimler ve hatalı ödünçlerin yerelleri.
+pub type Conflicts
+    at: List[(Int, Int)]
+    locals: List[Int]
+
+pub check_body(p: &Program, fid: Int, env: &[(Ty, Bound)], body: ~Body, reqs: ~ClosureReqs, conf: ~Conflicts) -> List[Diag]
+    reach := reachable(body)
+    var ds = verify_init(body, &reach)
+    ds.append(verify_mut(p, env, body, &reach))
+    ds.append(moves(p, env, body, &reach, false).0)
+    // Taşıma hataları varken bölge hataları gürültü olur.
+    if ds.is_empty()
+        var c = Cx(
+            p:, env:, body:, fid:, reach:, nreg: 0, cons: [], universal: [], known: Set.new(), locals: [], ds: [],
+            reqs:, conf:, bound_region: None, scope_call: false
+        )
+        c.run()
+        ds = c.ds
+    ds
+
+pub reachable(b: &Body) -> List[Bool]
+    var r = List.filled(false, b.blocks.len())
+    var w = [0]
+    while Some(x) := w.pop()
+        if not replace(~r[x], true): w.append(b.blocks[x].term.succ())
+    r
+
+pub operand_places(o: &Operand) -> Option[(&Place, Bool)] = when o
+    Operand.Copy(p) -> Some((p, false))
+    Operand.Move(p) -> Some((p, true))
+    _ -> None
+
+rvalue_operands(r: &Rvalue) -> List[&Operand] = when r
+    Rvalue.Use(o) | Rvalue.Unary(_, o, _) | Rvalue.Cast(o, _) | Rvalue.Repeat(o, _) | Rvalue.ToDyn(o, _) | Rvalue.ToDynFn(o, _) ->
+        [o]
+    Rvalue.Binary(_, a, b, _) -> [a, b]
+    Rvalue.Agg(_, v) -> v.iter().collect()
+    Rvalue.Ref(..) | Rvalue.Discr(_) -> []
+
+pub stmt_operands(s: &StmtK) -> List[&Operand] = when s
+    StmtK.Assign(_, r) -> rvalue_operands(r)
+    StmtK.Call(_, _, args, _) | StmtK.CallValue(_, _, args, _, _) -> args.iter().collect()
+    _ -> []
+
+stmt_dest(s: &StmtK) -> Option[&Place] = when s
+    StmtK.Assign(d, _) | StmtK.Call(_, _, _, d) | StmtK.CallValue(_, _, _, d, _) | StmtK.Poll(_, d)
+    | StmtK.Take(_, d) -> Some(d)
+    _ -> None
+
+/// Yere paylaşımlı bir referansın arkasından mı ulaşılıyor? (ham işaretçi zinciri sıfırlar)
+behind_shared(p: &Program, b: &Body, pl: &Place) -> Bool
+    var t = b.locals[pl.local].ty.clone()
+    var shared = false
+    for x in &pl.proj
+        if Proj.Deref := x
+            when t
+                Ty.Ref(false, _) -> shared = true
+                Ty.Ptr(_) -> shared = false
+                _ -> ()
+        t = proj_ty(p, &t, x)
+    shared
+
+/// `&` arkasındaki hiçbir yer yazılmamalı ya da `~` alınmamalı. Tip denetleyicisi bunu
+/// daha açıklayıcı iletilerle yakalar; bu geçiş gözden kaçan yollar için güvenlik ağıdır.
+verify_mut(p: &Program, env: &[(Ty, Bound)], b: &Body, reach: &[Bool]) -> List[Diag]
+    var ds: List[Diag] = []
+    for s in b.blocks.iter().zip(reach.iter()).filter(x => *x.1).flat_map(x => x.0.stmts.iter())
+        bad := (pl: &Place) => behind_shared(p, b, pl)
+        hit := when &s.k
+            StmtK.Assign(_, Rvalue.Ref(true, pl)) -> bad(pl)
+            StmtK.CallValue(f, ty, _, _, false) -> (not p.is_copy(ty, env) or ty is Ty.Param(..)) and bad(f)
+            _ -> false
+        hit := hit or stmt_dest(&s.k).is_some_and(bad)
+        if hit and not ds.iter().any(d => d.span == s.span)
+            ds.push(Diag.error("E0207", s.span, "paylaşımlı referans (&) üzerinden değiştirilemez").help("`~` referans gerekiyor"))
+    ds
+
+/// Yerin, ilk alan-dışı izdüşüme kadarki yolu.
+pub path(p: &Place) -> (Int, List[Int])
+    var v = []
+    for x in &p.proj
+        when x
+            Proj.Field(i) -> v.push(*i)
+            _ -> break
+    (p.local, v)
+is_field_path(p: &Place) -> Bool = p.proj.iter().all(x => x is Proj.Field(_))
+pub prefix(a, b: &[Int]) -> Bool = a.len() <= b.len() and a == &b[0..a.len()]
+
+describe(b: &Body, p: &Program, pl: &Place) -> String?
+    var t = b.locals[pl.local].ty.clone()
+    var s = ""
+    var started = false
+    if Some(n) := &b.locals[pl.local].name
+        if n != "<ortam>"
+            s = n.to_string()
+            started = true
+    for x in &pl.proj
+        if Proj.Field(i) := x
+            // `~[T]`in iç alanları kullanıcıya gösterilmez.
+            if p.slice_of(&t).is_some(): break
+            n := when &t
+                Ty.Adt(a, _) -> p.adts[*a].variants[0].fields[*i].name.to_string()
+                Ty.Closure(c, _) ->
+                    s = p.closures[*c].captures[*i].name.to_string()
+                    started = true
+                    t = proj_ty(p, &t, x)
+                    continue
+                _ -> i.to_string()
+            if started: s = "{s}.{n}"
+        if (Proj.Index(_), true) := (x, started): s += "[..]"
+        t = proj_ty(p, &t, x)
+    if started: Some(s) else None
+
+/// Derleyicinin kendi doğrulaması: üretilen MIR hiçbir yolda başlatılmamış bir yereli
+/// okumamalı ya da yok etmemeli. Kullanıcı kodu bunu tetikleyemez; tetiklenirse derleyici hatasıdır.
+verify_init(b: &Body, reach: &[Bool]) -> List[Diag]
+    n := b.locals.len()
+    var start = Bits.new(n)
+    (0..n).filter(l => *l == 0 or *l > b.nargs).for_each(l => start.set(l))
+    var inn: List[Bits] = (0..b.blocks.len()).map(_ => Bits.new(n)).collect()
+    inn[0] = start
+    var work = Kuyruk.new((0..b.blocks.len()).filter(x => reach[*x]).collect())
+    while Some(x) := work.pop_front()
+        var un = inn[x].clone()
+        b.blocks[x].stmts.iter().for_each(s => init_step(&s.k, ~un))
+        for t in b.blocks[x].term.succ()
+            if inn[t].kat(&un) and not work.contains(&t): work.push_back(t)
+    for x in (0..b.blocks.len()).filter(x => reach[*x])
+        var un = inn[x].clone()
+        for s in &b.blocks[x].stmts
+            var used: List[Int] = stmt_operands(&s.k).into_iter().filter_map(operand_places).into_iter().map(p => p.0.local).collect()
+            when &s.k
+                StmtK.Drop(p) | StmtK.Assign(_, Rvalue.Ref(_, p) | Rvalue.Discr(p)) | StmtK.CallValue(p, _, _, _, _) -> used.push(p.local)
+                _ -> ()
+            if Some(l) := used.into_iter().find(l => un.has(*l))
+                return [Diag.error("E9999", s.span, "derleyici iç hatası: başlatılmamış yerel (_{l}); lütfen bu programı bildirin")]
+            init_step(&s.k, ~un)
+    []
+
+// ================================================================ taşımalar
+
+type Site
+    path: (Int, List[Int])
+    span: Span
+
+/// Sahibi sonradan yeniden kullanılan ya da hiç alınamayan taşımalar: (blok, deyim, yer).
+pub hit_moves(p: &Program, env: &[(Ty, Bound)], body: ~Body, reach: &[Bool]) -> List[(Int, Int, Place)] = moves(p, env, body, reach, true).1
+
+alan_yeri(p: &(Int, List[Int])) -> Place = Place(local: p.0, proj: p.1.iter().map(i => Proj.Field(*i)).collect())
+
+/// `find`: hata yerine çakışan taşımalar toplanır.
+moves(p: &Program, env: &[(Ty, Bound)], body: ~Body, reach: &[Bool], find: Bool) -> (List[Diag], List[(Int, Int, Place)])
+    var ds = []
+    var hits: List[(Int, Int, Place)] = []
+    var sites: List[Site] = []
+    // (blok, deyim) -> o noktadaki taşımalar
+    var at: Map[(Int, Int), List[Int]] = Map.new()
+    for (bi, b) in body.blocks.iter().enumerate()
+        for (si, s) in b.stmts.iter().enumerate()
+            var mv: List[&Place] =
+                stmt_operands(&s.k).into_iter().filter_map(operand_places).into_iter().filter(x => x.1).map(x => x.0).collect()
+            if StmtK.CallValue(f, ty, _, _, true) := &s.k
+                if not p.is_copy(ty, env): mv.push(f)
+            for pl in mv
+                if (true, Some(d)) := (reach[bi], illegal_move(p, body, pl, s.span, find))
+                    if find: hits.push((bi, si, pl.clone())) else ds.push(d)
+                if is_field_path(pl)
+                    at.get_or_insert((bi, si), () => []).push(sites.len())
+                    sites.push(Site(path: path(pl), span: s.span))
+            if reach[bi]
+                for pl in own.repeated(&s.k)
+                    if find
+                        hits.push((bi, si, pl))
+                    else if is_field_path(&pl)
+                        n := describe(body, p, &pl).unwrap_or_else(() => "geçici değer")
+                        ds.push(Diag.error("E0401", s.span, "'{n}' aynı ifadede iki kez taşınıyor").help("`.clone()` kullanın ya da ödünç alın"))
+            if StmtK.Consumed(pl) | StmtK.Take(pl, _) := &s.k
+                if is_field_path(pl) and not s.k is StmtK.Take(_, _)
+                    at.get_or_insert((bi, si), () => []).push(sites.len())
+                    sites.push(Site(path: path(pl), span: s.span))
+    if sites.is_empty() or not ds.is_empty()
+        var tek: List[Diag] = []
+        for d in ds.into_iter(): if not tek.last().is_some_and(x => x.span == d.span): tek.push(d)
+        return (tek, hits)
+    var paths: List[(Int, List[Int])] = []
+    for s in &sites
+        if not paths.contains(&s.path): paths.push(s.path.clone())
+    nb := body.blocks.len()
+    var full = Bits.new(paths.len())
+    (0..paths.len()).for_each(i => full.set(i))
+    var inn: List[(Bits, Bits)] = (0..nb).map(_ => (Bits.new(sites.len()), full.clone())).collect()
+    inn[0].1 = Bits.new(paths.len())
+    var work = Kuyruk.new((0..nb).filter(b => reach[*b]).collect())
+    while Some(b) := work.pop_front()
+        (var may, var must) := inn[b].clone()
+        for (si, s) in body.blocks[b].stmts.iter().enumerate()
+            transfer(&at, &sites, &paths, &s.k, (b, si), ~may, ~must)
+        for t in body.blocks[b].term.succ()
+            c := inn[t].0.kat(&may)
+            c := inn[t].1.kes(&must) or c
+            if c and not work.contains(&t): work.push_back(t)
+    var seen: Set[(Int, Span)] = Set.new()
+    var nops = []
+    for b in 0..nb
+        if not reach[b]: continue
+        (var may, var must) := inn[b].clone()
+        for (si, s) in body.blocks[b].stmts.iter().enumerate()
+            var check = (pl: &Place, is_write: Bool) =>
+                (l, f) := path(pl)
+                for i in may.iter()
+                    st := &sites[i]
+                    if st.path.0 != l: continue
+                    moved_whole := prefix(&st.path.1, &f)
+                    partial := not is_write and prefix(&f, &st.path.1)
+                    if not (moved_whole and not (is_write and st.path.1.len() == f.len()) or partial)
+                        continue
+                    if find
+                        for (k, v) in at.iter()
+                            if v.contains(&i)
+                                hit := (k.0, k.1, alan_yeri(&st.path))
+                                if not hits.contains(&hit): hits.push(hit)
+                        continue
+                    if not seen.insert((l, s.span)): return
+                    n := describe(body, p, &Place(local: l, proj: st.path.1.iter().map(i => Proj.Field(*i)).collect()))
+                    n := n.unwrap_or_else(() => "geçici değer")
+                    t := place_ty(p, &body.locals, &Place(local: l, proj: st.path.1.iter().map(i => Proj.Field(*i)).collect()))
+                    var d = Diag.error("E0401", s.span, "taşınmış değer kullanılıyor: '{n}'")
+                    d = if st.span == s.span
+                        d.help("değer döngünün önceki turunda taşındı ve kopyalanamıyor; `&` ile ödünç alın")
+                    else
+                        d.label(st.span, "sahiplik burada taşındı")
+                            .help("'{p.show(&t)}' kopyalanamayan bir kaynak; parametreyi `&` ile ödünç alın ya da `Shared` ile paylaşın")
+                    ds.push(d)
+                    return
+            for (pl, _) in stmt_operands(&s.k).into_iter().filter_map(operand_places)
+                check(pl, false)
+            when &s.k
+                StmtK.Assign(_, Rvalue.Ref(_, pl) | Rvalue.Discr(pl)) -> check(pl, false)
+                StmtK.CallValue(f, _, _, _, _) -> check(f, false)
+                StmtK.Poll(fut, _) | StmtK.Take(fut, _) -> check(fut, false)
+                _ -> ()
+            if Some(d) := stmt_dest(&s.k)
+                if not d.proj.is_empty(): check(d, is_field_path(d))
+            if StmtK.Drop(pl) := &s.k
+                (l, f) := path(pl)
+                if is_field_path(pl) and must.iter().any(i => paths[i].0 == l and prefix(&paths[i].1, &f))
+                    nops.push((b, si))
+            transfer(&at, &sites, &paths, &s.k, (b, si), ~may, ~must)
+        if Term.If(Operand.Copy(_), ..) := &body.blocks[b].term: ()
+    if find: return (ds, hits)
+    for (b, s) in nops: body.blocks[b].stmts[s].k = StmtK.Nop
+    (ds, hits)
+
+illegal_move(p: &Program, body: &Body, pl: &Place, s: Span, closures: Bool) -> Diag?
+    var t = body.locals[pl.local].ty.clone()
+    for (i, x) in pl.proj.iter().enumerate()
+        when (x, &t)
+            (Proj.Deref, _) ->
+                if body.closure.is_some() and pl.local == 1 and i == 0 and not closures
+                    // Yakalama analizi bunu zaten raporladı (E0226).
+                    t = proj_ty(p, &t, x)
+                    continue
+                pt := place_ty(p, &body.locals, pl)
+                n := describe(body, p, pl).map(n => "'{n}' ").unwrap_or("")
+                return Some(
+                    Diag.error("E0402", s, "ödünç alınmış {n}değerin sahipliği alınamaz (tip: {p.show(&pt)})")
+                        .help("bu tip kopyalanamaz: `&` ile ödünç alın ya da `mem.replace`/`Option.take` kullanın"),
+                )
+            (Proj.Index(_), _) ->
+                return Some(Diag.error("E0402", s, "dizi elemanı taşınamaz").help("ödünç alın ya da `.clone()` kullanın"))
+            (Proj.Field(_), Ty.Adt(a, _)) if p.adts[*a].drop_impl.is_some() ->
+                return Some(Diag.error("E0402", s, "'{p.adts[*a].name}' Drop uyguladığı için alanı dışarı taşınamaz"))
+            _ -> ()
+        t = proj_ty(p, &t, x)
+    None
+
+// ================================================================ bölgeler
+
+type Loan: Clone
+    region: Int
+    mutable: Bool
+    place: Place
+    point: Int
+    span: Span
+
+type Access: Copy, Clone, Eq
+    Read
+    /// Taşıma ya da ~ödünç.
+    Deep
+    Drop
+    /// Atama / bellekten düşme: yalnızca yerin kendisi.
+    Shallow
+    Dead
+
+type UKind: Copy, Clone, Eq
+    Param
+    Ret
+    /// Kapanış ortamının çağrı süresi.
+    Env
+    /// Kapanış tipindeki n. bölge.
+    Clo(Int)
+    /// Fn sınırındaki "her yaşam süresi için" parametresi.
+    Placeholder
+
+type Universal
+    r: Int
+    kind: UKind
+    span: Span
+
+type Cx
+    p: &Program
+    env: &[(Ty, Bound)]
+    body: &Body
+    fid: Int
+    reach: List[Bool]
+    nreg: Int
+    /// a ⊇ b
+    cons: List[(Int, Int, Span)]
+    universal: List[Universal]
+    /// Bilinen (a ⊇ b) ilişkileri.
+    known: Set[(Int, Int)]
+    locals: List[RTy]
+    ds: List[Diag]
+    reqs: ~ClosureReqs
+    conf: ~Conflicts
+    /// Ortamdaki trait sınırlarının (`I: Iterator[&T]`) adsız bölgesi.
+    bound_region: Int?
+    /// `thread.scope(..)` çağrısının sınırları işleniyor.
+    scope_call: Bool
+
+regions[F: Fn(Int) -> ()](t: &RTy, sig: Bool, f: ~F) = when t
+    RTy.Ref(r, _, t) ->
+        f(*r)
+        regions(t, sig, f)
+    RTy.Adt(_, h, v) ->
+        if Some(h) := h: f(*h)
+        v.iter().for_each(t => regions(t, sig, f))
+    RTy.Tuple(v) | RTy.FnDef(_, v) -> v.iter().for_each(t => regions(t, sig, f))
+    RTy.Array(t, _) | RTy.Ptr(t) -> regions(t, sig, f)
+    RTy.Closure(_, _, c, ps, r) ->
+        c.iter().for_each(t => regions(t, sig, f))
+        if sig
+            ps.iter().for_each(t => regions(t, sig, f))
+            regions(r, sig, f)
+    RTy.Leaf(_) -> ()
+region_list(t: &RTy) -> List[Int]
+    var v = []
+    regions(t, true, ~(r => v.push(r)))
+    v
+
+erase(p: &Program, t: &RTy) -> Ty
+    l := (v: &[RTy]) => v.iter().map(t => erase(p, t)).collect()
+    when t
+        RTy.Ref(_, m, t) -> Ty.rf(*m, erase(p, t))
+        RTy.Adt(i, _, v) -> Ty.Adt(*i, l(v))
+        RTy.Tuple(v) -> Ty.Tuple(l(v))
+        RTy.Array(t, n) -> Ty.Array(Box.new(erase(p, t)), *n)
+        RTy.Ptr(t) -> Ty.Ptr(Box.new(erase(p, t)))
+        RTy.Closure(i, s, ..) -> Ty.Closure(*i, s.clone())
+        RTy.FnDef(i, v) -> Ty.FnDef(*i, l(v))
+        RTy.Leaf(t) -> t.clone()
+
+/// `from` cümlesi ya da varsayılan kural: dönüş hangi parametrelerden ödünç alıyor?
+/// (parametre, yalnızca iç bölgeler mi)
+pub return_sources(p: &Program, id: Int) -> List[(Int, Bool)]
+    f := &p.fns[id]
+    if Some(v) := &f.from
+        return v
+            .iter()
+            .map(s => when s
+                FromSrc.Param(i) -> (*i, false)
+                FromSrc.SelfInner -> (0, true))
+            .collect()
+    if f.self_kind is Some(SelfKind.Ref | SelfKind.Mut): return [(0, false)]
+    (0..f.params.len()).map(i => (i, false)).collect()
+
+/// Tüm tip parametreleri için ortak (eş yönlü) davranış geçerli mi?
+covariant(p: &Program, id: Int, seen: ~List[Int]) -> Bool
+    if seen.contains(&id): return true
+    seen.push(id)
+    a := &p.adts[id]
+    is_std := p.modules[a.module].is_std
+    if is_std and ["Mutex", "Channel", "Sender", "Receiver", "Scope"].contains(a.name)
+        return false
+    a.variants.iter().flat_map(v => v.fields.iter()).all(f => covariant_ty(p, &f.ty, is_std, seen))
+
+Cx
+    fresh(~self) -> Int
+        .nreg += 1
+        .nreg - 1
+    uni(~self, kind: UKind, span: Span) -> Int
+        r := .fresh()
+        .universal.push(Universal(r:, kind:, span:))
+        r
+    sub(~self, a, b: Int, s: Span) = if a != b: .cons.push((a, b, s))
+
+    /// Şablon tipi, parametreler yerine `s`, yazılı referanslar için `lit` ile kurar.
+    inst[F: Fn(~Self) -> Int](~self, t: &Ty, s: Option[&[RTy]], lit: ~F) -> RTy = when t
+        Ty.Ref(m, x) ->
+            r := lit(self)
+            RTy.Ref(r, *m, Box.new(.inst(x, s, lit)))
+        Ty.Adt(i, v) ->
+            h := if .p.adts[*i].hidden: Some(lit(self)) else None
+            RTy.Adt(*i, h, v.iter().map(t => .inst(t, s, lit)).collect())
+        Ty.Tuple(v) -> RTy.Tuple(v.iter().map(t => .inst(t, s, lit)).collect())
+        Ty.Array(t, n) -> RTy.Array(Box.new(.inst(t, s, lit)), *n)
+        Ty.Ptr(t) -> RTy.Ptr(Box.new(.inst(t, s, lit)))
+        Ty.Closure(i, sub) ->
+            p := .p
+            c := &p.closures[*i]
+            caps := c.captures.iter().map(c => .inst(&c.ty.subst(sub), None, lit)).collect()
+            ps := c.params.iter().map(t => .inst(&t.subst(sub), None, lit)).collect()
+            r := .inst(&c.ret.subst(sub), None, lit)
+            RTy.Closure(*i, sub.clone(), caps, ps, Box.new(r))
+        Ty.FnDef(i, v) -> RTy.FnDef(*i, v.iter().map(t => .inst(t, s, lit)).collect())
+        Ty.Param(i, _) -> when s
+            Some(s) -> s.get(*i).cloned().unwrap_or(RTy.Leaf(t.clone()))
+            None -> RTy.Leaf(t.clone())
+        t -> RTy.Leaf(t.clone())
+    fresh_ty(~self, t: &Ty) -> RTy = .inst(t, None, ~(c => c.fresh()))
+
+    /// `a` değeri `b` tipindeki yere akıyor.
+    flow(~self, a, b: &RTy, s: Span) = when (a, b)
+        (RTy.Ref(r, m, t), RTy.Ref(q, n, u)) ->
+            .sub(*r, *q, s)
+            if *m and *n: .eq(t, u, s) else .flow(t, u, s)
+        (RTy.Adt(i, h, v), RTy.Adt(_, k, w)) ->
+            co := covariant(.p, *i, ~[])
+            if (Some(h), Some(k)) := (h, k)
+                .sub(*h, *k, s)
+                if not co: .sub(*k, *h, s)
+            for (x, y) in v.iter().zip(w.iter())
+                if co: .flow(x, y, s) else .eq(x, y, s)
+        (RTy.Tuple(v), RTy.Tuple(w)) -> v.iter().zip(w.iter()).for_each(((x, y)) => .flow(x, y, s))
+        (RTy.Array(x, _), RTy.Array(y, _)) -> .flow(x, y, s)
+        _ -> .eq(a, b, s)
+    eq(~self, a, b: &RTy, s: Span)
+        for (x, y) in region_list(a).into_iter().zip(region_list(b).into_iter())
+            .sub(x, y, s)
+            .sub(y, x, s)
+
+    proj(~self, t: &RTy, x: &Proj) -> RTy
+        p := .p
+        when (x, t)
+            (Proj.Deref, RTy.Ref(_, _, t) | RTy.Ptr(t)) -> (**t).clone()
+            (Proj.Index(_), RTy.Array(t, _)) -> (**t).clone()
+            (Proj.Field(i), RTy.Tuple(v)) -> v[*i].clone()
+            (Proj.Field(i), RTy.Closure(_, _, c, ..)) -> c[*i].clone()
+            (Proj.Field(i), RTy.Adt(a, h, v)) ->
+                h := *h
+                .inst(&p.adts[*a].variants[0].fields[*i].ty, Some(v), ~(c => h.unwrap_or_else(() => c.fresh())))
+            (Proj.Variant(k, i), RTy.Adt(a, h, v)) ->
+                h := *h
+                .inst(&p.adts[*a].variants[*k].fields[*i].ty, Some(v), ~(c => h.unwrap_or_else(() => c.fresh())))
+            _ -> RTy.Leaf(Ty.Error)
+    place(~self, pl: &Place) -> RTy
+        var t = .locals[pl.local].clone()
+        for x in &pl.proj: t = .proj(&t, x)
+        t
+    operand(~self, o: &Operand) -> RTy = when o
+        Operand.Copy(p) | Operand.Move(p) -> .place(p)
+        Operand.Zst(t) -> .fresh_ty(&t.clone())
+        _ -> RTy.Leaf(Ty.Error)
+
+    /// Fonksiyon imzasını örnekler; dönüş bölgesi kaynaklara bağlanır.
+    sig(~self, id: Int, s: &[RTy], sp: Span) -> (List[RTy], RTy)
+        p := .p
+        f := &p.fns[id]
+        params: List[RTy] = f.params.iter().map(((_, t)) => .inst(t, Some(s), ~(c => c.fresh()))).collect()
+        rr := .fresh()
+        for (i, inner) in return_sources(p, id)
+            // Yalnızca imzada yazılı (tip parametresinden gelmeyen) bölgeler.
+            for r in .literal_regions(&f.params[i].1, &params[i], inner)
+                .sub(r, rr, sp)
+        ret := .inst(&f.ret, Some(s), ~(_ => rr))
+        if p.is_scope_spawn(id)
+            .scoped_spawn(&params[0], &s[f.nparent..s.len()], sp)
+        (params, ret)
+    /// `s.spawn(f)`: iş parçacığı kapsamın sonuna dek sürebilir; `f`in taşıdığı her referans
+    /// `Scope`un gizli bölgesini kapsamalıdır. Kapsam gövdesi o bölgeyi evrensel görür.
+    scoped_spawn(~self, me: &RTy, s: &[RTy], sp: Span)
+        RTy.Ref(_, _, x) := me else return
+        RTy.Adt(_, Some(h), _) := &**x else return
+        h := *h
+        for t in s
+            for r in region_list(t): .sub(r, h, sp)
+        // Tip parametresinin içindeki referansların ömrü burada bilinemez. Std'nin kendi kapsamları
+        // her zaman çağrının içinde açılıp kapanır.
+        if not .p.modules[.p.fns[.fid].module].is_std and s.iter().any(t => open_ty(self, t))
+            .ds.push(
+                Diag.error("E0405", sp, "tip parametresinin taşıyabileceği referanslar kapsamdan kısa yaşayabilir")
+                    .help("parametreye `Send` sınırı ekleyin"),
+            )
+    /// Şablonda yazılı konumlara denk gelen bölgeler.
+    literal_regions(self, t: &Ty, r: &RTy, skip_outer: Bool) -> List[Int]
+        var out = []
+        when (t, r, skip_outer)
+            (Ty.Ref(_, t), RTy.Ref(_, _, r), true) -> literal_go(t, r, ~out)
+            _ -> literal_go(t, r, ~out)
+        // `Self` tipinin kendisi trait'te parametredir; onun tüm bölgeleri sayılır.
+        if (Ty.Param(..) | Ty.Ref(..), true) := (t, out.is_empty() and skip_outer)
+            if RTy.Ref(_, _, x) := r: out = region_list(x)
+        out
+
+    /// Ham `Fn(..)` imzası: dönüş, parametrelerdeki bütün referanslara bağlıdır.
+    raw(~self, ps: &[Ty], r: &Ty, sp: Span) -> (List[RTy], RTy)
+        var lits = []
+        v: List[RTy] = ps.iter().map(t => .inst(t, None, ~(c =>
+            r := c.fresh()
+            lits.push(r)
+            r))).collect()
+        rr := .fresh()
+        for l in lits: .sub(l, rr, sp)
+        r := .inst(r, None, ~(_ => rr))
+        (v, r)
+
+    /// Çağrılabilir bir tipin (parametreler, dönüş) imzası.
+    callable(~self, t: &RTy, sp: Span) -> Option[(List[RTy], RTy)] = when t
+        RTy.Closure(_, _, _, ps, r) -> Some((ps.clone(), (**r).clone()))
+        RTy.FnDef(i, s) ->
+            // Fonksiyon değer olarak geçse de kendi sınırlarının bölge sonuçları geçerlidir.
+            p := .p
+            .bounds(&p.fns[*i].generics.bounds, s, sp, 1)
+            Some(.sig(*i, s, sp))
+        RTy.Leaf(Ty.DynFn(ps, r)) -> Some(.raw(ps, r, sp))
+        RTy.Leaf(t) if t is Ty.Param(..) ->
+            (ps, r) := .env.iter().find_map(((x, b)) => when b
+                Bound.Fn(_, params, ret) if x == t -> Some((params, ret))
+                _ -> None)?
+            Some(.raw(ps, r, sp))
+        _ -> None
+
+    /// Generic sınırların bölge düzeyindeki sonuçlarını uygular.
+    bounds(~self, bs: &[(Ty, Bound)], s: &[RTy], sp: Span, depth: Int)
+        if depth > 12: return
+        p := .p
+        for (t, b) in bs
+            st := .inst(t, Some(s), ~(c => c.fresh()))
+            when b
+                Bound.Fn(_, params, ret) ->
+                    Some((cp, cr)) := .callable(&st, sp) else continue
+                    any_ref := params.iter().any(t => has_lit(p, t)) or has_lit(p, ret)
+                    (pin, pout) := if any_ref
+                        a := .uni(UKind.Placeholder, sp)
+                        b := .uni(UKind.Placeholder, sp)
+                        .known.insert((a, b))
+                        (a, b)
+                    else
+                        (0, 0)
+                    for (t, c) in params.iter().zip(cp.iter())
+                        var x = .inst(t, Some(s), ~(_ => pin))
+                        // Kapsam bölgesi yer tutucu değildir: yakalanan değerler çağrı boyunca
+                        // zaten ödünçte kalır, çağıran için ek koşul yoktur.
+                        if (true, RTy.Ref(_, _, a)) := (.scope_call and depth == 0, ~x)
+                            if RTy.Adt(i, h, _) := ~**a
+                                if p.is_scope(*i): *h = Some(.fresh())
+                        .flow(&x, c, sp)
+                    r := .inst(ret, Some(s), ~(_ => pout))
+                    .flow(&cr, &r, sp)
+                Bound.Trait(tr, args) ->
+                    args: List[RTy] = args.iter().map(t => .inst(t, Some(s), ~(c => c.fresh()))).collect()
+                    et := erase(p, &st)
+                    if Ty.Param(..) := et
+                        hit := .env.iter().find_map(((x, b)) => when b
+                            Bound.Trait(i, a) if i == tr and *x == et -> Some(a)
+                            _ -> None)
+                        if Some(a) := hit
+                            br := when .bound_region
+                                Some(r) -> r
+                                None ->
+                                    bs := .body.span
+                                    r := .uni(UKind.Param, bs)
+                                    .bound_region = Some(r)
+                                    r
+                            for (x, y) in a.iter().zip(args.iter())
+                                x := .inst(x, None, ~(_ => br))
+                                .eq(&x, y, sp)
+                        continue
+                    Some((im, isub)) := p.select_impl(*tr, &et) else continue
+                    im := &p.impls[im]
+                    var m: List[RTy?] = List.filled(None, isub.len())
+                    h := .fresh()
+                    var lits = []
+                    rmatch(&im.self_ty, &st, ~m, ~lits)
+                    for l in lits
+                        .sub(l, h, sp)
+                        .sub(h, l, sp)
+                    is: List[RTy] = m.into_iter().zip(isub.iter()).map(((m, t)) => m.unwrap_or_else(() => .fresh_ty(t))).collect()
+                    for (x, y) in im.trait_ref.as_ref().unwrap().1.iter().zip(args.iter())
+                        x := .inst(x, Some(&is), ~(_ => h))
+                        .eq(&x, y, sp)
+                    .bounds(&im.generics.bounds, &is, sp, depth + 1)
+                _ -> ()
+
+    // ------------------------------------------------------------ evrensel bölgeler
+
+    /// Gövdenin imza tiplerini kurar: (parametreler, dönüş).
+    signature(~self) -> (List[RTy], RTy)
+        p := .p
+        sp := .body.span
+        if Some(cid) := .body.closure
+            gs := p.fns[.fid].generics.identity()
+            var k = 0
+            ct := .inst(&Ty.Closure(cid, gs), None, ~(c =>
+                k += 1
+                c.uni(UKind.Clo(k - 1), sp)))
+            RTy.Closure(_, _, _, ps, r) := &ct else panic("ulaşılamaz")
+            (ps, r) := (ps.clone(), (**r).clone())
+            env := if p.closures[cid].once
+                ct
+            else
+                e := .uni(UKind.Env, sp)
+                RTy.Ref(e, true, Box.new(ct))
+            var v = [env]
+            v.append(ps)
+            return (v, r)
+        f := &p.fns[.fid]
+        // Trait uygulamasında geçerli sözleşme trait'in imzasıdır.
+        var fid = .fid
+        var subst: Option[List[RTy]] = None
+        if Container.Impl(i) := f.container
+            im := &p.impls[i]
+            if Some((tr, targs)) := &im.trait_ref
+                if Some(m) := p.traits[*tr].methods.iter().find(m => p.fns[**m].name == f.name)
+                    fid = *m
+                    h := .uni(UKind.Param, sp)
+                    var s = [.inst(&im.self_ty, None, ~(_ => h))]
+                    s.extend(targs.iter().map(t => .inst(t, None, ~(_ => h))))
+                    for g in &f.generics.identity()[f.nparent..f.generics.identity().len()]
+                        s.push(RTy.Leaf(g.clone()))
+                    subst = Some(s)
+        t := &p.fns[fid]
+        s := subst.as_ref().map(v => (&v[0..v.len()]))
+        params: List[RTy] = t.params.iter().map(((_, t)) => .inst(t, s, ~(c => c.uni(UKind.Param, sp)))).collect()
+        rr := .uni(UKind.Ret, sp)
+        for (i, inner) in return_sources(p, fid)
+            for r in .literal_regions(&t.params[i].1, &params[i], inner)
+                .known.insert((r, rr))
+        // &'a X<'b> yazılabiliyorsa 'b, 'a'yı kapsar.
+        for t in &params: implied(t, None, ~.known)
+        ret := .inst(&t.body_ret, s, ~(_ => rr))
+        has_ret_lit := has_lit(p, &t.body_ret)
+        if has_ret_lit and not .known.iter().any(k => k.1 == rr) and p.fns[.fid].ext.is_none()
+            .ds.push(
+                Diag.error("E0405", sp, "fonksiyon referans döndürüyor ama ödünç alınabilecek bir referans parametresi yok")
+                    .help("sahipli bir değer döndürün (ör. `&String` yerine `String`)"),
+            )
+        (params, ret)
+
+    // ------------------------------------------------------------ ana akış
+
+    run(~self)
+        body := .body
+        .locals = body.locals.iter().map(l => .fresh_ty(&l.ty)).collect()
+        (params, ret) := .signature()
+        sp := body.span
+        for (i, t) in params.iter().enumerate()
+            l := .locals[i + 1].clone()
+            .flow(t, &l, sp)
+        r0 := .locals[0].clone()
+        .flow(&r0, &ret, sp)
+        if not .ds.is_empty(): return
+
+        // Noktalar: her blok için deyimler + sonlandırıcı.
+        var start = List.filled(0, body.blocks.len() + 1)
+        for (i, b) in body.blocks.iter().enumerate()
+            start[i + 1] = start[i] + b.stmts.len() + 1
+        npoints := start[body.blocks.len()]
+        var loans: List[Loan] = []
+        for (bi, b) in body.blocks.iter().enumerate()
+            if .reach[bi]
+                for (si, s) in b.stmts.iter().enumerate()
+                    .stmt(s, start[bi] + si, ~loans)
+
+        // Bölge değerleri: nokta kümesi + evrensel uçlar.
+        n := npoints + .universal.len()
+        var val: List[Bits] = (0..self.nreg).map(_ => Bits.new(n)).collect()
+        for (i, u) in .universal.iter().enumerate()
+            if u.kind != UKind.Placeholder
+                (0..npoints).for_each(x => val[u.r].set(x))
+            val[u.r].set(npoints + i)
+        live := .liveness(&start)
+        for (l, t) in .locals.iter().enumerate()
+            var rs = []
+            regions(t, false, ~(r => rs.push(r)))
+            for r in rs: val[r].kat(&live[l].resized(n))
+        var dep: List[List[Int]] = List.filled([], .nreg)
+        for (a, b, _) in &.cons: dep[*b].push(*a)
+        var work = Kuyruk.new((0..self.nreg).collect())
+        var queued = List.filled(true, .nreg)
+        while Some(b) := work.pop_front()
+            queued[b] = false
+            v := val[b].clone()
+            for a in &dep[b]
+                if val[*a].kat(&v) and not replace(~queued[*a], true)
+                    work.push_back(*a)
+        .check_universal(&val, npoints)
+        .check_loans(&loans, &val, &start, npoints)
+
+    stmt(~self, s: &Stmt, point: Int, loans: ~List[Loan])
+        sp := s.span
+        p := .p
+        when &s.k
+            StmtK.Assign(d, r) ->
+                dt := .place(d)
+                when r
+                    Rvalue.Use(o) ->
+                        t := .operand(o)
+                        .flow(&t, &dt, sp)
+                    Rvalue.Ref(m, pl) ->
+                        r := .fresh()
+                        t := .place(pl)
+                        .flow(&RTy.Ref(r, *m, Box.new(t)), &dt, sp)
+                        // Yeniden ödünç: geçilen referansların ömrü yeni ödüncü kapsamalı.
+                        var track = true
+                        var t = .locals[pl.local].clone()
+                        var outer = []
+                        for x in &pl.proj
+                            if Proj.Deref := x
+                                when &t
+                                    RTy.Ref(q, mm, _) ->
+                                        if not *mm
+                                            outer.clear()
+                                            track = false
+                                        outer.push(*q)
+                                    _ ->
+                                        outer.clear()
+                                        track = false
+                            t = .proj(&t, x)
+                        for q in outer: .sub(q, r, sp)
+                        if track
+                            loans.push(Loan(region: r, mutable: *m, place: pl.clone(), point:, span: sp))
+                    Rvalue.Agg(k, ops) ->
+                        fts: List[RTy] = when (k, &dt)
+                            (Agg.Tuple, RTy.Tuple(v)) -> v.clone()
+                            (Agg.Closure(_), RTy.Closure(_, _, c, ..)) -> c.clone()
+                            (Agg.Adt(v), RTy.Adt(a, ..)) ->
+                                en := p.adts[*a].is_enum
+                                (0..ops.len()).map(i => .proj(&dt, &if en
+                                    Proj.Variant(*v, i)
+                                else
+                                    Proj.Field(i))).collect()
+                            _ -> []
+                        for (o, f) in ops.iter().zip(fts.iter())
+                            t := .operand(o)
+                            .flow(&t, f, sp)
+                        if Agg.Closure(id) := k
+                            rs := region_list(&dt)
+                            for (a, b, bs) in .reqs.m.get(id).cloned().unwrap_or([])
+                                .sub(rs[a], rs[b], bs)
+                    Rvalue.Repeat(o, _) ->
+                        t := .operand(o)
+                        if RTy.Array(e, _) := &dt: .flow(&t, e, sp)
+                    _ -> ()
+            StmtK.Call(f, substs, args, dest) ->
+                s: List[RTy] = substs.iter().map(t => .fresh_ty(t)).collect()
+                (ps, r) := .sig(*f, &s, sp)
+                for (a, t) in args.iter().zip(ps.iter())
+                    x := .operand(a)
+                    .flow(&x, t, sp)
+                d := .place(dest)
+                .flow(&r, &d, sp)
+                .scope_call = p.is_scope_fn(*f)
+                .bounds(&p.fns[*f].generics.bounds, &s, sp, 0)
+                .scope_call = false
+            StmtK.CallValue(f, _, args, dest, _) ->
+                ft := .place(f)
+                if Some((ps, r)) := .callable(&ft, sp)
+                    for (a, t) in args.iter().zip(ps.iter())
+                        x := .operand(a)
+                        .flow(&x, t, sp)
+                    d := .place(dest)
+                    .flow(&r, &d, sp)
+            _ -> ()
+
+    /// Her yerelin canlı olduğu noktalar.
+    liveness(self, start: &[Int]) -> List[Bits]
+        b := .body
+        nl := b.locals.len()
+        np := start[b.blocks.len()]
+        interesting: List[Bool] = .locals.iter().map(t => not region_list(t).is_empty()).collect()
+        var out: List[Bits] = (0..b.blocks.len()).map(_ => Bits.new(nl)).collect()
+        var entry = out.clone()
+        var ch = true
+        while ch
+            ch = false
+            for bi in (0..b.blocks.len()).rev()
+                if not .reach[bi]: continue
+                for t in b.blocks[bi].term.succ()
+                    e := entry[t].clone()
+                    out[bi].kat(&e)
+                var l = out[bi].clone()
+                term_uses(&b.blocks[bi].term, ~l)
+                for s in b.blocks[bi].stmts.iter().rev()
+                    live_step(.p, .env, b, &s.k, ~l)
+                ch = entry[bi].kat(&l) or ch
+        var res: List[Bits] = (0..nl).map(_ => Bits.new(np)).collect()
+        for bi in 0..b.blocks.len()
+            if not .reach[bi]: continue
+            var l = out[bi].clone()
+            n := b.blocks[bi].stmts.len()
+            term_uses(&b.blocks[bi].term, ~l)
+            for x in l.iter(): res[x].set(start[bi] + n)
+            for si in (0..n).rev()
+                live_step(.p, .env, b, &b.blocks[bi].stmts[si].k, ~l)
+                for x in l.iter()
+                    if interesting[x]: res[x].set(start[bi] + si)
+        res
+
+    known_outlives(self, a, b: Int) -> Bool
+        var seen = Set.new()
+        var w = [a]
+        while Some(x) := w.pop()
+            if x == b: return true
+            if seen.insert(x)
+                w.extend(.known.iter().filter(k => k.0 == x).map(k => k.1))
+        false
+
+    /// a ⊇ b zorunluluğunu doğuran kısıtın konumu (en kısa zincir).
+    blame(self, a, b: Int) -> Span
+        var prev: Map[Int, (Int, Span)] = Map.new()
+        var q = Kuyruk.new(([a]))
+        while Some(x) := q.pop_front()
+            if x == b: break
+            for (s, t, sp) in &.cons
+                if *s == x and *t != a and not prev.contains(t)
+                    prev.insert(*t, (x, *sp))
+                    q.push_back(*t)
+        // Zincirde gövde imzası dışında kalan son konumu seç.
+        var cur = b
+        var best = .body.span
+        while Some((x, s)) := prev.get(&cur)
+            if *s != .body.span
+                best = *s
+                break
+            cur = *x
+            if cur == a: break
+        best
+
+    check_universal(~self, val: &[Bits], np: Int)
+        var reqs = []
+        var done: Set[Span] = Set.new()
+        for u in &.universal
+            v := &val[u.r]
+            if u.kind == UKind.Placeholder and (0..np).any(i => v.has(i)) and done.insert(u.span)
+                .ds.push(
+                    Diag.error("E0406", u.span, "kapanış parametresindeki referans kapanışın dışına kaçıyor")
+                        .help("referans yalnızca çağrı süresince geçerlidir; saklamak için `.clone()` kullanın"),
+                )
+                continue
+            for (i, w) in .universal.iter().enumerate()
+                if not v.has(np + i) or .known_outlives(u.r, w.r): continue
+                sp := .blame(u.r, w.r)
+                when (u.kind, w.kind)
+                    (UKind.Clo(a), UKind.Clo(b)) ->
+                        reqs.push((a, b, sp))
+                        continue
+                    (UKind.Placeholder, _) | (_, UKind.Placeholder) ->
+                        if done.insert(u.span)
+                            .ds.push(
+                                Diag.error("E0406", if w.kind == UKind.Placeholder
+                                    w.span
+                                else
+                                    u.span, "kapanışın referansı izin verilenden uzun yaşamalı")
+                                    .help("kapanıştan referans yerine sahipli değer döndürün (`.clone()`)"),
+                            )
+                    (UKind.Env, _) | (_, UKind.Env) ->
+                        if done.insert(sp)
+                            .ds.push(Diag.error("E0406", sp, "yakalanan değişkenin değiştirilebilir referansı kapanışın dışına çıkamaz"))
+                    (_, UKind.Ret) ->
+                        if done.insert(sp)
+                            .ds.push(
+                                Diag.error("E0405", sp, "döndürülen referans, imzada kaynak olarak gösterilmeyen bir değerden ödünç alınmış")
+                                    .help("dönüş tipinden sonra kaynağı belirtin: `-> &T from parametre`"),
+                            )
+                    _ ->
+                        if done.insert(sp)
+                            .ds.push(
+                                Diag.error("E0405", sp, "bu referans, saklandığı yerden daha kısa yaşayabilir")
+                                    .help("iki parametrenin yaşam süreleri ilişkisizdir; sahipli değer kullanın ya da `.clone()` edin"),
+                            )
+        if Some(c) := .body.closure: .reqs.m.insert(c, reqs)
+
+    // ------------------------------------------------------------ çakışmalar
+
+    check_loans(~self, loans: &[Loan], val: &[Bits], start: &[Int], np: Int)
+        if loans.is_empty(): return
+        for l in loans
+            esc := .universal.iter().enumerate().any(((i, u)) => u.kind == UKind.Placeholder and val[l.region].has(np + i))
+            if esc
+                .ds.push(
+                    Diag.error("E0404", l.span, "ödünç alınan değer yeterince uzun yaşamıyor").help("kapanıştan sahipli bir değer döndürün"),
+                )
+                return
+        b := .body
+        n := b.blocks.len()
+        var inn: List[Bits] = (0..n).map(_ => Bits.new(loans.len())).collect()
+        var at: Map[Int, List[Int]] = Map.new()
+        for (i, l) in loans.iter().enumerate()
+            at.get_or_insert(l.point, () => []).push(i)
+        var work = Kuyruk.new((0..n).filter(x => .reach[*x]).collect())
+        while Some(x) := work.pop_front()
+            var cur = inn[x].clone()
+            for (si, s) in b.blocks[x].stmts.iter().enumerate()
+                retain(loans, val, ~cur, start[x] + si)
+                after(loans, &at, ~cur, &s.k, start[x] + si)
+            retain(loans, val, ~cur, start[x] + b.blocks[x].stmts.len())
+            for t in b.blocks[x].term.succ()
+                var c = cur.clone()
+                retain(loans, val, ~c, start[t])
+                if inn[t].kat(&c) and not work.contains(&t): work.push_back(t)
+        var seen: Set[(Int, Span)] = Set.new()
+        for x in 0..n
+            if not .reach[x]: continue
+            var cur = inn[x].clone()
+            for (si, s) in b.blocks[x].stmts.iter().enumerate()
+                pt := start[x] + si
+                retain(loans, val, ~cur, pt)
+                for (pl, var a) in accesses(.p, .env, s).into_iter()
+                    // Kapsam sonundaki yok etme, atamadan önceki yok etmeden ayrı raporlanır.
+                    next := b.blocks[x].stmts.get(si + 1).map(n => &n.k)
+                    if a == Access.Drop and (when next: Some(StmtK.StorageDead(l)) if *l == pl.local -> true, _ -> false)
+                        a = Access.Dead
+                    var hit = None
+                    for i in cur.iter()
+                        l := &loans[i]
+                        if (a == Access.Read and not l.mutable) or not conflicts(.p, b, &l.place, &pl, a)
+                            continue
+                        hit = Some(i)
+                        break
+                    if hit.is_some()
+                        for i in cur.iter()
+                            l := &loans[i]
+                            if not l.mutable and a != Access.Read and conflicts(.p, b, &l.place, &pl, a)
+                                var bi = 0
+                                while start[bi + 1] <= l.point: bi += 1
+                                yer := (bi, l.point - start[bi])
+                                if not .conf.at.contains(&yer): .conf.at.push(yer)
+                    if Some(i) := hit
+                        .conf.locals.push(loans[i].place.local)
+                        if seen.insert((i, s.span))
+                            d := .conflict(&loans[i], &pl, a, s.span, (x, si), start)
+                            .ds.push(d)
+                after(loans, &at, ~cur, &s.k, pt)
+
+    conflict(self, l: &Loan, pl: &Place, a: Access, s: Span, at: (Int, Int), start: &[Int]) -> Diag
+        n := describe(.body, .p, &l.place).or_else(() => describe(.body, .p, pl))
+        q := n.as_ref().map(n => "'{n}'").unwrap_or("geçici değer")
+        kind := if l.mutable: "değiştirilebilir (~)" else "paylaşımlı (&)"
+        later := .later_use(l, at, start)
+        var d = when a
+            Access.Dead | Access.Drop if n.is_none() or a is Access.Dead or later.is_none() ->
+                d := Diag.error("E0404", l.span, "{q} yeterince uzun yaşamıyor")
+                    .label(s, if n.is_some()
+                        "değer burada yok ediliyor, ama ödünç hâlâ kullanılıyor"
+                    else
+                        "geçici değer burada yok ediliyor")
+                if n.is_none()
+                    d.help("değeri önce bir değişkene bağlayın: `x := ...`")
+                else if later.is_none()
+                    d.help("yerel değere referans döndürülemez; değerin kendisini döndürün")
+                else
+                    d
+            Access.Read -> Diag.error("E0403", s, "{q} kullanılamaz: {kind} olarak ödünç alınmış").label(l.span, "ödünç burada başlıyor")
+            Access.Shallow | Access.Drop ->
+                Diag.error("E0403", s, "{q} değiştirilemez: hâlâ ödünç alınmış durumda").label(l.span, "ödünç burada başlıyor")
+            _ ->
+                is_borrow := .body.blocks[at.0].stmts[at.1].k is StmtK.Assign(_, Rvalue.Ref(..)) | StmtK.CallValue(_, _, _, _, false)
+                m := if is_borrow
+                    "{q} ~ ile ödünç alınamaz: zaten {kind} olarak ödünç alınmış"
+                else
+                    "{q} taşınamaz: hâlâ ödünç alınmış durumda"
+                Diag.error("E0403", s, m).label(l.span, "ilk ödünç burada")
+        if Some(u) := later
+            if u != s and u != l.span
+                d = d.label(u, "ödünç daha sonra burada kullanılıyor")
+        d
+
+    /// Ödüncü canlı tutan sonraki kullanımın konumu.
+    later_use(self, l: &Loan, at: (Int, Int), _start: &[Int]) -> Span?
+        var set = [l.region].into_iter().to_set()
+        var w = [l.region]
+        while Some(x) := w.pop()
+            for (a, b, _) in &.cons
+                if *a == x and set.insert(*b): w.push(*b)
+        holds: Set[Int] = self
+            .locals
+            .iter()
+            .enumerate()
+            .filter(((i, t)) =>
+                var f = false
+                regions(t, false, ~(r => f = f or set.contains(&r)))
+                f and *i != 0)
+            .map(x => x.0)
+            .to_set()
+        b := .body
+        var q = Kuyruk.new(([(at.0, at.1 + 1)]))
+        var seen = Set.new()
+        while Some((x, from)) := q.pop_front()
+            for s in &b.blocks[x].stmts[from.min(b.blocks[x].stmts.len())..b.blocks[x].stmts.len()]
+                if stmt_uses(.p, .env, b, &s.k).iter().any(u => holds.contains(u))
+                    return Some(s.span)
+            for t in b.blocks[x].term.succ()
+                if seen.insert(*t): q.push_back((*t, 0))
+        None
+
+Bits
+    resized(self, n: Int) -> Bits
+        var b = .clone()
+        while b.v.len() < (n + 63) / 64: b.v.push(0)
+        b
+
+/// Şablonda yazılı referans (ya da gizli bölgeli tip) var mı?
+has_lit(p: &Program, t: &Ty) -> Bool
+    not t is Ty.DynFn(..) | Ty.Dyn(..) and p.has_refs(t, ~(_ => false))
+
+rmatch(t: &Ty, r: &RTy, m: ~List[RTy?], lits: ~List[Int]) = when (t, r)
+    (Ty.Param(i, _), r) -> if m[*i].is_none(): m[*i] = Some(r.clone())
+    (Ty.Ref(_, t), RTy.Ref(q, _, r)) ->
+        lits.push(*q)
+        rmatch(t, r, m, lits)
+    (Ty.Adt(_, v), RTy.Adt(_, h, w)) ->
+        if Some(h) := h: lits.push(*h)
+        v.iter().zip(w.iter()).for_each(((t, r)) => rmatch(t, r, m, lits))
+    (Ty.Tuple(v), RTy.Tuple(w)) -> v.iter().zip(w.iter()).for_each(((t, r)) => rmatch(t, r, m, lits))
+    (Ty.Array(t, _), RTy.Array(r, _)) | (Ty.Ptr(t), RTy.Ptr(r)) -> rmatch(t, r, m, lits)
+    _ -> ()
+
+term_uses(t: &Term, live: ~Bits) = when t
+    Term.If(Operand.Copy(p), ..) -> live.set(p.local)
+    Term.Return -> live.set(0)
+    _ -> ()
+
+stmt_uses(p: &Program, env: &[(Ty, Bound)], b: &Body, s: &StmtK) -> List[Int]
+    var v: List[Int] = stmt_operands(s).into_iter().filter_map(operand_places).into_iter().map(x => x.0.local).collect()
+    when s
+        StmtK.Assign(_, Rvalue.Ref(_, pl) | Rvalue.Discr(pl)) -> v.push(pl.local)
+        StmtK.CallValue(f, _, _, _, _) -> v.push(f.local)
+        StmtK.Drop(pl) if p.needs_drop(&place_ty(p, &b.locals, pl), env) -> v.push(pl.local)
+        StmtK.Poll(fut, _) | StmtK.Take(fut, _) -> v.push(fut.local)
+        _ -> ()
+    v
+
+accesses(p: &Program, env: &[(Ty, Bound)], s: &Stmt) -> List[(Place, Access)]
+    var v: List[(Place, Access)] = stmt_operands(&s.k)
+        .into_iter()
+        .filter_map(operand_places)
+        .into_iter()
+        .map(((p, m)) => (p.clone(), if m: Access.Deep else Access.Read))
+        .collect()
+    when &s.k
+        StmtK.Assign(_, Rvalue.Ref(m, pl)) -> v.push((pl.clone(), if *m
+            Access.Deep
+        else
+            Access.Read))
+        StmtK.Assign(_, Rvalue.Discr(pl)) -> v.push((pl.clone(), Access.Read))
+        StmtK.CallValue(f, ty, _, _, _) if not ty is Ty.FnDef(..) ->
+            stateless := p.is_copy(ty, env) and not ty is Ty.Param(..)
+            v.push((f.clone(), if stateless: Access.Read else Access.Deep))
+        StmtK.Drop(pl) -> v.push((pl.clone(), Access.Drop))
+        StmtK.StorageDead(l) -> v.push((Place.local(*l), Access.Dead))
+        StmtK.Poll(fut, _) | StmtK.Take(fut, _) -> v.push((fut.clone(), Access.Deep))
+        _ -> ()
+    if Some(d) := stmt_dest(&s.k): v.push((d.clone(), Access.Shallow))
+    v
+
+conflicts(p: &Program, b: &Body, loan, acc: &Place, a: Access) -> Bool
+    if loan.local != acc.local: return false
+    for (x, y) in loan.proj.iter().zip(acc.proj.iter())
+        when (x, y)
+            (Proj.Index(_), Proj.Index(_)) -> ()
+            (x, y) if x == y -> ()
+            _ -> return false
+    if loan.proj.len() > acc.proj.len()
+        // Erişilen yer, ödünç alınanın öneki.
+        rest := &loan.proj[acc.proj.len()..loan.proj.len()]
+        if rest.contains(&Proj.Deref) and a is Access.Shallow | Access.Dead | Access.Drop
+            // Referans değişkenin kendisi gidiyor; gösterdiği yer etkilenmez.
+            _ := (p, b)
+            return false
+    true
+
+init_step(s: &StmtK, un: ~Bits)
+    if StmtK.StorageDead(l) := s
+        un.set(*l)
+    else if Some(d) := stmt_dest(s)
+        if d.proj.is_empty(): un.clear(d.local)
+
+transfer(at: &Map[(Int, Int), List[Int]], sites: &[Site], paths: &[(Int, List[Int])], s: &StmtK, key: (Int, Int), may, must: ~Bits)
+    for i in at.get(&key).map_or(&[], v => v).iter()
+        may.set(*i)
+        must.set(paths.iter().position(y => *y == sites[*i].path).unwrap())
+    kill := when s
+        StmtK.StorageDead(l) -> Some((*l, []))
+        s -> stmt_dest(s).filter(d => is_field_path(d)).map(path)
+    if Some((l, f)) := kill
+        for (i, st) in sites.iter().enumerate()
+            if st.path.0 == l and prefix(&f, &st.path.1): may.clear(i)
+        for (i, q) in paths.iter().enumerate()
+            if q.0 == l and prefix(&f, &q.1): must.clear(i)
+
+covariant_ty(p: &Program, t: &Ty, is_std: Bool, seen: ~List[Int]) -> Bool
+    has := (t: &Ty) => t.any(~(t => t is Ty.Param(..) | Ty.Ref(..) or (when t: Ty.Adt(i, _) if p.adts[*i].hidden -> true, _ -> false)))
+    when t
+        Ty.Ref(true, t) -> not has(t)
+        Ty.Ref(false, t) | Ty.Array(t, _) -> covariant_ty(p, t, is_std, seen)
+        Ty.Ptr(t) -> is_std or not has(t)
+        Ty.Tuple(v) -> v.iter().all(t => covariant_ty(p, t, is_std, seen))
+        Ty.Adt(i, v) -> covariant(p, *i, seen) and v.iter().all(t => covariant_ty(p, t, is_std, seen))
+        Ty.Dyn(_, v) -> not v.iter().any(has)
+        Ty.DynFn(v, r) -> not v.iter().any(has) and not has(r)
+        _ -> true
+
+open_ty(c: &Cx, t: &RTy) -> Bool = when t
+    RTy.Ref(_, _, t) | RTy.Array(t, _) | RTy.Ptr(t) -> open_ty(c, t)
+    RTy.Adt(_, _, v) | RTy.Tuple(v) -> v.iter().any(t => open_ty(c, t))
+    RTy.Closure(_, _, v, ..) -> v.iter().any(t => open_ty(c, t))
+    RTy.FnDef(..) -> false
+    RTy.Leaf(t) if t is Ty.Param(..) -> not c.env.iter().any(((x, b)) => x == t and b is Bound.Send | Bound.Owned)
+    RTy.Leaf(_) -> false
+
+literal_go(t: &Ty, r: &RTy, out: ~List[Int]) = when (t, r)
+    (Ty.Ref(_, t), RTy.Ref(r, _, u)) ->
+        out.push(*r)
+        literal_go(t, u, out)
+    (Ty.Adt(_, v), RTy.Adt(_, h, w)) ->
+        if Some(h) := h: out.push(*h)
+        v.iter().zip(w.iter()).for_each(((t, r)) => literal_go(t, r, out))
+    (Ty.Tuple(v), RTy.Tuple(w)) -> v.iter().zip(w.iter()).for_each(((t, r)) => literal_go(t, r, out))
+    (Ty.Array(t, _), RTy.Array(r, _)) | (Ty.Ptr(t), RTy.Ptr(r)) -> literal_go(t, r, out)
+    _ -> ()
+
+implied(t: &RTy, outer: Int?, k: ~Set[(Int, Int)]) = when t
+    RTy.Ref(r, _, t) ->
+        if Some(o) := outer: k.insert((*r, o))
+        implied(t, Some(*r), k)
+    RTy.Adt(_, h, v) ->
+        if (Some(h), Some(o)) := (h, outer): k.insert((*h, o))
+        v.iter().for_each(t => implied(t, h.or_else(() => outer), k))
+    RTy.Tuple(v) -> v.iter().for_each(t => implied(t, outer, k))
+    RTy.Array(t, _) | RTy.Ptr(t) -> implied(t, outer, k)
+    _ -> ()
+
+live_step(p: &Program, env: &[(Ty, Bound)], b: &Body, s: &StmtK, live: ~Bits)
+    if StmtK.StorageDead(l) := s
+        live.clear(*l)
+        return
+    if Some(d) := stmt_dest(s)
+        if d.proj.is_empty()
+            live.clear(d.local)
+        else if d.proj.contains(&Proj.Deref)
+            live.set(d.local)
+    for l in stmt_uses(p, env, b, s): live.set(l)
+
+retain(loans: &[Loan], val: &[Bits], cur: ~Bits, pt: Int)
+    for (i, l) in loans.iter().enumerate()
+        if cur.has(i) and not val[l.region].has(pt): cur.clear(i)
+
+after(loans: &[Loan], at: &Map[Int, List[Int]], cur: ~Bits, s: &StmtK, pt: Int)
+    dead := when s
+        StmtK.StorageDead(l) -> Some(*l)
+        s -> stmt_dest(s).filter(d => d.proj.is_empty()).map(d => d.local)
+    if Some(d) := dead
+        for (i, l) in loans.iter().enumerate()
+            if l.place.local == d: cur.clear(i)
+    for i in at.get(&pt).map_or(&[], v => v).iter(): cur.set(*i)

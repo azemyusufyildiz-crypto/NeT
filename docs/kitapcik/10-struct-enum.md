@@ -1,73 +1,67 @@
-# 10. Struct ve Enum
+# 10. Tipler
 
-## Struct
+## Alanlı tipler
 
-İlişkili değerleri tek tipte toplar. Metotlar `impl` içine yazılır:
+`type`, ilişkili değerleri tek tipte toplar. Metotlar alanların altına yazılır:
 
 ```net
-struct Hesap with Show {
+type Hesap: Show
     sahip: String
     bakiye: Int
-}
 
-impl Hesap {
     /// self almayan fonksiyon, tipin adıyla çağrılır.
-    fn yeni(sahip: String) -> Hesap { Hesap { sahip, bakiye: 0 } }
-    fn yatir(&mut self, miktar: Int) { self.bakiye += miktar }
-    fn ozet(&self) -> String { "{self.sahip}: {self.bakiye} TL" }
-}
 
-fn main() {
+    yeni(sahip: String) -> Hesap = Hesap(sahip:, bakiye: 0)
+    yatir(~self, miktar: Int) = .bakiye += miktar
+    ozet(self) -> String = "{.sahip}: {.bakiye} TL"
+
+main()
     var h = Hesap.yeni("Deniz")
     h.yatir(150)
     print(h.ozet())
     print(h)
-}
 ```
 ```çıktı
 Deniz: 150 TL
-Hesap { sahip: "Deniz", bakiye: 150 }
+Hesap(sahip: "Deniz", bakiye: 150)
 ```
 
-- `&self` okur, `&mut self` değiştirir, `self` tüketir.
-- Alanlar satırla ya da virgülle ayrılır.
-- `Hesap { sahip: "Ece", ..eski }` kalan alanları `eski`den alır.
+- `self` okur, `~self` değiştirir, `move self` tüketir.
+- Metot içinde `.bakiye`, `self.bakiye` demektir.
+- `sahip:` tek başına yazılırsa `sahip: sahip` demektir.
+- Metodu olmayan küçük tipler tek satıra sığar: `type Nokta(x, y: Int)`.
+- `Hesap(sahip: "Ece", ..eski)` kalan alanları `eski`den alır.
 
-## `with`: hazır davranışlar
+## Hazır davranışlar
+
+Tip adından sonra `:` ile yazılan bu adlar için kodu derleyici üretir:
 
 | Ad | Kazandırdığı |
 |---|---|
 | `Show` | yazdırma |
 | `Eq`, `Ord` | karşılaştırma, sıralama |
-| `Clone` | `.clone()` |
+| `Clone` | `.clone()`; alanları kopyalanabilen tiplere kendiliğinden eklenir |
 | `Copy` | atamada kendiliğinden kopyalanma |
 | `Hash` | `Map` anahtarı, `Set` elemanı olabilme (`Eq` ile birlikte) |
 | `Default` | `Tip.default()` |
 
-## Enum
+## Seçenekli tipler (enum)
 
 Birkaç seçenekten biri olan değer. Her seçenek veri taşıyabilir:
 
 ```net
-enum Sekil {
+type Sekil
     Daire(Float)
     Dikdortgen(en: Float, boy: Float)
     Nokta
-}
 
-impl Sekil {
-    fn alan(&self) -> Float {
-        match self {
-            Daire(r) => 3.14 * r * r
-            Dikdortgen(en, boy) => en * boy
-            Nokta => 0
-        }
-    }
-}
+    alan(self) -> Float = when self
+        Daire(r) -> 3.14 * r * r
+        Dikdortgen(en, boy) -> en * boy
+        Nokta -> 0
 
-fn main() {
-    for s in [Sekil.Daire(1.0), Sekil.Dikdortgen(2.0, 3.0), Sekil.Nokta] { print(s.alan()) }
-}
+main()
+    for s in [Sekil.Daire(1.0), Sekil.Dikdortgen(2.0, 3.0), Sekil.Nokta]: print(s.alan())
 ```
 ```çıktı
 3.14
@@ -82,16 +76,13 @@ Kurarken `Sekil.Daire(...)`, desende yalnızca `Daire(...)` yazılır.
 Kendini içeren bir tip için araya `Box` gerekir. `Box`, değeri heap'te tutar:
 
 ```net
-enum Agac { Yaprak, Dugum(Box[Agac], Int, Box[Agac]) }
+type Agac = Yaprak | Dugum(Box[Agac], Int, Box[Agac])
 
-fn toplam(a: &Agac) -> Int {
-    match a { Yaprak => 0, Dugum(sol, n, sag) => toplam(sol) + n + toplam(sag) }
-}
+toplam(a: &Agac) -> Int = when a: Yaprak -> 0, Dugum(sol, n, sag) -> toplam(sol) + n + toplam(sag)
 
-fn main() {
-    let yap = |n| Box.new(Agac.Dugum(Box.new(Agac.Yaprak), n, Box.new(Agac.Yaprak)))
+main()
+    yap := n => Box.new(Agac.Dugum(Box.new(Agac.Yaprak), n, Box.new(Agac.Yaprak)))
     print(toplam(&Agac.Dugum(yap(1), 5, yap(3))))
-}
 ```
 ```çıktı
 9
@@ -100,23 +91,21 @@ fn main() {
 ## Trait: ortak davranış
 
 ```net
-trait Hayvan {
-    fn ses(&self) -> String
-    fn tanit(&self) -> String { "bu hayvan {self.ses()} der" }
-}
-struct Kedi {}
-struct Inek { ad: String }
-impl Hayvan for Kedi { fn ses(&self) -> String { "miyav" } }
-impl Hayvan for Inek {
-    fn ses(&self) -> String { "möö" }
-    fn tanit(&self) -> String { "{self.ad}: {self.ses()}" }
-}
+trait Hayvan
+    ses(self) -> String
+    tanit(self) -> String = "bu hayvan {.ses()} der"
+type Kedi
+type Inek(ad: String)
+Kedi: Hayvan
+    ses(self) -> String = "miyav"
+Inek: Hayvan
+    ses(self) -> String = "möö"
+    tanit(self) -> String = "{.ad}: {.ses()}"
 
-fn main() {
+main()
     // dyn: farklı tipler aynı listede
-    let ciftlik: List[dyn Hayvan] = [Kedi {}, Inek { ad: "Sarıkız" }]
-    for h in ciftlik { print(h.tanit()) }
-}
+    ciftlik: List[dyn Hayvan] = [Kedi(), Inek(ad: "Sarıkız")]
+    for h in ciftlik: print(h.tanit())
 ```
 ```çıktı
 bu hayvan miyav der

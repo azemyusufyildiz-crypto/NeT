@@ -1,0 +1,20 @@
+// `~|x| ...` argümanının parametre tipleri sınırdan çıkarılır.
+
+type Agac = Yaprak(Int) | Dal(List[Agac])
+    gez[F: Fn(&Agac) -> ()](self, f: ~F)
+        f(self)
+        if Dal(v) := self: for x in v: x.gez(f)
+    var_mi[F: Fn(&Int) -> Bool](self, f: ~F) -> Bool = when self
+        Yaprak(n) -> f(n)
+        Dal(v) -> v.iter().any(x => x.var_mi(f))
+
+main()
+    a := Agac.Dal([Agac.Yaprak(3), Agac.Dal([Agac.Yaprak(4), Agac.Yaprak(5)])])
+    var toplam = 0
+    var dal = 0
+    a.gez(~(x => when x
+        Yaprak(n) -> toplam += *n
+        Dal(_) -> dal += 1))
+    print("{toplam} {dal}")
+    sinir := 4
+    print("{a.var_mi(~(n => *n > sinir))} {a.var_mi(~(n => *n > 5))}")

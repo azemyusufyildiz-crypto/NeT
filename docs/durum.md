@@ -10,13 +10,14 @@ Bu bir ilk sürümdür: uçtan uca çalışır ve sınanmıştır, ama üretim i
 | Ownership, borrow checker | hazır |
 | IR, code generator, runtime | hazır (makine kodu clang/LLVM ile) |
 | Hata iletileri | hazır, Türkçe, konum ve öneri içerir |
-| Struct, enum, pattern matching, trait, ilişkili tip, `dyn`, generics, dilim (`&[T]`) | hazır |
+| Alanlı ve seçenekli tipler, pattern matching, trait, ilişkili tip, `dyn`, generics, dilim (`&[T]`) | hazır |
 | Option/Result, `?` | hazır |
 | Closures, modules, makro, `unsafe`, FFI | hazır |
 | Thread, mutex, kanal, atomik, async/await | hazır: `thread.scope`, `par_iter`, async TCP/HTTP dahil |
 | Standart kütüphane: dosya, klasör, metin, koleksiyon, matematik, tarih, ağ, JSON, sistem | hazır |
 | Paket yöneticisi | yol ve git bağımlılıkları, kilit dosyası |
 | Formatter, language server, test çalıştırıcı, belge üretici | hazır |
+| Kendi kendine derleme (`derleyici/`) | derleyici çekirdeği hazır: `check`, `ir`, `build`. Araçlar yalnızca Rust sürümünde |
 | Tarayıcıda deneme sayfası (`web/`) | hazır: ağ ve gerçek paralellik yok |
 | Hata ayıklama bilgisi (DWARF) | hazır: satır, değişken, tip |
 
@@ -26,14 +27,16 @@ Bu bir ilk sürümdür: uçtan uca çalışır ve sınanmıştır, ama üretim i
 - Const generic, `where`, etiketli `break`, tip takma adı yok.
 - Bir trait bir tipe yalnızca bir kez uygulanır (`Add` farklı sağ tarafla kullanılamaz).
 - Dilim aralığının iki ucu da yazılmalıdır (`l[2..]` yok).
-- `StringView` değerleri `match` içinde doğrudan metinle eşleşmez, `match *v` yazılır.
+- `StringView` değerleri `when` içinde doğrudan metinle eşleşmez, `when *v` yazılır.
 - `scope` içinde açılan iş parçacığı aynı kapsamda yenisini açamaz (kendi `scope`unu açabilir). Kullanıcı generic fonksiyonunda `s.spawn(f)` için `F: Send` gerekir.
 - Async yürütücü tek iş parçacıklıdır ve her uyanışta bütün görevleri yoklar; aynı anda on binlerce bağlantı için uygun değildir. Bağlanma ve ad çözümleme arka planda iş parçacığı açar.
-- İlişkili tip struct alanında kullanılamaz (`K.Oge`); kendi parametresi olan ilişkili tip yok.
+- İlişkili tip tip alanında kullanılamaz (`K.Oge`); kendi parametresi olan ilişkili tip yok.
 - Fonksiyona tip argümanı açıkça verilemez; sonuç değişkeninin tipi yazılır.
-- Varyant adı fonksiyon gibi geçirilemez: `map(Some)` yerine `map(|x| Some(x))`.
-- Referans içeren struct'ın tek yaşam süresi vardır; iki parametrenin ömürleri bağlanamaz.
-- Koşullu (`if`) match dalında değer taşınarak bağlanamaz.
+- Varyant adı fonksiyon gibi geçirilemez: `map(Some)` yerine `map(x => Some(x))`.
+- Referans içeren tipin tek yaşam süresi vardır; iki parametrenin ömürleri bağlanamaz.
+- Koşullu (`if`) `when` dalında kopyalanamayan değer taşınarak bağlanamaz.
+- İki `~` ödüncün ve kopyalanamayan kaynakların çakışmaları kendiliğinden çözülmez.
+- Ödünçteki bir listenin tek elemanına referans varken liste değişirse listenin tamamı saklanır.
 - Makrolar başka bir modülden yalnızca `use modül.makro` ile alınır, `modül.makro!()` yazılamaz.
 
 **Çalışma zamanı ve kütüphane**

@@ -1,0 +1,246 @@
+use diag.(Diag, Span)
+use ek.*
+use resolve.subst_bound
+use std.mem
+use types.*
+
+// Tip çıkarımının çekirdeği: birleştirme (unification) ve sınır (bound) çözümü.
+
+pub type Slot: Clone
+    Free
+    /// Tamsayı sabiti: varsayılanı Int, gerekirse Float olabilir.
+    IntLit
+    Bound(Ty)
+
+pub type Obligation: Clone
+    pub ty: Ty
+    pub bound: Bound
+    pub span: Span
+
+pub type Proof: Copy, Clone, Eq
+    Yes
+    No
+    Maybe
+
+pub type Infer: Default
+    pub slots: List[Slot]
+    pub trail: List[(Int, Slot)]
+    pub obls: List[Obligation]
+    /// Yakalama analizinden sonra denetlenecek Copy/Owned/Send sınırları.
+    pub late: List[Obligation]
+    pub env: List[(Ty, Bound)]
+
+    pub fresh(~self) -> Ty
+        .slots.push(Slot.Free)
+        Ty.Infer(.slots.len() - 1)
+    pub fresh_int(~self) -> Ty
+        .slots.push(Slot.IntLit)
+        Ty.Infer(.slots.len() - 1)
+    pub fresh_n(~self, n: Int) -> List[Ty] = (0..n).map(_ => .fresh()).collect()
+    /// Baştaki değişken zincirini izler.
+    pub sh(self, t: &Ty) -> Ty
+        var t = t
+        while Ty.Infer(i) := t
+            when &.slots[*i]
+                Slot.Bound(x) -> t = x
+                _ -> break
+        t.clone()
+    pub full(self, t: &Ty) -> Ty
+        t.map(~(t => when t
+            Ty.Infer(i) -> Some(when &.slots[*i]
+                Slot.Bound(x) -> .full(x)
+                _ -> t.clone())
+            _ -> None))
+    pub is_int_lit(self, t: &Ty) -> Bool
+        (when t: Ty.Infer(i) if .slots[*i] is Slot.IntLit -> true, _ -> false)
+    set(~self, i: Int, s: Slot)
+        old := replace(~.slots[i], s)
+        .trail.push((i, old))
+    pub mark(self) -> Int = .trail.len()
+    pub rollback(~self, m: Int)
+        while .trail.len() > m
+            (i, s) := .trail.pop().unwrap()
+            .slots[i] = s
+    occurs(self, i: Int, t: &Ty) -> Bool = .full(t).any(~(t => *t == Ty.Infer(i)))
+
+    pub unify(~self, a, b: &Ty) -> Bool
+        (a, b) := (.sh(a), .sh(b))
+        if a == b: return true
+        when (&a, &b)
+            (Ty.Error, _) | (_, Ty.Error) -> true
+            (Ty.Infer(i), Ty.Infer(_)) if not .is_int_lit(&a) ->
+                .set(*i, Slot.Bound(b))
+                true
+            (Ty.Infer(_), Ty.Infer(j)) ->
+                .set(*j, Slot.Bound(a))
+                true
+            (Ty.Infer(i), t) | (t, Ty.Infer(i)) ->
+                if .slots[*i] is Slot.IntLit and not t is Ty.Int(_) | Ty.Float(_)
+                    return false
+                if .occurs(*i, t): return false
+                .set(*i, Slot.Bound(t.clone()))
+                true
+            (Ty.Tuple(x), Ty.Tuple(y)) -> .all(x, y)
+            (Ty.Adt(i, x), Ty.Adt(j, y)) | (Ty.Dyn(i, x), Ty.Dyn(j, y)) | (Ty.FnDef(i, x), Ty.FnDef(j, y)) ->
+                i == j and .all(x, y)
+            (Ty.Closure(i, _), Ty.Closure(j, _)) -> i == j
+            (Ty.Ref(m, x), Ty.Ref(n, y)) -> m == n and .unify(x, y)
+            (Ty.Ptr(x), Ty.Ptr(y)) -> .unify(x, y)
+            (Ty.Array(x, n), Ty.Array(y, m)) -> n == m and .unify(x, y)
+            (Ty.DynFn(x, r), Ty.DynFn(y, q)) -> .all(x, y) and .unify(r, q)
+            _ -> false
+    all(~self, x, y: &[Ty]) -> Bool
+        x.len() == y.len() and x.iter().zip(y.iter()).all(((a, b)) => .unify(a, b))
+    /// Başarısız olursa hiçbir iz bırakmadan birleştirmeyi dener.
+    pub try_unify(~self, a, b: &Ty) -> Bool
+        m := .mark()
+        r := .unify(a, b)
+        if not r: .rollback(m)
+        r
+    pub can_unify(~self, a, b: &Ty) -> Bool
+        m := .mark()
+        r := .unify(a, b)
+        .rollback(m)
+        r
+
+    /// Sınırı kanıtlamaya çalışır; yeni alt yükümlülükler `self.obls`e eklenir.
+    pub prove(~self, p: &Program, t: &Ty, b: &Bound, span: Span) -> Proof
+        t := .sh(t)
+        if t == Ty.Error or t == Ty.Never: return Proof.Yes
+        when b
+            Bound.Copy | Bound.Owned | Bound.Send | Bound.SendRef ->
+                .late.push(Obligation(ty: t, bound: b.clone(), span:))
+                Proof.Yes
+            Bound.Fn(once, params, ret) ->
+                (ps, r) := when &t
+                    Ty.Infer(_) -> return Proof.Maybe
+                    Ty.Param(..) ->
+                        hit := .env.iter().find_map(((x, b)) => when b
+                            Bound.Fn(o, params, ret) if *x == t and (*once or not o) -> Some((params.clone(), ret.clone()))
+                            _ -> None)
+                        when hit
+                            Some(h) -> h
+                            None -> return Proof.No
+                    Ty.Closure(i, _) ->
+                        c := &p.closures[*i]
+                        if c.once and not once: return Proof.No
+                        (c.params.clone(), c.ret.clone())
+                    Ty.FnDef(i, _) if p.fns[*i].is_unsafe or p.fns[*i].ext.is_some() -> return Proof.No
+                    t -> when p.callable_sig(t)
+                        Some(s) -> s
+                        None -> return Proof.No
+                if .all(params, &ps) and .unify(ret, &r): Proof.Yes else Proof.No
+            Bound.Trait(tr, args) ->
+                if Ty.Dyn(i, a) := &t
+                    if i == tr
+                        return if .all(args, a): Proof.Yes else Proof.No
+                if t is Ty.Infer(_): return Proof.Maybe
+                if t is Ty.Param(..)
+                    hit := .env.iter().find_map(((x, b)) => when b
+                        Bound.Trait(i, a) if i == tr and *x == t -> Some(a.clone())
+                        _ -> None)
+                    if Some(a) := hit
+                        return if .all(args, &a): Proof.Yes else Proof.No
+                var found = None
+                for id in p.trait_impls.get(tr).cloned().unwrap_or([])
+                    im := &p.impls[*id]
+                    if not .blanket_ok(p, im, &t): continue
+                    m := .mark()
+                    n := .slots.len()
+                    s := .fresh_n(im.generics.names.len())
+                    ok := .unify(&im.self_ty.subst(&s), &t)
+                    .rollback(m)
+                    .slots.truncate(n)
+                    if ok
+                        if found.is_some(): return Proof.Maybe
+                        found = Some(*id)
+                Some(id) := found else return Proof.No
+                im := &p.impls[id]
+                s := .fresh_n(im.generics.names.len())
+                .unify(&im.self_ty.subst(&s), &t)
+                targs: List[Ty] = im.trait_ref.as_ref().unwrap().1.iter().map(x => x.subst(&s)).collect()
+                if not .all(args, &targs): return Proof.No
+                for (bt, bb) in &im.generics.bounds
+                    .obls.push(Obligation(ty: bt.subst(&s), bound: subst_bound(bb, &s), span:))
+                Proof.Yes
+
+    /// `impl[I: X] Y for I` gibi genel uygulamalar yalnızca X'i sağlayan tiplere uyar.
+    blanket_ok(~self, p: &Program, im: &ImplInfo, t: &Ty) -> Bool
+        (var pat, var t) := (&im.self_ty, .sh(t))
+        while (Ty.Ref(_, x), Ty.Ref(_, y)) := (pat, &t)
+            pat = x
+            t = .sh(y)
+        not pat is Ty.Param(..) or
+            t is Ty.Infer(_) or
+            im.generics.bounds.iter().all(((x, b)) => when b
+                Bound.Trait(tr, _) if x == pat -> .implements(p, &t, *tr)
+                _ -> true)
+
+    /// `t` bu trait'i uyguluyor görünüyor mu? (iç sınırlar denetlenmez)
+    pub implements(~self, p: &Program, t: &Ty, tr: Int) -> Bool
+        t := .sh(t)
+        when &t
+            Ty.Infer(_) | Ty.Error | Ty.Never -> false
+            Ty.Dyn(i, _) if *i == tr -> true
+            Ty.Param(..) if .env.iter().any(((x, b)) => *x == t and (when b: Bound.Trait(i, _) if *i == tr -> true, _ -> false)) -> true
+            _ -> p.trait_impls.get(&tr).is_some_and(v =>
+                v.iter().any(id =>
+                    im := &p.impls[*id]
+                    if not .blanket_ok(p, im, &t): return false
+                    (m, n) := (.mark(), .slots.len())
+                    s := .fresh_n(im.generics.names.len())
+                    ok := .unify(&im.self_ty.subst(&s), &t)
+                    .rollback(m)
+                    .slots.truncate(n)
+                    ok))
+
+    /// Bekleyen yükümlülükleri ilerleme kalmayıncaya dek çözer.
+    pub solve(~self, p: &Program, last: Bool) -> List[Diag]
+        var errs = []
+        for _ in 0..200
+            list := mem.take(~.obls)
+            if list.is_empty(): return errs
+            var progress = false
+            var keep = []
+            for o in list.into_iter()
+                when .prove(p, &o.ty, &o.bound, o.span)
+                    Proof.Yes -> progress = true
+                    Proof.Maybe -> keep.push(o)
+                    Proof.No ->
+                        progress = true
+                        errs.push(.bound_error(p, &o))
+            keep.append(mem.take(~.obls))
+            .obls = keep
+            if not progress: break
+        if last
+            for o in mem.take(~.obls)
+                errs.push(Diag.error("E0205", o.span, "tip çıkarılamadı; bir tip belirtin (ör. `x: Tip = ...`)"))
+        errs
+
+    pub bound_error(self, p: &Program, o: &Obligation) -> Diag
+        t := .full(&o.ty)
+        b := when &o.bound
+            Bound.Trait(i, a) -> Bound.Trait(*i, a.iter().map(x => .full(x)).collect())
+            Bound.Fn(once, params, ret) ->
+                Bound.Fn(*once, params.iter().map(x => .full(x)).collect(), .full(ret))
+            b -> b.clone()
+        (ts, bs) := (p.show(&t), p.show_bound(&b))
+        d := Diag.error("E0203", o.span, "'{ts}' tipi '{bs}' sınırını sağlamıyor")
+        when (&o.bound, &t)
+            (Bound.Trait(i, _), Ty.Adt(..)) if ["Show", "Eq", "Ord", "Clone", "Hash", "Default"].contains(p.traits[*i].name) ->
+                d.help("tanıma `with {p.traits[*i].name}` ekleyin ya da trait'i elle uygulayın")
+            (Bound.Trait(..), Ty.Param(_, n)) -> d.help("generic parametreye sınır ekleyin: [{n}: {bs}]")
+            (Bound.Owned | Bound.Send, _) -> d.help("değer ödünç alınmış referans içermemeli; `move` ile sahipliği geçirin veya `Shared[T]` kullanın")
+            (Bound.SendRef, _) -> d.help("ham işaretçi ve `Future` iş parçacıkları arasında paylaşılamaz; generic parametreye `SendRef` sınırı ekleyin")
+            _ -> d
+
+    /// Bekleyen trait sınırlarındaki tamsayı sabitlerini Int yapar (tip hemen gerektiğinde).
+    pub default_pending_ints(~self)
+        v: List[Ty] = .obls.iter().filter(o => o.bound is Bound.Trait(..)).map(o => .sh(&o.ty)).collect()
+        for t in v
+            if .is_int_lit(&t): .unify(&t, &INT)
+
+    /// Kalan tamsayı sabitlerini Int yapar.
+    pub default_ints(~self)
+        for i in 0..self.slots.len()
+            if .slots[i] is Slot.IntLit: .set(i, Slot.Bound(INT))

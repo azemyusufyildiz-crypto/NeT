@@ -1,5 +1,8 @@
 //! Özyinelemeli inişli parser. Hata sonrası öğe/deyim düzeyinde toparlanır,
 //! böylece tek seferde birden çok hata raporlanabilir.
+//!
+//! Bloklar girintiyle belirlenir. Kural tektir: bir satır, içinde bulunduğu bloğun
+//! girintisinden (`indent`) daha içerideyse öncekinin devamı ya da yeni bir bloktur.
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::lexer::{Name, StrPart, Token, T};
@@ -9,10 +12,14 @@ pub struct Parser {
     toks: Vec<Token>,
     i: usize,
     pub errors: Vec<Diag>,
-    /// `if x {` gibi yerlerde struct sabiti ayrıştırılmaz.
-    no_struct: bool,
+    /// `if x` gibi başlıklarda satır sonu ifadeyi her zaman bitirir.
+    head: bool,
     /// Parantez içindeyken satır sonları anlamsızdır.
     paren: u32,
+    /// İçinde bulunulan bloğun girintisi.
+    indent: u32,
+    /// Tek satırlık `if a: ...` gövdesindeyken alt satırdaki `else` dıştakine aittir.
+    no_else: bool,
     comments: Vec<(u32, u32, String)>,
     depth: u32,
 }
@@ -28,45 +35,47 @@ pub fn parse_file(lexed: &crate::lexer::Lexed) -> (Vec<Item>, Vec<Diag>) {
         .map(|c| (c.span.lo, c.span.hi, c.text[3..].trim().to_string()))
         .collect();
     let mut items = vec![];
+    if !p.at_eof() {
+        p.layout(false, &mut |p| p.item(&mut items));
+    }
     while !p.at_eof() {
-        let start = p.i;
-        match p.item() {
-            Ok(it) => {
-                items.push(it);
-                if !p.at_eof() && !p.tok().nl && !p.eat(";") {
-                    p.expected("satır sonu");
-                    p.sync_item();
-                }
-            }
-            Err(()) => {
-                if p.i == start {
-                    p.i += 1;
-                }
-                p.sync_item()
-            }
+        // Fazladan kapanış parantezi ya da ilk satırdan daha soldaki bir satır.
+        if p.tok().nl && !p.closer() {
+            p.layout(false, &mut |p| p.item(&mut items));
+        } else {
+            p.expected("satır sonu");
+            p.i += 1;
+            p.sync();
         }
     }
     (items, p.errors)
 }
 
-const ITEM_START: &[&str] =
-    &["fn", "struct", "enum", "trait", "impl", "use", "pub", "const", "macro", "test", "async", "extern", "@"];
+fn upper(n: &str) -> bool {
+    n.chars().next().is_some_and(|c| c.is_uppercase())
+}
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Parser {
-        Parser { toks, i: 0, errors: vec![], no_struct: false, paren: 0, comments: vec![], depth: 0 }
+        Parser { toks, i: 0, errors: vec![], head: false, paren: 0, indent: 0, no_else: false, comments: vec![], depth: 0 }
     }
     fn tok(&self) -> &Token {
-        &self.toks[self.i.min(self.toks.len() - 1)]
+        self.at(0)
+    }
+    fn at(&self, n: usize) -> &Token {
+        &self.toks[(self.i + n).min(self.toks.len() - 1)]
     }
     fn at_eof(&self) -> bool {
         self.tok().t == T::Eof
     }
     fn is(&self, s: &str) -> bool {
-        matches!(self.tok().t, T::Sym(x) if x == s)
+        self.is_at(0, s)
     }
     fn is_at(&self, n: usize, s: &str) -> bool {
-        matches!(self.toks.get(self.i + n).map(|t| &t.t), Some(T::Sym(x)) if *x == s)
+        matches!(self.at(n).t, T::Sym(x) if x == s)
+    }
+    fn ident_at(&self, n: usize) -> bool {
+        matches!(self.at(n).t, T::Ident(_))
     }
     fn is_word(&self, w: &str) -> bool {
         matches!(&self.tok().t, T::Ident(x) if &**x == w)
@@ -96,9 +105,22 @@ impl Parser {
         }
     }
     fn expected(&mut self, what: &str) {
-        let m = format!("{what} bekleniyordu, {} bulundu", self.found());
-        let s = self.span();
-        self.errors.push(Diag::error("E0002", s, m));
+        self.expected_or(what, self.tok().nl && !self.at_eof() && self.paren == 0)
+    }
+    /// `nl`: beklenen şey önceki satırın sonunda eksik.
+    fn expected_or(&mut self, what: &str, nl: bool) {
+        let m = format!("{what} bekleniyordu, {} bulundu", if nl { "satır sonu".into() } else { self.found() });
+        let mut d = Diag::error("E0002", self.span(), m);
+        let old = |n: usize| match &self.toks[self.i.saturating_sub(n)].t {
+            T::Ident(w) => old_word(w),
+            _ => None,
+        };
+        if self.is("{") || self.is("}") {
+            d = d.help("süslü parantez yoktur: bloklar girintiyle, struct değerleri `Ad(alan: değer)` ile yazılır");
+        } else if let Some(h) = old(0).or(old(1)) {
+            d = d.help(h);
+        }
+        self.errors.push(d);
     }
     fn expect(&mut self, s: &'static str) -> R<()> {
         if self.eat(s) {
@@ -116,28 +138,62 @@ impl Parser {
         self.expected("isim");
         Err(())
     }
-    fn sync_item(&mut self) {
-        let mut depth = 0i32;
-        while !self.at_eof() {
-            let t = self.tok();
-            if let T::Sym(s) = t.t {
-                if depth <= 0 && t.nl && ITEM_START.contains(&s) {
-                    return;
-                }
-                match s {
-                    "{" => depth += 1,
-                    "}" => depth -= 1,
-                    _ => {}
-                }
-            }
+
+    // ---------------------------------------------------------------- yerleşim
+
+    /// Sıradaki satır daha içeride mi, yani yeni bir blok mu açıyor?
+    fn opens_block(&self) -> bool {
+        self.tok().nl && self.tok().col > self.indent
+    }
+    /// Sıradaki token ifadeyi sürdürebilir mi?
+    fn cont(&self) -> bool {
+        !self.tok().nl || self.paren > 0 || (!self.head && self.tok().col > self.indent)
+    }
+    /// Açılmış bir paranteze ait olup bloğu bitiren token.
+    fn closer(&self) -> bool {
+        self.is(")") || self.is("]") || self.is(",")
+    }
+    /// Hatadan sonra bloğun bir sonraki satırına atlar.
+    fn sync(&mut self) {
+        while !self.at_eof() && !(self.tok().nl && self.tok().col <= self.indent && !self.closer()) {
             self.i += 1;
         }
     }
+    /// Aynı girintideki satırları `f` ile ayrıştırır. `commas`: satır içinde virgülle de ayrılabilir.
+    fn layout(&mut self, commas: bool, f: &mut dyn FnMut(&mut Self) -> R<()>) {
+        let save = (self.indent, self.paren, self.head, self.no_else);
+        let col = self.tok().col;
+        loop {
+            (self.indent, self.paren, self.head, self.no_else) = (col, 0, false, false);
+            let start = self.i;
+            let r = f(self);
+            (self.indent, self.paren, self.head) = (col, 0, false);
+            let comma = r.is_ok() && commas && self.eat(",");
+            if r.is_err() || !(comma || self.tok().nl || self.closer()) {
+                if r.is_ok() {
+                    self.expected("yeni satır");
+                }
+                self.i += (self.i == start) as usize;
+                self.sync();
+            }
+            if self.at_eof() || self.closer() || (self.tok().nl && self.tok().col < col) {
+                break;
+            }
+            if self.tok().nl && self.tok().col > col {
+                let s = self.span();
+                self.errors.push(Diag::error("E0002", s, "beklenmeyen girinti").help("aynı bloğun satırları aynı hizada başlamalı"));
+                self.sync();
+                if self.at_eof() || self.tok().col < col {
+                    break;
+                }
+            }
+        }
+        (self.indent, self.paren, self.head, self.no_else) = save;
+    }
     /// Virgülle (parantez içinde) ayrılmış liste; kapanışı tüketir.
     fn list<X>(&mut self, close: &'static str, mut f: impl FnMut(&mut Self) -> R<X>) -> R<Vec<X>> {
-        let (ns, pd) = (self.no_struct, self.paren);
-        self.no_struct = false;
-        self.paren = 1;
+        let save = (self.head, self.paren, self.no_else);
+        (self.head, self.paren, self.no_else) = (false, 1, false);
         let mut v = vec![];
         let r = loop {
             if self.eat(close) {
@@ -152,30 +208,8 @@ impl Parser {
                 break Err(());
             }
         };
-        self.no_struct = ns;
-        self.paren = pd;
+        (self.head, self.paren, self.no_else) = save;
         r
-    }
-    /// Süslü parantezli, satır ya da virgülle ayrılmış liste.
-    fn braced<X>(&mut self, mut f: impl FnMut(&mut Self) -> R<X>) -> R<Vec<X>> {
-        self.expect("{")?;
-        let (ns, pd) = (self.no_struct, self.paren);
-        self.no_struct = false;
-        self.paren = 0;
-        let mut v = vec![];
-        loop {
-            if self.eat("}") {
-                break;
-            }
-            v.push(f(self)?);
-            if !self.is("}") && !self.eat(",") && !self.tok().nl {
-                self.expected("',' veya yeni satır");
-                return Err(());
-            }
-        }
-        self.no_struct = ns;
-        self.paren = pd;
-        Ok(v)
     }
 
     // ---------------------------------------------------------------- öğeler
@@ -186,20 +220,24 @@ impl Parser {
         self.comments.iter().filter(|c| c.0 >= prev_end && c.1 <= lo).map(|c| c.2.clone()).collect::<Vec<_>>().join("\n")
     }
 
-    fn item(&mut self) -> R<Item> {
+    fn item(&mut self, out: &mut Vec<Item>) -> R<()> {
         let doc = self.doc_before(self.span().lo);
         if self.is("@") || self.is_fn_start() {
-            return Ok(Item::Fn(Rc::new(self.fn_decl(doc)?)));
+            out.push(Item::Fn(Rc::new(self.fn_decl(doc)?)));
+            return Ok(());
         }
         let start = self.span();
+        if self.is_impl_start() {
+            out.push(self.impl_decl()?);
+            return Ok(());
+        }
         let is_pub = self.eat("pub");
-        if self.eat("use") {
-            return self.use_decl(start, is_pub);
+        if self.is_word("type") {
+            return self.type_decl(is_pub, doc, out);
         }
-        if self.is("struct") || self.is("enum") {
-            return self.type_decl(is_pub, doc);
-        }
-        if self.eat("trait") {
+        let it = if self.eat("use") {
+            self.use_decl(start, is_pub)?
+        } else if self.eat("trait") {
             let name = self.ident()?;
             let generics = self.generics()?;
             let mut supers = vec![];
@@ -212,61 +250,21 @@ impl Parser {
                 }
             }
             let mut assoc = vec![];
-            let methods = self.members(|p| {
+            let methods = self.members(&mut |p| {
                 let name = p.ident()?;
                 let bounds = if p.eat(":") { p.bound_list()? } else { vec![] };
                 assoc.push(GenericParam { name, bounds });
                 Ok(())
-            })?;
-            return Ok(Item::Trait(Rc::new(TraitDecl { name, is_pub, generics, supers, assoc, methods, doc })));
-        }
-        if self.is("impl") || (self.is("unsafe") && self.is_at(1, "impl")) {
-            let is_unsafe = self.eat("unsafe");
-            self.expect("impl")?;
-            let generics = self.generics()?;
-            let first = self.ty()?;
-            let (trait_, self_ty) = if self.eat("for") { (Some(first), self.ty()?) } else { (None, first) };
-            let span = start.to(self.prev());
-            let mut assoc = vec![];
-            let methods = self.members(|p| {
-                let name = p.ident()?;
-                p.expect("=")?;
-                assoc.push((name, p.ty()?));
-                Ok(())
-            })?;
-            return Ok(Item::Impl(Rc::new(ImplDecl { is_unsafe, generics, trait_, self_ty, assoc, methods, span })));
-        }
-        if self.eat("const") {
+            });
+            Item::Trait(Rc::new(TraitDecl { name, is_pub, generics, supers, assoc, methods, doc }))
+        } else if self.eat("const") {
             let name = self.ident()?;
             let ty = if self.eat(":") { Some(self.ty()?) } else { None };
             self.expect("=")?;
-            let value = self.expr()?;
-            return Ok(Item::Const(Rc::new(ConstDecl { name, is_pub, ty, value })));
-        }
-        if self.eat("macro") {
-            let name = self.ident()?;
-            self.expect("(")?;
-            let mut variadic = false;
-            let params = self.list(")", |p| {
-                let n = p.ident()?.name;
-                if p.eat("...") {
-                    variadic = true;
-                } else if variadic {
-                    p.expected("')' (değişken sayıda parametre sonda olmalı)");
-                    return Err(());
-                }
-                Ok(n)
-            })?;
-            if !self.is("{") {
-                self.expected("'{'");
-                return Err(());
-            }
-            let s = self.i;
-            self.skip_balanced()?;
-            let body = self.toks[s..self.i].to_vec();
-            return Ok(Item::Macro(Rc::new(MacroDecl { name, is_pub, params, variadic, body })));
-        }
-        if self.eat("test") {
+            Item::Const(Rc::new(ConstDecl { name, is_pub, ty, value: self.expr()? }))
+        } else if self.eat("macro") {
+            self.macro_decl(is_pub)?
+        } else if self.eat("test") {
             let nspan = self.span();
             let name = match &self.tok().t {
                 T::Str(p) => match p.as_slice() {
@@ -279,43 +277,112 @@ impl Parser {
                 }
             };
             self.i += 1;
-            let body = self.block()?;
+            let body = self.body(":")?;
             let id = Ident { name: format!("test {name}").into(), span: nspan };
             let decl = Rc::new(FnDecl {
                 name: id, is_pub: false, attrs: vec![], is_async: false, is_unsafe: false, ext: None, generics: vec![],
                 self_kind: None, self_mutable: false, params: vec![], ret: None, from: None, body: Some(body), doc: String::new(),
                 span: nspan,
             });
-            return Ok(Item::Test(Rc::new(TestDecl { name, decl })));
-        }
-        self.expected("tanım (fn, struct, enum, trait, impl, use, const, macro, test)");
-        Err(())
+            Item::Test(Rc::new(TestDecl { name, decl }))
+        } else {
+            self.expected_or("tanım (fonksiyon, type, trait, use, const, macro, test)", false);
+            return Err(());
+        };
+        out.push(it);
+        Ok(())
     }
 
+    fn macro_decl(&mut self, is_pub: bool) -> R<Item> {
+        let name = self.ident()?;
+        self.expect("(")?;
+        let mut variadic = false;
+        let params = self.list(")", |p| {
+            let n = p.ident()?.name;
+            if p.eat("...") {
+                variadic = true;
+            } else if variadic {
+                p.expected("')' (değişken sayıda parametre sonda olmalı)");
+                return Err(());
+            }
+            Ok(n)
+        })?;
+        let inline = !self.opens_block();
+        if inline {
+            self.expect("=")?;
+        }
+        // Gövde token olarak saklanır; çağrıldığı yerde ayrıştırılır.
+        let (s, mut d) = (self.i, 0);
+        while !self.at_eof() && (d > 0 || !self.tok().nl || self.tok().col > self.indent) {
+            match self.tok().t {
+                T::Sym("(" | "[") => d += 1,
+                T::Sym(")" | "]") => d -= 1,
+                _ => {}
+            }
+            self.i += 1;
+        }
+        let mut body = self.toks[s..self.i].to_vec();
+        let Some(first) = body.first_mut() else {
+            self.expected("makro gövdesi");
+            return Err(());
+        };
+        if inline {
+            first.col = self.indent + 1;
+        }
+        first.nl = true;
+        Ok(Item::Macro(Rc::new(MacroDecl { name, is_pub, params, variadic, body })))
+    }
+
+    /// `ad(` ya da `ad[`; fonksiyon adları küçük harfle başlar.
     fn is_fn_start(&self) -> bool {
         let mut n = 0;
-        while let Some(T::Sym(s)) = self.toks.get(self.i + n).map(|t| &t.t) {
-            match *s {
-                "fn" => return true,
+        let mut ext = false;
+        while let T::Sym(s) = self.at(n).t {
+            match s {
                 "pub" | "async" | "unsafe" => n += 1,
                 "extern" => {
-                    n += 1;
-                    if matches!(self.toks.get(self.i + n).map(|t| &t.t), Some(T::Str(_))) {
-                        n += 1;
-                    }
+                    ext = true;
+                    n += 1 + matches!(self.at(n + 1).t, T::Str(_)) as usize;
                 }
                 _ => return false,
             }
         }
-        false
+        matches!(&self.at(n).t, T::Ident(x) if ext || !upper(x)) && (self.is_at(n + 1, "(") || self.is_at(n + 1, "["))
+    }
+
+    /// Tiple başlayan öğe: `Nokta: Show`, `[T] Kutu[T]`.
+    fn is_impl_start(&self) -> bool {
+        let n = self.is("unsafe") as usize;
+        match &self.at(n).t {
+            T::Ident(x) => upper(x) || self.is_at(n + 1, "."),
+            T::Sym(s) => ["[", "&", "~", "*", "(", "dyn"].contains(s),
+            _ => false,
+        }
+    }
+
+    fn impl_decl(&mut self) -> R<Item> {
+        let start = self.span();
+        let is_unsafe = self.eat("unsafe");
+        let generics = self.generics()?;
+        let self_ty = self.ty()?;
+        let trait_ = if self.eat(":") { Some(self.ty()?) } else { None };
+        let span = start.to(self.prev());
+        let mut assoc = vec![];
+        let methods = self.members(&mut |p| {
+            let name = p.ident()?;
+            p.expect("=")?;
+            assoc.push((name, p.ty()?));
+            Ok(())
+        });
+        Ok(Item::Impl(Rc::new(ImplDecl { is_unsafe, generics, trait_, self_ty, assoc, methods, span })))
     }
 
     fn skip_balanced(&mut self) -> R<()> {
         let mut d = 0;
         loop {
             match self.tok().t {
-                T::Sym("(" | "[" | "{") => d += 1,
-                T::Sym(")" | "]" | "}") => d -= 1,
+                T::Sym("(" | "[") => d += 1,
+                T::Sym(")" | "]") => d -= 1,
                 T::Eof => {
                     self.expected("kapanış parantezi");
                     return Err(());
@@ -333,8 +400,8 @@ impl Parser {
         let mut path = vec![self.ident()?];
         let mut kind = UseKind::Single(None);
         while self.eat(".") {
-            if self.eat("{") {
-                kind = UseKind::Items(self.list("}", |p| p.ident())?);
+            if self.eat("(") {
+                kind = UseKind::Items(self.list(")", |p| p.ident())?);
                 break;
             }
             if self.eat("*") {
@@ -349,14 +416,66 @@ impl Parser {
         Ok(Item::Use(Rc::new(UseDecl { path, kind, is_pub, span: start.to(self.prev()) })))
     }
 
-    fn type_decl(&mut self, is_pub: bool, doc: String) -> R<Item> {
-        let is_enum = self.is("enum");
+    /// `x, y: Int` biçiminde ad listesi mi? (Tipler büyük harfle başlar.)
+    fn names_ahead(&self) -> bool {
+        let mut n = 0;
+        loop {
+            n += (self.is_at(n, "pub") || self.is_at(n, "var")) as usize;
+            if !matches!(&self.at(n).t, T::Ident(x) if !upper(x)) {
+                return false;
+            }
+            if self.is_at(n + 1, ":") {
+                return true;
+            }
+            if !self.is_at(n + 1, ",") {
+                return false;
+            }
+            n += 2;
+        }
+    }
+
+    /// `[pub] ad {, [pub] ad} : T`
+    fn field_group(&mut self, all_pub: bool, out: &mut Vec<FieldDecl>) -> R<()> {
+        let mut names = vec![];
+        loop {
+            let is_pub = self.eat("pub") || all_pub;
+            names.push((self.ident()?, is_pub));
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(":")?;
+        let ty = self.ty()?;
+        out.extend(names.into_iter().map(|(name, is_pub)| FieldDecl { name, ty: ty.clone(), is_pub }));
+        Ok(())
+    }
+
+    fn variant(&mut self) -> R<(Ident, Vec<FieldDecl>)> {
+        let n = self.ident()?;
+        let mut fs = vec![];
+        if self.is("(") && !self.tok().nl {
+            self.i += 1;
+            self.list(")", |p| {
+                if p.names_ahead() {
+                    return p.field_group(true, &mut fs);
+                }
+                let name = Ident { name: fs.len().to_string().into(), span: p.span() };
+                fs.push(FieldDecl { name, ty: p.ty()?, is_pub: true });
+                Ok(())
+            })?;
+        }
+        Ok((n, fs))
+    }
+
+    fn type_decl(&mut self, is_pub: bool, doc: String, out: &mut Vec<Item>) -> R<()> {
         self.i += 1;
         let name = self.ident()?;
         let generics = self.generics()?;
-        let mut derives = vec![];
-        if self.is_word("with") {
-            self.i += 1;
+        let (mut derives, mut fields, mut variants, mut methods) = (vec![], vec![], vec![], vec![]);
+        if self.eat("(") {
+            self.list(")", |p| p.field_group(false, &mut fields))?;
+        }
+        if self.eat(":") {
             loop {
                 derives.push(self.ident()?);
                 if !self.eat(",") {
@@ -364,60 +483,66 @@ impl Parser {
                 }
             }
         }
-        let variants = if is_enum {
-            self.braced(|p| {
-                let n = p.ident()?;
-                let mut fs = vec![];
-                if p.eat("(") {
-                    let mut k = 0;
-                    fs = p.list(")", |p| {
-                        let named = matches!(p.tok().t, T::Ident(_)) && p.is_at(1, ":");
-                        let name = if named {
-                            let n = p.ident()?;
-                            p.i += 1;
-                            n
-                        } else {
-                            Ident { name: k.to_string().into(), span: p.span() }
-                        };
-                        k += 1;
-                        Ok(FieldDecl { name, ty: p.ty()?, is_pub: true })
-                    })?;
+        if self.eat("=") {
+            loop {
+                variants.push(self.variant()?);
+                if !(self.cont() && self.eat("|")) {
+                    break;
                 }
-                Ok((n, fs))
-            })?
-        } else if self.is("{") {
-            let fs = self.braced(|p| {
-                let is_pub = p.eat("pub");
-                let name = p.ident()?;
-                p.expect(":")?;
-                Ok(FieldDecl { name, ty: p.ty()?, is_pub })
-            })?;
-            vec![(name.clone(), fs)]
-        } else {
-            vec![(name.clone(), vec![])]
-        };
-        Ok(Item::Type(Rc::new(TypeDecl { name, is_pub, is_enum, generics, derives, variants, doc })))
+            }
+        }
+        if self.opens_block() {
+            self.layout(true, &mut |p| {
+                if p.is("@") || p.is_fn_start() {
+                    let doc = p.doc_before(p.span().lo);
+                    methods.push(Rc::new(p.fn_decl(doc)?));
+                } else if matches!(&p.tok().t, T::Ident(x) if upper(x)) && !p.is_at(1, ":") {
+                    variants.push(p.variant()?);
+                } else if p.is("pub") || p.ident_at(0) {
+                    p.field_group(false, &mut fields)?;
+                } else {
+                    p.expected_or("alan, varyant ya da metot", false);
+                    return Err(());
+                }
+                Ok(())
+            });
+        }
+        let is_enum = !variants.is_empty();
+        if is_enum && !fields.is_empty() {
+            self.errors.push(Diag::error("E0002", name.span, format!("'{name}' hem alan hem varyant içeriyor")).help("ortak alanları ayrı bir tipe koyun"));
+        }
+        if !is_enum {
+            variants.push((name.clone(), fields));
+        }
+        let span = name.span;
+        let path = |n: &Ident, args| TypeExpr { kind: TyK::Path(vec![n.name.clone()], args), span: n.span };
+        let self_ty = path(&name, generics.iter().map(|g| path(&g.name, vec![])).collect());
+        out.push(Item::Type(Rc::new(TypeDecl { name, is_pub, is_enum, generics: generics.clone(), derives, variants, doc })));
+        if !methods.is_empty() {
+            out.push(Item::Impl(Rc::new(ImplDecl { is_unsafe: false, generics, trait_: None, self_ty, assoc: vec![], methods, span })));
+        }
+        Ok(())
     }
 
-    /// trait/impl gövdesi: metotlar ve `type` öğeleri (`ty` ile ayrıştırılır).
-    fn members(&mut self, mut ty: impl FnMut(&mut Self) -> R<()>) -> R<Vec<Rc<FnDecl>>> {
-        self.expect("{")?;
+    /// Trait ya da uygulama gövdesi: metotlar ve `type` öğeleri (`ty` ile ayrıştırılır).
+    fn members(&mut self, ty: &mut dyn FnMut(&mut Self) -> R<()>) -> Vec<Rc<FnDecl>> {
         let mut v = vec![];
-        while !self.eat("}") {
-            if self.is_word("type") {
-                self.i += 1;
-                ty(self)?;
-                self.eat(";");
-                continue;
-            }
-            if !self.is("@") && !self.is_fn_start() {
-                self.expected("'fn', 'type' veya '}'");
-                return Err(());
-            }
-            let doc = self.doc_before(self.span().lo);
-            v.push(Rc::new(self.fn_decl(doc)?));
+        if self.opens_block() {
+            self.layout(false, &mut |p| {
+                if p.is_word("type") && p.ident_at(1) {
+                    p.i += 1;
+                    return ty(p);
+                }
+                if !p.is("@") && !p.is_fn_start() {
+                    p.expected_or("metot ya da 'type'", false);
+                    return Err(());
+                }
+                let doc = p.doc_before(p.span().lo);
+                v.push(Rc::new(p.fn_decl(doc)?));
+                Ok(())
+            });
         }
-        Ok(v)
+        v
     }
 
     fn generics(&mut self) -> R<Vec<GenericParam>> {
@@ -476,41 +601,46 @@ impl Parser {
                 self.i += 1;
             }
         }
-        self.expect("fn")?;
         let name = self.ident()?;
         let generics = self.generics()?;
         self.expect("(")?;
         let (mut self_kind, mut self_mutable) = (None, false);
         let mut first = true;
-        let params = self.list(")", |p| {
-            let at_first = std::mem::take(&mut first);
-            if at_first {
-                let k = if p.eat("self") {
-                    Some(SelfKind::Value)
-                } else if p.is("var") && p.is_at(1, "self") {
-                    p.i += 2;
-                    self_mutable = true;
-                    Some(SelfKind::Value)
-                } else if p.is("&") && p.is_at(1, "self") {
-                    p.i += 2;
+        let mut params: Vec<Param> = vec![];
+        self.list(")", |p| {
+            if std::mem::take(&mut first) {
+                let two = p.is_at(1, "self");
+                self_kind = if p.is("self") {
                     Some(SelfKind::Ref)
-                } else if p.is("&") && p.is_at(1, "mut") && p.is_at(2, "self") {
-                    p.i += 3;
+                } else if two && p.is("~") {
                     Some(SelfKind::Mut)
+                } else if two && (p.is("move") || p.is("var")) {
+                    self_mutable = p.is("var");
+                    Some(SelfKind::Value)
                 } else {
                     None
                 };
-                if k.is_some() {
-                    self_kind = k;
-                    return Ok(None);
+                if self_kind.is_some() {
+                    p.i += 1 + two as usize;
+                    return Ok(());
                 }
             }
-            let mutable = p.eat("var");
-            let name = p.ident()?;
+            // `a, b: Int`: tip, kendinden önceki tipsiz adlara da geçerlidir.
+            let mut names = vec![];
+            loop {
+                let mutable = p.eat("var");
+                names.push((p.ident()?, mutable));
+                if !(p.is(",") && p.names_ahead_after_comma()) {
+                    break;
+                }
+                p.i += 1;
+            }
             p.expect(":")?;
-            Ok(Some(Param { name, mutable, ty: p.ty()? }))
+            let ty = p.ty()?;
+            params.extend(names.into_iter().map(|(name, mutable)| Param { name, mutable, ty: ty.clone() }));
+            Ok(())
         })?;
-        let ret = if self.eat("->") { Some(self.ty()?) } else { None };
+        let ret = if self.cont() && self.eat("->") { Some(self.ty()?) } else { None };
         let mut from = None;
         if self.is_word("from") && !self.tok().nl {
             self.i += 1;
@@ -530,11 +660,24 @@ impl Parser {
             }
             from = Some(v);
         }
-        let body = if self.is("{") { Some(self.block()?) } else { None };
+        let body = if self.opens_block() || self.is("=") {
+            Some(self.body("=")?)
+        } else if self.tok().nl || self.at_eof() {
+            None
+        } else {
+            self.expected("'=' veya girintili gövde");
+            return Err(());
+        };
         Ok(FnDecl {
-            span: name.span, name, is_pub, attrs, is_async, is_unsafe, ext, generics, self_kind, self_mutable,
-            params: params.into_iter().flatten().collect(), ret, from, body, doc,
+            span: name.span, name, is_pub, attrs, is_async, is_unsafe, ext, generics, self_kind, self_mutable, params, ret, from, body, doc,
         })
+    }
+
+    fn names_ahead_after_comma(&mut self) -> bool {
+        self.i += 1;
+        let r = self.names_ahead();
+        self.i -= 1;
+        r
     }
 
     // ---------------------------------------------------------------- tipler
@@ -542,12 +685,13 @@ impl Parser {
     pub fn ty(&mut self) -> R<TypeExpr> {
         let lo = self.span();
         let kind = if self.eat("&") {
-            let m = self.eat("mut");
-            TyK::Ref(m, Box::new(self.ty()?))
+            TyK::Ref(false, Box::new(self.ty()?))
+        } else if self.eat("~") {
+            TyK::Ref(true, Box::new(self.ty()?))
         } else if self.eat("*") {
             TyK::Ptr(Box::new(self.ty()?))
         } else if self.eat("Self") {
-            if self.is(".") && matches!(self.toks[self.i + 1].t, T::Ident(_)) {
+            if self.is(".") && !self.tok().nl && self.ident_at(1) {
                 self.i += 1;
                 TyK::SelfAssoc(self.ident()?.name)
             } else {
@@ -617,7 +761,7 @@ impl Parser {
                 return Err(());
             }
         }];
-        while self.is(".") && matches!(self.toks[self.i + 1].t, T::Ident(_)) {
+        while self.is(".") && !self.tok().nl && self.ident_at(1) {
             self.i += 1;
             path.push(self.ident()?.name);
         }
@@ -641,91 +785,111 @@ impl Parser {
 
     // ---------------------------------------------------------------- deyimler
 
-    pub fn block(&mut self) -> R<Block> {
+    /// Girintili blok; sıradaki satır daha içeride olmalı.
+    pub fn block(&mut self) -> Block {
         let lo = self.span();
-        self.expect("{")?;
-        let (ns, pd) = (self.no_struct, self.paren);
-        self.no_struct = false;
-        self.paren = 0;
         let mut stmts = vec![];
-        let mut tail = None;
-        while !self.is("}") {
-            if self.at_eof() {
-                self.errors.push(Diag::error("E0002", lo, "bu '{' kapatılmamış").label(self.span(), "dosya burada bitti"));
-                return Err(());
-            }
-            if self.eat(";") {
-                continue;
-            }
-            let start = self.i;
-            let r = self.stmt();
-            let ended = self.is("}") || self.is(";") || self.tok().nl;
-            match r {
-                Ok(s) => {
-                    if !ended {
-                        self.expected("yeni satır veya ';'");
-                        self.sync_stmt(start);
-                    }
-                    match s {
-                        Stmt::Expr(e) if self.is("}") => tail = Some(Box::new(e)),
-                        s => stmts.push(s),
-                    }
-                }
-                Err(()) => self.sync_stmt(start),
-            }
-        }
-        self.i += 1;
-        self.no_struct = ns;
-        self.paren = pd;
-        Ok(Block { stmts, tail, span: lo.to(self.prev()) })
+        let mut last_ok = false;
+        self.layout(false, &mut |p| {
+            last_ok = false;
+            stmts.push(p.stmt()?);
+            last_ok = true;
+            Ok(())
+        });
+        self.finish_block(stmts, last_ok, lo)
     }
 
-    fn sync_stmt(&mut self, start: usize) {
-        self.paren = 0;
-        self.no_struct = false;
-        // Hatalı deyimin başından itibaren parantez dengesini koruyarak satır sonuna atla.
-        let mut d: i32 = 0;
-        for t in &self.toks[start..self.i.max(start)] {
-            match t.t {
-                T::Sym("{" | "(" | "[") => d += 1,
-                T::Sym("}" | ")" | "]") => d -= 1,
-                _ => {}
+    fn finish_block(&self, mut stmts: Vec<Stmt>, ok: bool, lo: Span) -> Block {
+        let mut tail = None;
+        if ok && matches!(stmts.last(), Some(Stmt::Expr(_))) {
+            if let Some(Stmt::Expr(e)) = stmts.pop() {
+                // `()` boş bloktur.
+                tail = Some(Box::new(e)).filter(|e| !matches!(&e.kind, ExprK::Tuple(v) if v.is_empty()));
             }
         }
-        if self.i == start && !self.is("}") {
-            if matches!(self.tok().t, T::Sym("{" | "(" | "[")) {
-                d += 1;
-            }
-            self.i += 1;
+        Block { stmts, tail, span: lo.to(self.prev()) }
+    }
+
+    /// Gövde: alt satırda girintili blok ya da `sep`ten sonra aynı satırda tek deyim.
+    fn body(&mut self, sep: &'static str) -> R<Block> {
+        if self.opens_block() {
+            return Ok(self.block());
         }
-        while !self.at_eof() {
-            if d <= 0 && (self.tok().nl || self.is("}") || self.is(";")) {
-                return;
+        if self.tok().nl && self.paren == 0 || !sep.is_empty() && !self.eat(sep) {
+            self.expected(&if sep.is_empty() { "girintili blok".into() } else { format!("'{sep}' veya girintili blok") });
+            return Err(());
+        }
+        if self.opens_block() {
+            return Ok(self.block());
+        }
+        let lo = self.span();
+        let s = self.stmt()?;
+        Ok(self.finish_block(vec![s], true, lo))
+    }
+    fn body_expr(&mut self, sep: &'static str) -> R<Expr> {
+        let b = self.body(sep)?;
+        Ok(Expr { span: b.span, kind: ExprK::Block(b) })
+    }
+    /// Kapanış ve `when` dalı gövdesi: ifade ya da girintili blok.
+    fn arrow_body(&mut self) -> R<Expr> {
+        if self.opens_block() {
+            let b = self.block();
+            return Ok(Expr { span: b.span, kind: ExprK::Block(b) });
+        }
+        if self.let_ahead(false) {
+            return self.body_expr("");
+        }
+        self.expr()
+    }
+
+    /// Sırada `desen :=` (ya da `typed` ise `desen : T`) var mı?
+    fn let_ahead(&self, typed: bool) -> bool {
+        let mut n = 0;
+        loop {
+            if n > 0 && self.at(n).nl {
+                return false;
             }
-            match self.tok().t {
-                T::Sym("{" | "(" | "[") => d += 1,
-                T::Sym("}" | ")" | "]") => d -= 1,
+            match self.at(n).t {
+                T::Ident(_) | T::Int(_) | T::Char(_) | T::Str(_) | T::Float(_) => {}
+                T::Sym("." | "|" | "-" | ".." | "..=" | "true" | "false" | "var") => {}
+                T::Sym("(") => match self.close_at(n) {
+                    Some(m) => n = m,
+                    None => return false,
+                },
+                T::Sym(":=") => return true,
+                T::Sym(":") => return typed && n > 0,
+                _ => return false,
+            }
+            n += 1;
+        }
+    }
+    /// `n`. tokendaki `(` parantezinin kapanışı.
+    fn close_at(&self, mut n: usize) -> Option<usize> {
+        let mut d = 0;
+        loop {
+            match self.at(n).t {
+                T::Sym("(" | "[") => d += 1,
+                T::Sym(")" | "]") => d -= 1,
+                T::Eof => return None,
                 _ => {}
             }
-            self.i += 1;
+            if d == 0 {
+                return Some(n);
+            }
+            n += 1;
         }
     }
 
     fn stmt(&mut self) -> R<Stmt> {
         let lo = self.span();
-        if self.is("let") || self.is("var") {
-            let mutable = self.is("var");
-            self.i += 1;
+        let mutable = self.is("var");
+        if mutable || self.let_ahead(true) {
+            self.i += mutable as usize;
             let pat = self.pat_single()?;
             let ty = if self.eat(":") { Some(self.ty()?) } else { None };
-            self.expect("=")?;
+            self.expect(if mutable || ty.is_some() { "=" } else { ":=" })?;
             let init = self.expr()?;
-            let els = if self.eat("else") {
-                let b = self.block()?;
-                Some(Expr { span: b.span, kind: ExprK::Block(b) })
-            } else {
-                None
-            };
+            let els = if self.cont() && self.eat("else") { Some(self.body_expr("")?) } else { None };
             return Ok(Stmt::Let { pat, mutable, ty, init, els, span: lo.to(self.prev()) });
         }
         Ok(Stmt::Expr(self.expr()?))
@@ -749,11 +913,6 @@ impl Parser {
 
     fn mk(&self, lo: Span, kind: ExprK) -> Expr {
         Expr { kind, span: lo.to(self.prev()) }
-    }
-
-    /// İkili operatör için: satır başındaysa (parantez dışında) devam sayılmaz.
-    fn cont(&self) -> bool {
-        self.paren > 0 || !self.tok().nl
     }
 
     fn assign(&mut self) -> R<Expr> {
@@ -845,10 +1004,21 @@ impl Parser {
     fn cast(&mut self) -> R<Expr> {
         let lo = self.span();
         let mut e = self.unary()?;
-        while self.cont() && self.is("as") {
-            self.i += 1;
-            let t = self.ty()?;
-            e = self.mk(lo, ExprK::Cast(Box::new(e), t));
+        while self.cont() {
+            if self.eat("as") {
+                let t = self.ty()?;
+                e = self.mk(lo, ExprK::Cast(Box::new(e), t));
+            } else if self.is_word("is") {
+                // `x is Desen` == `match x { Desen => true, _ => false }`
+                self.i += 1;
+                let pat = self.pat()?;
+                let span = lo.to(self.prev());
+                let arm = |kind, val| Arm { pat: Pat { kind, span }, guard: None, body: Expr { kind: ExprK::Bool(val), span } };
+                let arms = vec![Arm { pat, ..arm(PatK::Wild, true) }, arm(PatK::Wild, false)];
+                e = self.mk(lo, ExprK::Match(Box::new(e), arms));
+            } else {
+                break;
+            }
         }
         Ok(e)
     }
@@ -862,13 +1032,14 @@ impl Parser {
                 ExprK::Float(n) if n > 0.0 => ExprK::Float(-n),
                 _ => ExprK::Unary(UnOp::Neg, Box::new(e)),
             }
-        } else if self.eat("~") {
+        } else if self.eat("^") {
             ExprK::Unary(UnOp::BitNot, Box::new(self.unary()?))
         } else if self.eat("not") {
             ExprK::Unary(UnOp::Not, Box::new(self.unary()?))
         } else if self.eat("&") {
-            let m = self.eat("mut");
-            ExprK::Ref(m, Box::new(self.unary()?))
+            ExprK::Ref(false, Box::new(self.unary()?))
+        } else if self.eat("~") {
+            ExprK::Ref(true, Box::new(self.unary()?))
         } else if self.eat("*") {
             ExprK::Deref(Box::new(self.unary()?))
         } else {
@@ -893,9 +1064,10 @@ impl Parser {
 
     fn postfix_ops(&mut self, lo: Span, mut e: Expr, allow_try: bool) -> R<Expr> {
         loop {
-            // Zincir çağrıları bir sonraki satırda '.' ile sürebilir.
-            if self.is(".") {
-                self.i += 1;
+            if !self.cont() {
+                return Ok(e);
+            }
+            if self.eat(".") {
                 let f = if let T::Int(n) = self.tok().t {
                     let s = self.span();
                     self.i += 1;
@@ -910,9 +1082,6 @@ impl Parser {
                 };
                 e = self.mk(lo, ExprK::Field(Box::new(e), f));
                 continue;
-            }
-            if !self.cont() {
-                return Ok(e);
             }
             if self.is("(") {
                 self.i += 1;
@@ -937,9 +1106,9 @@ impl Parser {
 
     /// `Ad[...]` ifadesinde köşeli parantezin tip argümanı olup olmadığını dener.
     fn try_type_args(&mut self) -> Option<TypeExpr> {
-        let (i, ne, pd, ns) = (self.i, self.errors.len(), self.paren, self.no_struct);
+        let (i, ne, pd, ns) = (self.i, self.errors.len(), self.paren, self.head);
         let r = self.path_ty();
-        let ok = r.is_ok() && !self.tok().nl && (self.is(".") || (self.is("{") && !ns));
+        let ok = r.is_ok() && !self.tok().nl && (self.is(".") || self.struct_ahead(0));
         if ok {
             if let Ok(TypeExpr { kind: TyK::Path(_, a), .. }) = &r {
                 if !a.is_empty() {
@@ -950,51 +1119,109 @@ impl Parser {
         self.i = i;
         self.errors.truncate(ne);
         self.paren = pd;
-        self.no_struct = ns;
+        self.head = ns;
         None
     }
 
-    /// `{` sonrası `isim:` , `isim,` veya `}` geliyorsa struct sabitidir.
-    fn looks_like_struct(&self) -> bool {
-        if self.no_struct || !self.is("{") || self.tok().nl {
-            return false;
-        }
-        self.is_at(1, "}")
-            || self.is_at(1, "..")
-            || (matches!(self.toks.get(self.i + 1).map(|t| &t.t), Some(T::Ident(_)))
-                && (self.is_at(2, ":") || self.is_at(2, ",") || self.is_at(2, "}") || self.toks[self.i + 2].nl))
+    /// `(alan:`, `(..taban` ya da `()`: struct değeri.
+    fn struct_ahead(&self, n: usize) -> bool {
+        self.is_at(n, "(")
+            && !self.at(n).nl
+            && (self.is_at(n + 1, ")") || self.is_at(n + 1, "..") || (self.ident_at(n + 1) && self.is_at(n + 2, ":")))
     }
 
     fn struct_lit(&mut self, t: TypeExpr) -> R<Expr> {
         let lo = t.span;
         let mut base = None;
-        let fields = self.braced(|p| {
+        self.expect("(")?;
+        let fields = self.list(")", |p| {
             if p.eat("..") {
                 base = Some(Box::new(p.expr()?));
                 return Ok(None);
             }
             let n = p.ident()?;
-            let v = if p.eat(":") { p.expr()? } else { Expr { kind: ExprK::Name(n.name.clone()), span: n.span } };
+            p.expect(":")?;
+            // `x:` == `x: x`
+            let v = if p.is(",") || p.is(")") { Expr { kind: ExprK::Name(n.name.clone()), span: n.span } } else { p.expr()? };
             Ok(Some((n, v)))
         })?;
         Ok(self.mk(lo, ExprK::Struct(t, fields.into_iter().flatten().collect(), base)))
     }
 
     fn cond(&mut self) -> R<Expr> {
-        let ns = std::mem::replace(&mut self.no_struct, true);
-        let pd = std::mem::replace(&mut self.paren, 0);
+        let save = (self.head, self.paren);
+        (self.head, self.paren) = (true, 0);
         let r = self.expr();
-        self.no_struct = ns;
-        self.paren = pd;
+        (self.head, self.paren) = save;
         r
     }
-    fn block_expr(&mut self) -> R<Expr> {
-        let b = self.block()?;
-        Ok(Expr { span: b.span, kind: ExprK::Block(b) })
+    /// `[desen :=] ifade` başlığı.
+    fn head(&mut self) -> R<(Option<Pat>, Box<Expr>)> {
+        let pat = if self.let_ahead(false) {
+            let p = self.pat()?;
+            self.expect(":=")?;
+            Some(p)
+        } else {
+            None
+        };
+        Ok((pat, Box::new(self.cond()?)))
+    }
+
+    /// `x =>`, `(a, b) =>`, `(a: Int) -> Int =>`
+    fn closure_ahead(&mut self) -> bool {
+        if self.is("move") || self.ident_at(0) && self.is_at(1, "=>") {
+            return true;
+        }
+        if !self.is("(") {
+            return false;
+        }
+        let Some(n) = self.close_at(0) else { return false };
+        if !self.is_at(n + 1, "->") {
+            return self.is_at(n + 1, "=>");
+        }
+        let (i, ne) = (self.i, self.errors.len());
+        self.i += n + 2;
+        let r = self.ty().is_ok() && self.is("=>");
+        self.i = i;
+        self.errors.truncate(ne);
+        r
+    }
+    fn closure(&mut self) -> R<Expr> {
+        let lo = self.span();
+        let mv = self.eat("move");
+        let mut ret = None;
+        let params = if self.eat("(") {
+            let v = self.list(")", |p| {
+                let pt = p.pat_single()?;
+                let t = if p.eat(":") { Some(p.ty()?) } else { None };
+                Ok((pt, t))
+            })?;
+            if self.eat("->") {
+                ret = Some(self.ty()?);
+            }
+            v
+        } else {
+            let id = self.ident()?;
+            let kind = if &*id.name == "_" { PatK::Wild } else { PatK::Bind(id.name, false) };
+            vec![(Pat { kind, span: id.span }, None)]
+        };
+        self.expect("=>")?;
+        let body = Box::new(self.arrow_body()?);
+        Ok(self.mk(lo, ExprK::Closure { mv, params, ret, body }))
+    }
+
+    fn arm(&mut self) -> R<Arm> {
+        let pat = self.pat()?;
+        let guard = if self.eat("if") { Some(self.expr()?) } else { None };
+        self.expect("->")?;
+        Ok(Arm { pat, guard, body: self.arrow_body()? })
     }
 
     fn primary(&mut self) -> R<Expr> {
         let lo = self.span();
+        if self.closure_ahead() {
+            return self.closure();
+        }
         let t = self.tok().t.clone();
         let kind = match t {
             T::Int(n) => {
@@ -1020,29 +1247,22 @@ impl Parser {
                     let args = self.macro_args()?;
                     return Ok(self.mk(lo, ExprK::Macro(id, args)));
                 }
-                if self.is_at(1, "[") && n.chars().next().is_some_and(|c| c.is_uppercase()) {
+                if self.is_at(1, "[") && upper(&n) {
                     if let Some(t) = self.try_type_args() {
-                        if self.looks_like_struct() {
+                        if self.struct_ahead(0) {
                             return self.struct_lit(t);
                         }
                         return Ok(self.mk(lo, ExprK::Type(t)));
                     }
                 }
-                // modül.Tip { ... } ya da Tip { ... }
+                // modül.Tip(x: ...) ya da Tip(x: ...)
                 let mut k = 1;
-                while self.is_at(k, ".") && matches!(self.toks.get(self.i + k + 1).map(|t| &t.t), Some(T::Ident(_))) {
+                while self.is_at(k, ".") && !self.at(k).nl && self.ident_at(k + 1) {
                     k += 2;
                 }
-                let upper = matches!(&self.toks[self.i + k - 1].t, T::Ident(x) if x.chars().next().is_some_and(|c| c.is_uppercase()));
-                if upper && self.is_at(k, "{") {
-                    let save = self.i;
-                    self.i += k;
-                    let yes = self.looks_like_struct();
-                    self.i = save;
-                    if yes {
-                        let t = self.path_ty()?;
-                        return self.struct_lit(t);
-                    }
+                if matches!(&self.at(k - 1).t, T::Ident(x) if upper(x)) && self.struct_ahead(k) {
+                    let t = self.path_ty()?;
+                    return self.struct_lit(t);
                 }
                 self.i += 1;
                 ExprK::Name(n)
@@ -1059,7 +1279,7 @@ impl Parser {
                 "Self" => {
                     self.i += 1;
                     let t = TypeExpr { kind: TyK::SelfTy, span: lo };
-                    if self.looks_like_struct() {
+                    if self.struct_ahead(0) {
                         return self.struct_lit(t);
                     }
                     ExprK::Type(t)
@@ -1100,24 +1320,37 @@ impl Parser {
                         _ => ExprK::List(v),
                     }
                 }
-                "{" => return self.block_expr(),
+                // `.x` == `self.x`
+                "." if !self.at(1).nl && matches!(self.at(1).t, T::Ident(_) | T::Int(_)) => {
+                    self.i += 1;
+                    let f = match &self.tok().t {
+                        T::Ident(n) => n.clone(),
+                        T::Int(n) => n.to_string().into(),
+                        _ => unreachable!(),
+                    };
+                    let f = Ident { name: f, span: self.span() };
+                    self.i += 1;
+                    ExprK::Field(Box::new(Expr { kind: ExprK::SelfVal, span: lo }), f)
+                }
+                "do" => {
+                    self.i += 1;
+                    return self.body_expr(":");
+                }
                 "unsafe" => {
                     self.i += 1;
-                    ExprK::Unsafe(self.block()?)
+                    ExprK::Unsafe(self.body(":")?)
                 }
                 "if" => {
                     self.i += 1;
-                    let pat = if self.eat("let") {
-                        let p = self.pat()?;
-                        self.expect("=")?;
-                        Some(p)
-                    } else {
-                        None
-                    };
-                    let c = Box::new(self.cond()?);
-                    let th = Box::new(self.block_expr()?);
-                    let el = if self.eat("else") {
-                        Some(Box::new(if self.is("if") { self.primary()? } else { self.block_expr()? }))
+                    let (pat, c) = self.head()?;
+                    let ne = std::mem::replace(&mut self.no_else, true);
+                    let th = self.body_expr(":");
+                    self.no_else = ne;
+                    let th = Box::new(th?);
+                    let t = self.tok();
+                    let mine = !t.nl || self.paren > 0 || (!ne && t.col >= self.indent);
+                    let el = if mine && self.eat("else") {
+                        Some(Box::new(if self.is("if") && !self.tok().nl { self.primary()? } else { self.body_expr("")? }))
                     } else {
                         None
                     };
@@ -1128,57 +1361,47 @@ impl Parser {
                 }
                 "while" => {
                     self.i += 1;
-                    if self.eat("let") {
-                        let p = self.pat()?;
-                        self.expect("=")?;
-                        let c = Box::new(self.cond()?);
-                        ExprK::WhileLet(p, c, Box::new(self.block_expr()?))
-                    } else {
-                        let c = Box::new(self.cond()?);
-                        ExprK::While(c, Box::new(self.block_expr()?))
+                    let (pat, c) = self.head()?;
+                    let b = Box::new(self.body_expr(":")?);
+                    match pat {
+                        Some(p) => ExprK::WhileLet(p, c, b),
+                        None => ExprK::While(c, b),
                     }
                 }
                 "loop" => {
                     self.i += 1;
-                    ExprK::Loop(Box::new(self.block_expr()?))
+                    ExprK::Loop(Box::new(self.body_expr(":")?))
                 }
                 "for" => {
                     self.i += 1;
                     let p = self.pat()?;
                     self.expect("in")?;
                     let it = Box::new(self.cond()?);
-                    ExprK::For(p, it, Box::new(self.block_expr()?))
+                    ExprK::For(p, it, Box::new(self.body_expr(":")?))
                 }
-                "match" => {
+                "when" => {
                     self.i += 1;
                     let s = Box::new(self.cond()?);
-                    let arms = self.braced(|p| {
-                        let pat = p.pat()?;
-                        let guard = if p.eat("if") { Some(p.expr()?) } else { None };
-                        p.expect("=>")?;
-                        Ok(Arm { pat, guard, body: p.expr()? })
-                    })?;
-                    ExprK::Match(s, arms)
-                }
-                "move" | "|" | "||" => {
-                    let mv = self.eat("move");
-                    let params = if self.eat("||") {
-                        vec![]
+                    let mut arms = vec![];
+                    if self.opens_block() {
+                        self.layout(true, &mut |p| {
+                            arms.push(p.arm()?);
+                            Ok(())
+                        });
                     } else {
-                        self.expect("|")?;
-                        self.list("|", |p| {
-                            let pt = p.pat_single()?;
-                            let t = if p.eat(":") { Some(p.ty()?) } else { None };
-                            Ok((pt, t))
-                        })?
-                    };
-                    let ret = if self.eat("->") { Some(self.ty()?) } else { None };
-                    let body = Box::new(self.expr()?);
-                    ExprK::Closure { mv, params, ret, body }
+                        self.expect(":")?;
+                        loop {
+                            arms.push(self.arm()?);
+                            if !self.eat(",") {
+                                break;
+                            }
+                        }
+                    }
+                    ExprK::Match(s, arms)
                 }
                 "return" | "break" => {
                     self.i += 1;
-                    let end = self.tok().nl || matches!(self.tok().t, T::Eof | T::Sym("}" | ")" | "," | ";" | "]"));
+                    let end = self.tok().nl || matches!(self.tok().t, T::Eof | T::Sym(")" | "," | "]" | "else"));
                     let v = if end { None } else { Some(Box::new(self.expr()?)) };
                     if s == "return" {
                         ExprK::Return(v)
@@ -1241,8 +1464,8 @@ impl Parser {
         let (mut out, mut cur, mut d) = (vec![], vec![], 0);
         for t in &self.toks[start..end] {
             match t.t {
-                T::Sym("(" | "[" | "{") => d += 1,
-                T::Sym(")" | "]" | "}") => d -= 1,
+                T::Sym("(" | "[") => d += 1,
+                T::Sym(")" | "]") => d -= 1,
                 T::Sym(",") if d == 0 => {
                     out.push(std::mem::take(&mut cur));
                     continue;
@@ -1270,6 +1493,24 @@ impl Parser {
             v.push(self.pat_single()?);
         }
         Ok(Pat { kind: PatK::Or(v), span: lo.to(self.prev()) })
+    }
+
+    /// Varyant alanlarının desenleri; en çok bir `..` içerebilir.
+    fn variant_pats(&mut self) -> R<Vec<Pat>> {
+        let mut rest = false;
+        self.list(")", |p| {
+            if !p.is("..") {
+                return p.pat();
+            }
+            let span = p.span();
+            if rest {
+                p.errors.push(Diag::error("E0002", span, "desende yalnızca bir '..' olabilir"));
+                return Err(());
+            }
+            rest = true;
+            p.i += 1;
+            Ok(Pat { kind: PatK::Rest, span })
+        })
     }
 
     fn pat_int(&mut self) -> Option<(i128, bool)> {
@@ -1346,28 +1587,32 @@ impl Parser {
                 }
                 T::Ident(_) => {
                     let mut path: Vec<Name> = vec![self.ident()?.name];
-                    while self.eat(".") {
+                    while self.is(".") && !self.tok().nl {
+                        self.i += 1;
                         path.push(self.ident()?.name);
                     }
-                    let upper = path.last().unwrap().chars().next().unwrap().is_uppercase();
-                    if self.eat("(") {
-                        PatK::Variant(path, Some(self.list(")", |p| p.pat())?))
-                    } else if upper && self.is("{") && !self.no_struct {
+                    let upper = upper(path.last().unwrap());
+                    if upper && self.is("(") && !self.tok().nl && self.ident_at(1) && self.is_at(2, ":") {
+                        self.i += 1;
                         let mut rest = false;
-                        let fs = self.braced(|p| {
+                        let fs = self.list(")", |p| {
                             if p.eat("..") {
                                 rest = true;
                                 return Ok(None);
                             }
                             let n = p.ident()?;
-                            let q = if p.eat(":") {
-                                p.pat()?
-                            } else {
+                            p.expect(":")?;
+                            let q = if p.is(",") || p.is(")") {
                                 Pat { kind: PatK::Bind(n.name.clone(), false), span: n.span }
+                            } else {
+                                p.pat()?
                             };
                             Ok(Some((n, q)))
                         })?;
                         PatK::Struct(path, fs.into_iter().flatten().collect(), rest)
+                    } else if self.is("(") && !self.tok().nl {
+                        self.i += 1;
+                        PatK::Variant(path, Some(self.variant_pats()?))
                     } else if upper || path.len() > 1 {
                         PatK::Variant(path, None)
                     } else {
@@ -1385,7 +1630,7 @@ impl Parser {
 }
 
 /// Makro çağrısını token düzeyinde açar: parametreler yerine argüman tokenları
-/// konur, gövdede `let`/`var`/`for`/`|x|` ile tanımlanan isimler hijyen için yeniden adlandırılır.
+/// konur, gövdede `x :=`, `var x`, `for x`, `x =>` ile tanımlanan isimler hijyen için yeniden adlandırılır.
 pub fn expand_macro(m: &MacroDecl, args: &[Vec<Token>], n: usize, call: Span) -> Result<Expr, Vec<Diag>> {
     let fixed = m.params.len() - m.variadic as usize;
     if args.len() < fixed || (!m.variadic && args.len() > fixed) {
@@ -1396,30 +1641,63 @@ pub fn expand_macro(m: &MacroDecl, args: &[Vec<Token>], n: usize, call: Span) ->
         )]);
     }
     let mut renames: Vec<Name> = vec![];
-    for (i, w) in m.body.windows(2).enumerate() {
-        if let (T::Sym(k @ ("let" | "var" | "for" | "|")), T::Ident(x)) = (&w[0].t, &w[1].t) {
-            // `a | b` bit işlemini kapanış parametresiyle karıştırma.
-            if *k == "|" && !matches!(m.body.get(i + 2).map(|t| &t.t), Some(T::Sym("|" | "," | ":"))) {
-                continue;
+    let mut define = |t: &Token| match &t.t {
+        T::Ident(x) if !m.params.contains(x) && !renames.contains(x) => renames.push(x.clone()),
+        _ => {}
+    };
+    for (i, t) in m.body.iter().enumerate() {
+        match t.t {
+            T::Sym("var" | "for") => m.body.get(i + 1).into_iter().for_each(&mut define),
+            T::Sym(":=" | "=>") if i > 0 => {
+                // `x`, `(a, b)` ya da `Some(x)`: soldaki desenin adları.
+                let (mut j, mut d) = (i, 0);
+                while j > 0 {
+                    j -= 1;
+                    match m.body[j].t {
+                        T::Sym(")") => d += 1,
+                        T::Sym("(") => d -= 1,
+                        T::Ident(ref x) if !upper(x) => define(&m.body[j]),
+                        _ => {}
+                    }
+                    if d <= 0 {
+                        break;
+                    }
+                }
             }
-            if !m.params.contains(x) && !renames.contains(x) {
-                renames.push(x.clone());
-            }
+            _ => {}
         }
     }
-    let sym = |s: &'static str, span| Token { t: T::Sym(s), span, nl: false };
+    let sym = |s: &'static str, span| Token { t: T::Sym(s), span, nl: false, col: 1 };
     let mut out = vec![];
     subst(&m.body, m, args, fixed, &renames, n, &sym, &mut out);
-    out.push(Token { t: T::Eof, span: call, nl: true });
+    out.push(Token { t: T::Eof, span: call, nl: true, col: 0 });
     let mut p = Parser::new(out);
-    let r = p.block();
-    if r.is_ok() && !p.at_eof() {
+    let b = p.block();
+    if !p.at_eof() {
         p.expected("makro gövdesinin sonu");
     }
-    match r {
-        Ok(b) if p.errors.is_empty() => Ok(Expr { span: call, kind: ExprK::Block(b) }),
-        _ => Err(p.errors.into_iter().map(|d| d.label(call, "bu makro çağrısında")).collect()),
+    match p.errors.is_empty() {
+        true => Ok(Expr { span: call, kind: ExprK::Block(b) }),
+        false => Err(p.errors.into_iter().map(|d| d.label(call, "bu makro çağrısında")).collect()),
     }
+}
+
+/// Argümanı, makro satırından daha içeride sayılacak biçimde yerleştirir.
+fn paste(a: &[Token], col: u32, out: &mut Vec<Token>) {
+    out.extend(a.iter().map(|t| Token { col: t.col + col, ..t.clone() }));
+}
+
+/// Eski sözdiziminden kalan sözcükler için öneri.
+fn old_word(w: &str) -> Option<&'static str> {
+    Some(match w {
+        "fn" => "fonksiyon anahtar kelimesiz yazılır: `topla(a, b: Int) -> Int = a + b`",
+        "let" => "değişken `x := değer` ile tanımlanır",
+        "struct" | "enum" => "tipler `type Ad` ile tanımlanır",
+        "impl" => "trait uygulaması `Tip: Trait`, metotlar `type` gövdesine yazılır",
+        "match" => "`match` yerine `when` yazın",
+        "mut" => "`&mut x` yerine `~x` yazın",
+        _ => return None,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1436,13 +1714,13 @@ fn subst(
                             if j > 0 {
                                 out.push(sym(",", t.span));
                             }
-                            out.extend(a.iter().cloned());
+                            paste(a, t.col, out);
                         }
                     } else {
                         let mut open = sym("(", t.span);
-                        open.nl = t.nl;
+                        (open.nl, open.col) = (t.nl, t.col);
                         out.push(open);
-                        out.extend(args[k].iter().cloned());
+                        paste(&args[k], t.col, out);
                         out.push(sym(")", t.span));
                     }
                 } else if renames.contains(x) {

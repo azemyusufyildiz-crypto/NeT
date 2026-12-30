@@ -25,7 +25,7 @@ Err(geçersiz tarih: 2023-13-1)
 Ok(["bir", "iki", "üç"])
 Err(yok/yok: bulunamadı)
 Some("gz")
-Ok(Output { code: 0, stdout: "a b c\n", stderr: "" })
+Ok(Output(code: 0, stdout: "a b c\n", stderr: ""))
 [42, 2, 9, 93, 76]
 6 1.0 Some(2432902008176640000) None
 200 {"x-y": "z"} selam GET /yol HTTP/1.0
@@ -44,5 +44,5 @@ None
 Err(bilerek)
 --- stderr
 panik: indeks sınır dışında: 3 (uzunluk 1)
-  --> tests/pass/std.nt:70:11
+  --> tests/pass/std.nt:74:11
 --- çıkış 101

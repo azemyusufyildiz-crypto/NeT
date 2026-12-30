@@ -15,7 +15,7 @@ Kullanım: net <komut> [seçenekler]
   new <ad> [--lib]          yeni paket oluşturur
   run [dosya] [-- args]     derler ve çalıştırır
   build [dosya] [-o çıktı]  çalıştırılabilir dosya üretir (--wasm: WebAssembly)
-  check [dosya]             yalnızca denetler
+  check [--kopyalar] [dosya] yalnızca denetler; derleyicinin eklediği kopyaları listeler
   test [dosya] [süzgeç]     test bloklarını çalıştırır
   fmt [--check] [yollar]    kodu biçimlendirir
   add <ad> --path <yol> | --git <adres> [--rev <sürüm>]
@@ -63,7 +63,7 @@ fn parse_args(a: &[String]) -> Result<Args, String> {
                 break;
             }
             "--release" => r.release = true,
-            "--lib" | "--check" | "--std" | "--wasm" => drop(r.flags.insert(x.clone(), String::new())),
+            "--lib" | "--check" | "--std" | "--wasm" | "--kopyalar" => drop(r.flags.insert(x.clone(), String::new())),
             "-o" | "--path" | "--git" | "--rev" => {
                 let v = it.next().ok_or(format!("'{x}' bir değer bekliyor"))?;
                 r.flags.insert(x.clone(), v.clone());
@@ -88,7 +88,15 @@ fn run(args: Vec<String>) -> Result<u8, String> {
         "new" => return new(&a),
         "fmt" => return fmt(&a),
         "add" | "remove" | "update" => return deps(cmd, &a),
-        "check" => return Ok(target(a.pos.first())?.check().is_none() as u8),
+        "check" => {
+            let Some((p, _)) = target(a.pos.first())?.check() else { return Ok(1) };
+            if a.flags.contains_key("--kopyalar") {
+                for (s, t) in &p.copies {
+                    println!("{}: {t} kopyalanıyor", p.sm.loc(*s));
+                }
+                println!("{} kopya", p.copies.len());
+            }
+        }
         "ir" | "build" | "run" => {
             let t = target(a.pos.first())?;
             let Some((mut p, m)) = t.check() else { return Ok(1) };
@@ -116,7 +124,7 @@ fn run(args: Vec<String>) -> Result<u8, String> {
         "doc" => {
             if a.flags.contains_key("--std") {
                 let f = PathBuf::from("std.nt");
-                let (p, _) = analyze(&f, vec![Default::default()], HashMap::from([(f.clone(), "fn main() {}".into())]), false);
+                let (p, _) = analyze(&f, vec![Default::default()], HashMap::from([(f.clone(), "main() = ()\n".into())]), false);
                 for (i, m) in p.modules.iter().enumerate().filter(|m| m.1.is_std) {
                     let t = if i == 0 { "Prelude (her zaman görünür)".into() } else { format!("Modül `{}`", m.path) };
                     println!("{}", net::doc::module(&p, i, &t));
@@ -188,7 +196,7 @@ impl Target {
             Some(o) => o.into(),
             None => self.out_dir.join(if a.release { "release" } else { "debug" }).join(if a.flags.contains_key("--wasm") { format!("{name}.wasm") } else { name }),
         };
-        Options { release: a.release, wasm: a.flags.contains_key("--wasm"), out, emit_ir: false, mode: Mode::Program, link: self.link.clone() }
+        Options { release: a.release, wasm: a.flags.contains_key("--wasm"), out, emit_ir: false, mode: Mode::Program, link: self.link.clone(), cache: !a.flags.contains_key("-o") }
     }
 }
 
@@ -257,9 +265,9 @@ fn new(a: &Args) -> Result<u8, String> {
     w(pkg::MANIFEST, format!("[package]\nname = \"{n}\"\nversion = \"0.1.0\"\n\n[dependencies]\n"))?;
     w(".gitignore", "build/\n".into())?;
     if a.flags.contains_key("--lib") {
-        w("src/lib.nt", "/// İki sayıyı toplar.\npub fn add(a: Int, b: Int) -> Int { a + b }\n\ntest \"toplama\" {\n    assert_eq(add(2, 3), 5)\n}\n".into())?;
+        w("src/lib.nt", "/// İki sayıyı toplar.\npub add(a, b: Int) -> Int = a + b\n\ntest \"toplama\": assert_eq(add(2, 3), 5)\n".into())?;
     } else {
-        w("src/main.nt", "fn main() {\n    let name = \"Dünya\"\n    print(\"Merhaba, {name}!\")\n}\n".into())?;
+        w("src/main.nt", "main()\n    name := \"Dünya\"\n    print(\"Merhaba, {name}!\")\n".into())?;
     }
     println!("'{n}' paketi oluşturuldu");
     Ok(0)
@@ -301,6 +309,23 @@ fn deps(cmd: &str, a: &Args) -> Result<u8, String> {
     Ok(0)
 }
 
+/// `f(x)` çağrısı `x`i değiştiriyorsa `f(~x)` yapar. Sonuç derlenmiyorsa metne dokunmaz.
+fn show_mut(f: &Path, t: &str) -> String {
+    let Ok(pk) = pkg::packages_for(f) else { return t.into() };
+    let run = |t: &str| analyze(f, pk.clone(), HashMap::from([(f.to_path_buf(), t.to_string())]), false);
+    let (p, _) = run(t);
+    if p.auto_mut.is_empty() || p.has_errors() {
+        return t.into();
+    }
+    let name = f.display().to_string();
+    let mut at: Vec<usize> = p.auto_mut.iter().filter(|s| p.sm.files[s.file as usize].path == name).map(|s| s.lo as usize).collect();
+    at.sort();
+    at.dedup();
+    let mut o = t.to_string();
+    at.iter().rev().for_each(|i| o.insert(*i, '~'));
+    if run(&o).0.has_errors() { t.into() } else { o }
+}
+
 fn fmt(a: &Args) -> Result<u8, String> {
     let mut files = vec![];
     let roots: Vec<PathBuf> = if a.pos.is_empty() { vec![".".into()] } else { a.pos.iter().map(PathBuf::from).collect() };
@@ -328,7 +353,7 @@ fn fmt(a: &Args) -> Result<u8, String> {
     let (mut changed, mut bad) = (0, 0);
     for f in files {
         let t = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-        match net::fmt::format(&t) {
+        match net::fmt::format(&show_mut(&f, &t)) {
             Ok(o) if o != t => {
                 changed += 1;
                 println!("{} {}", if check { "biçimsiz:" } else { "biçimlendi:" }, f.display());

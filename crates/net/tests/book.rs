@@ -47,8 +47,8 @@ fn run(c: &Case, i: usize, root: &std::path::Path) -> Result<(), String> {
     let d = root.join("build/test/book").join(i.to_string());
     std::fs::create_dir_all(&d).unwrap();
     let mut src = c.src.clone();
-    if !src.contains("fn main()") {
-        src += "\nfn main() {}\n";
+    if !src.contains("main()") {
+        src += "\nmain() = ()\n";
     }
     std::fs::write(d.join("ornek.nt"), src).unwrap();
     let cmd = if matches!(c.want, Ok(Some(_))) { "run" } else { "check" };
