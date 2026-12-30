@@ -154,12 +154,14 @@ pub fn build(p: &mut Program, m: &Mirs, o: &Options) -> Result<(), String> {
     let rt = if o.emit_ir { PathBuf::new() } else { runtime_lib()? };
     let cc = std::env::var("NET_CC").unwrap_or_else(|_| "clang".into());
     let san = std::env::var_os("NET_SANITIZE").is_some();
+    // Küçük parçaları `net_rt/src/ayir.rs` ayırır; NET_ALLOC=system bunu kapatır.
+    let wrap = !san && std::env::var_os("NET_ALLOC").is_none_or(|v| v != "system");
     // Üretilen kod ve seçenekler son derlemeyle aynıysa dosya olduğu gibi kullanılır.
     let stamp = |f: &Path| std::fs::metadata(f).ok().map(|m| (m.len(), m.modified().ok()));
     let mark = o.out.with_extension("iz");
     let key = |out: &Path| {
         let mut h = std::hash::DefaultHasher::new();
-        (env!("CARGO_PKG_VERSION"), &ir, o.release, &o.link, &cc, san, &rt, stamp(&rt), stamp(out)).hash(&mut h);
+        (env!("CARGO_PKG_VERSION"), &ir, o.release, &o.link, &cc, san, wrap, &rt, stamp(&rt), stamp(out)).hash(&mut h);
         format!("{:016x}", h.finish())
     };
     if o.cache && !o.emit_ir && o.out.exists() && std::fs::read_to_string(&mark).is_ok_and(|k| k == key(&o.out)) {
@@ -173,6 +175,9 @@ pub fn build(p: &mut Program, m: &Mirs, o: &Options) -> Result<(), String> {
     let mut c = Command::new(&cc);
     c.arg(if o.release { "-O2" } else { "-O0" }).arg("-Wno-override-module").arg(&ll).arg(&rt).arg("-o").arg(&o.out);
     c.args(["-lm", "-ldl", "-Wl,--gc-sections"]);
+    if wrap {
+        c.arg("-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free");
+    }
     if san {
         c.arg("-fsanitize=address");
     } else if o.release {

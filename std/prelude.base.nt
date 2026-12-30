@@ -44,7 +44,7 @@ extern y_char_upper(c: Char) -> Char
 extern y_char_lower(c: Char) -> Char
 extern y_char_class(c: Char) -> Int
 extern y_utf8_valid(p: *Byte, n: Int) -> Int
-extern y_entropy() -> Int
+extern y_seed() -> Int
 
 /// Elemanlar için bellek ayırır; bellek biterse panikler.
 @track
@@ -469,9 +469,13 @@ String: Hash
                 w: *U64 = ptr_cast(ptr_offset(.ptr, i))
                 h = hash_mix(h, ptr_read(w))
                 i += 8
-            while i < .len
-                h = hash_mix(h, *ptr_offset(.ptr, i) as U64)
-                i += 1
+            // Kalan 1-7 bayt tek sözcükte toplanır; uzunluk zaten karışımdadır.
+            if i < .len
+                var w: U64 = 0
+                while i < .len
+                    w = w << 8 | *ptr_offset(.ptr, i) as U64
+                    i += 1
+                h = hash_mix(h, w)
         h
 String: Default
     default() -> Self = ""
@@ -1576,21 +1580,22 @@ RangeRev: Iterator[Int]
 // ================================================================ Map ve Set
 
 type MapEntry[K, V](hash: U64, key: K, value: V)
+/// Açık adresli dizin: -1 boş, -2 silinmiş, yoksa (özetin 31 biti << 32 | `entries` konumu).
+/// Özet bitleri, uymayan girdilere hiç bakmadan geçmeyi sağlar. `used`: -1 olmayan yuva sayısı.
+type MapIndex(table: List[Int], used: Int): Clone
 
 /// Karma tablo. Yineleme sırası eklenme sırasıdır (silme sırayı bozabilir).
 pub type Map[K, V]
     entries: List[MapEntry[K, V]]
-    /// Açık adresli dizin: -1 boş, -2 silinmiş, yoksa (özetin 31 biti << 32 | `entries` konumu).
-    /// Özet bitleri, uymayan girdilere hiç bakmadan geçmeyi sağlar.
-    table: List[Int]
-    used: Int
+    /// 8 girdiye kadar yoktur: aramak özetleri sırayla karşılaştırmaktır.
+    index: Option[Box[MapIndex]]
     seed: U64
 [K: Clone, V: Clone] Map[K, V]: Clone
     clone(self) -> Self
         var e = List.with_capacity(.entries.len)
         for x in .entries
             e.push(MapEntry(hash: x.hash, key: x.key.clone(), value: x.value.clone()))
-        Map(entries: e, table: .table.clone(), used: .used, seed: .seed)
+        Map(entries: e, index: .index.clone(), seed: .seed)
 [K: Show, V: Show] Map[K, V]: Show
     show(self, out: ~String)
         out.push("\{")
@@ -1616,7 +1621,7 @@ pub type Map[K, V]
     index_mut(~self, key: &K) -> ~V from self = when .get_mut(key): Some(v) -> v, None -> panic("\u{1}anahtar haritada yok")
 [K, V] Map[K, V]
     /// Tohum rastgeledir: dışarıdan gelen anahtarlarla bilerek çakışma üretmek zorlaşır.
-    pub new() -> Map[K, V] = Map(entries: List.new(), table: List.new(), used: 0, seed: map_seed())
+    pub new() -> Map[K, V] = Map(entries: List.new(), index: None, seed: map_seed())
     pub len(self) -> Int = .entries.len
     pub is_empty(self) -> Bool = .entries.len == 0
     pub iter(self) -> MapIterator[K, V] = MapIterator(it: .entries.iter())
@@ -1626,83 +1631,98 @@ pub type Map[K, V]
     pub values(self) -> MapValues[K, V] = MapValues(it: .entries.iter())
     pub clear(~self)
         .entries.clear()
-        .table.clear()
-        .used = 0
+        .index = None
 /// Özetin üst 31 biti, tablo girdisinin üst yarısında.
 map_tag(h: U64) -> Int = (h >> 33) as Int << 32
-map_seed() -> U64 = (unsafe: y_entropy()) as U64
+MapIndex
+    /// Özeti `h` olan `entries[e]`yi gösteren yuva.
+    slot(self, h: U64, e: Int) -> Int
+        mask := .table.len - 1
+        var i = h as Int & mask
+        while .table[i] != map_tag(h) | e: i = i + 1 & mask
+        i
+map_seed() -> U64 = (unsafe: y_seed()) as U64
 
 [K: Hash + Eq, V] Map[K, V]
     hash_of(self, key: &K) -> U64 = hash_mix(.seed, key.hash())
-    /// Tablodaki yuva; yoksa None.
-    slot(self, key: &K, h: U64) -> Int?
-        size := .table.len
-        if size == 0: return None
-        tag := map_tag(h)
-        var i = h as Int & size - 1
-        // i her zaman maskelidir ve girdi konumları tabloyla birlikte güncellenir; sınır denetimi gereksiz.
+    /// Girdinin `entries` içindeki konumu; yoksa -1.
+    find(self, key: &K, h: U64) -> Int
+        // Konumlar her zaman geçerlidir ve i maskelidir; sınır denetimi gereksiz.
         unsafe
+            Some(x) := &.index else
+                for k in 0..self.entries.len
+                    e := &*ptr_offset(.entries.ptr, k)
+                    if e.hash == h and e.key.eq(key): return k
+                return -1
+            t := x.table.ptr
+            mask := x.table.len - 1
+            tag := map_tag(h)
+            var i = h as Int & mask
             loop
-                e := *ptr_offset(.table.ptr, i)
-                if e == -1: return None
-                if e & -4294967296 == tag and (*ptr_offset(.entries.ptr, e & 0xFFFFFFFF)).key.eq(key)
-                    return Some(i)
-                i = i + 1 & size - 1
+                e := *ptr_offset(t, i)
+                if e == -1: return -1
+                k := e & 0xFFFFFFFF
+                if e & -4294967296 == tag and (*ptr_offset(.entries.ptr, k)).key.eq(key): return k
+                i = i + 1 & mask
     rebuild(~self)
         n := .entries.len
         if n >= 2147483647: panic("\u{1}harita çok büyük")
         var size = 8
         while size < (n + 1) * 2: size *= 2
-        .table = List.filled(-1, size)
-        .used = n
+        var t = List.filled(-1, size)
         for k in 0..n
             h := .entries[k].hash
             var i = h as Int & size - 1
-            while .table[i] != -1: i = i + 1 & size - 1
-            .table[i] = map_tag(h) | k
+            while t[i] != -1: i = i + 1 & size - 1
+            t[i] = map_tag(h) | k
+        .index = Some(Box.new(MapIndex(table: t, used: n)))
     /// Ekler ya da günceller; önceki değeri döndürür.
     pub insert(~self, key: K, value: V) -> V?
         h := .hash_of(&key)
-        if Some(s) := .slot(&key, h)
-            e := .table[s] & 0xFFFFFFFF
-            return Some(replace(~.entries[e].value, value))
-        // Doluluk en çok 3/4.
-        if (.used + 1) * 4 > .table.len * 3: .rebuild()
-        mask := .table.len - 1
-        var i = h as Int & mask
-        while .table[i] >= 0: i = i + 1 & mask
-        if .table[i] == -1: .used += 1
-        .table[i] = map_tag(h) | .entries.len
-        .entries.push(MapEntry(hash: h, key:, value:))
+        e := .find(&key, h)
+        if e >= 0: return Some(replace(~.entries[e].value, value))
+        .add(h, key, value)
         None
-    pub get(self, key: &K) -> Option[&V] from self = when .slot(key, .hash_of(key)): Some(s) -> Some(&.entries[.table[s] & 0xFFFFFFFF].value), None -> None
-    pub get_mut(~self, key: &K) -> Option[~V] from self = when .slot(key, .hash_of(key))
-        Some(s) ->
-            e := .table[s] & 0xFFFFFFFF
-            Some(~.entries[e].value)
-        None -> None
-    pub contains(self, key: &K) -> Bool = .slot(key, .hash_of(key)).is_some()
-    pub remove(~self, key: &K) -> V?
-        s := .slot(key, .hash_of(key))?
-        e := .table[s] & 0xFFFFFFFF
-        .table[s] = -2
-        last := .entries.len - 1
-        if e != last
-            // Sondaki girdi e'ye taşınacak: tablodaki konumunu düzelt.
-            mask := .table.len - 1
-            h := .entries[last].hash
+    /// Haritada olmadığı bilinen anahtarı ekler.
+    add(~self, h: U64, key: K, value: V)
+        n := .entries.len
+        // Doluluk en çok 3/4.
+        full := when &.index: Some(x) -> (x.used + 1) * 4 > x.table.len * 3, None -> n >= 8
+        if full: .rebuild()
+        if Some(x) := ~.index
+            mask := x.table.len - 1
             var i = h as Int & mask
-            while .table[i] != map_tag(h) | last: i = i + 1 & mask
-            .table[i] = map_tag(h) | e
+            while x.table[i] >= 0: i = i + 1 & mask
+            if x.table[i] == -1: x.used += 1
+            x.table[i] = map_tag(h) | n
+        .entries.push(MapEntry(hash: h, key:, value:))
+    pub get(self, key: &K) -> Option[&V] from self
+        e := .find(key, .hash_of(key))
+        if e < 0: None else Some(&.entries[e].value)
+    pub get_mut(~self, key: &K) -> Option[~V] from self
+        e := .find(key, .hash_of(key))
+        if e < 0: None else Some(~.entries[e].value)
+    pub contains(self, key: &K) -> Bool = .find(key, .hash_of(key)) >= 0
+    pub remove(~self, key: &K) -> V?
+        e := .find(key, .hash_of(key))
+        if e < 0: return None
+        if Some(x) := ~.index
+            last := .entries.len - 1
+            s := x.slot(.entries[e].hash, e)
+            x.table[s] = -2
+            // Sondaki girdi e'ye taşınacak: tablodaki konumunu düzelt.
+            if e != last
+                h := .entries[last].hash
+                s := x.slot(h, last)
+                x.table[s] = map_tag(h) | e
         Some(.entries.swap_remove(e).value)
     /// Anahtar yoksa `f()` ekler; değere değiştirilebilir erişim verir.
     pub get_or_insert[F: FnOnce() -> V](~self, key: K, f: F) -> ~V from self
         h := .hash_of(&key)
-        e := when .slot(&key, h)
-            Some(s) -> .table[s] & 0xFFFFFFFF
-            None ->
-                .insert(key, f())
-                .entries.len - 1
+        var e = .find(&key, h)
+        if e < 0
+            .add(h, key, f())
+            e = .entries.len - 1
         ~.entries[e].value
 pub type MapIterator[K, V](it: ListIter[MapEntry[K, V]])
 [K, V] MapIterator[K, V]: Iterator[(&K, &V)]

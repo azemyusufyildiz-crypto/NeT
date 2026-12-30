@@ -57,6 +57,8 @@ NeT sürümünün komutları `check`, `ir` ve `build`dir. Paket bağımlılıkla
 
 `std/prelude.nt` üretilen bir dosyadır: elle yazılan kısım `prelude.base.nt`, sayı tiplerinin tekrarlı uygulamaları `prelude.py` ile eklenir.
 
+**Küçük parçalar için kendi ayırıcımız.** JSON okurken sürenin %78'i sistemin `malloc`/`free`sinde geçiyordu. `net_rt/src/ayir.rs`, 1024 bayta kadar istekleri iş parçacığına özel boş listelerden karşılar. Program `-Wl,--wrap=malloc,...` ile bağlanır: üretilen IR `malloc` çağırmayı sürdürür, böylece LLVM'in ayırma bilgisi, WebAssembly arka ucu ve AddressSanitizer derlemesi etkilenmez. Bedeli: küçük parçaların belleği işletim sistemine dönmez ve sistem ayırıcısının sertleştirme denetimleri (çift bırakmayı yakalama gibi) `unsafe` kodda kaybolur; bu tür hatalar için `NET_SANITIZE=1` kullanın.
+
 **Tek metin tipi.** `String`/`&str` ayrımı yeni başlayanların en sık takıldığı yerdir. Sabitler `cap = 0` ile statik belleği gösterir ve ayırma yapmaz. Bedeli: `slice` kopyalar.
 
 **Ödünç veren çağrı fonksiyonun bir eşine gider.** `f(x)` çağrısında `x` sonra da kullanılıyorsa ve `f` onu yalnızca okuyorsa çağrı, o parametreyi yok etmeyen bir eşe (`Lends`) yönlenir. Hangi parametrenin yalnızca okunduğu bütün fonksiyonlar üzerinde sabit noktayla bulunur. `own` denetleyiciden önce çalışır ve ondan bağımsızdır: ürettiği ödünç ve kopyalar yine `borrowck`tan geçer, bu yüzden buradaki bir yanlışlık çoğunlukla derleme hatasıdır.

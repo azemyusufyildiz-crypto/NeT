@@ -1,0 +1,47 @@
+use std.random.Random
+
+/// Haritayı aynı işlemleri yapan düz bir listeyle karşılaştırır. `cesit` küçükse harita
+/// tablosuz (8 girdiye kadar) ve tablolu hal arasında gidip gelir.
+dene(tohum, cesit, tur: Int)
+    var r = Random.seeded(tohum)
+    var m: Map[String, Int] = Map.new()
+    var l: List[(String, Int)] = []
+    for i in 0..tur
+        k := "anahtar{r.int(0, cesit)}"
+        yer := l.iter().position(x => x.0 == k)
+        when r.int(0, 10)
+            0 | 1 | 2 | 3 ->
+                eski := m.insert(k.clone(), i)
+                when yer
+                    Some(y) ->
+                        assert_eq(eski, Some(l[y].1))
+                        l[y].1 = i
+                    None ->
+                        assert(eski.is_none())
+                        l.push((k, i))
+            4 | 5 | 6 ->
+                eski := m.remove(&k)
+                when yer: Some(y) -> assert_eq(eski, Some(l.swap_remove(y).1)), None -> assert(eski.is_none())
+            7 ->
+                *m.get_or_insert(k.clone(), () => 0) += 1
+                when yer: Some(y) -> l[y].1 += 1, None -> l.push((k, 1))
+            8 -> assert_eq(m.get(&k).map(v => *v), yer.map(y => l[y].1))
+            _ ->
+                if r.int(0, 300) == 0
+                    m.clear()
+                    l.clear()
+                assert_eq(m.contains(&k), l.iter().any(x => x.0 == k))
+        assert_eq(m.len(), l.len())
+    // Sıra da aynıdır; kopya eşittir ve bağımsızdır.
+    assert(m.iter().map(((k, v)) => (k.clone(), *v)).collect() == l)
+    var k2 = m.clone()
+    assert(k2 == m)
+    k2.insert("yeni", 1)
+    assert(k2 != m and not m.contains("yeni"))
+
+main()
+    for t in 0..20
+        dene(t, 9, 2000)
+        dene(t, 14, 2000)
+        dene(t, 200, 2000)
+    print("tamam")

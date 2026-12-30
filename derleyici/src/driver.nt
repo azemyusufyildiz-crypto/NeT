@@ -98,6 +98,7 @@ pub build(p: &Program, m: &Mirs, o: &Options) -> ()!
     fs.write(&ll, &ir)?
     cc := os.env("NET_CC").unwrap_or("clang")
     var a: List[String] = [if o.release: "-O2" else "-O0", "-Wno-override-module", ll.clone(), runtime_lib()?, "-o", o.out.clone(), "-lm", "-ldl", "-Wl,--gc-sections"]
+    if os.env("NET_ALLOC") != Some("system"): a.push("-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
     if o.release: a.push("-Wl,-s")
     if os.name() != "android": a.push("-lpthread")
     r := os.run(&cc, &a)?

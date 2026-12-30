@@ -6,6 +6,8 @@
 #![allow(clippy::missing_safety_doc)]
 #[path = "../../net/src/dil.rs"]
 mod dil;
+#[cfg(target_pointer_width = "64")]
+mod ayir;
 mod tls;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_void, CStr};
@@ -395,6 +397,18 @@ pub extern "C" fn y_entropy() -> i64 {
     std::collections::hash_map::RandomState::new().build_hasher().finish() as i64
 }
 
+/// Karma tablo tohumu. İş parçacığı başına bir kez `y_entropy` okunur, sonrası SplitMix64 ile
+/// türetilir. Gizli sayı üretmek için değildir.
+#[no_mangle]
+pub extern "C" fn y_seed() -> i64 {
+    thread_local!(static S: std::cell::Cell<u64> = std::cell::Cell::new(y_entropy() as u64));
+    let n = S.get().wrapping_add(0x9E37_79B9_7F4A_7C15);
+    S.set(n);
+    let z = (n ^ (n >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (z ^ (z >> 31)) as i64
+}
+
 // ---------------------------------------------------------------- iş parçacıkları
 
 #[repr(C)]
@@ -436,7 +450,9 @@ pub unsafe extern "C" fn y_thread_detach(h: *mut u8) {
 }
 #[no_mangle]
 pub extern "C" fn y_cpu_count() -> i64 {
-    std::thread::available_parallelism().map_or(1, |n| n.get() as i64)
+    // Sorgu sistem dosyalarını okur (~0,1 ms); sonuç program boyunca saklanır.
+    static N: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get() as i64))
 }
 
 /// Kilit: `lock`/`unlock` ayrı çağrılar olduğundan bayrak + koşul değişkeniyle kurulur.

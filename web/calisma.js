@@ -144,6 +144,7 @@ async function netCalistir(modul, { yaz, girdi = "", klasorler = [], cevir = s =
     y_utf8_valid: (p, n) => { try { new TextDecoder("utf-8", { fatal: true }).decode(oku(p, n)); return 1n; } catch { return 0n; } },
     y_now_ms: () => BigInt(Date.now() + Math.floor(ileri / 1e6)), y_mono_ns: simdi,
     y_sleep_ms: ms => { if (ms > 0n) ileri += N(ms) * 1e6; },
+    y_seed: () => crypto.getRandomValues(new BigInt64Array(1))[0],
     y_entropy: () => crypto.getRandomValues(new BigInt64Array(1))[0],
     y_cpu_count: () => 1n,
     y_thread_spawn: p => { kosDyn(p); return 1n; }, y_thread_join() {}, y_thread_detach() {},

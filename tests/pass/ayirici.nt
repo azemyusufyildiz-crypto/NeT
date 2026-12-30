@@ -1,0 +1,43 @@
+use std.random.Random
+use std.thread
+
+/// Rastgele boylarda parçalar ayırır, büyütür, bırakır; içerikleri her adımda doğrular.
+zorla(tohum, tur: Int) -> Int
+    var r = Random.seeded(tohum)
+    var l: List[List[Int]] = []
+    var toplam = 0
+    for _ in 0..tur
+        when r.int(0, 4)
+            0 | 1 ->
+                n := r.int(0, 160)
+                l.push(List.filled(tohum * 1000 + n, n))
+            2 if l.len() > 0 ->
+                i := r.int(0, l.len())
+                x := if l[i].is_empty(): tohum * 1000 else l[i][0]
+                l[i].push(x)
+            _ if l.len() > 0 ->
+                i := r.int(0, l.len())
+                p := l.swap_remove(i)
+                for x in &p: assert(*x == p[0] and *x / 1000 == tohum)
+                toplam += p.len()
+            _ -> ()
+    for p in &l: for x in p: assert(*x == p[0] and *x / 1000 == tohum)
+    toplam
+
+main()
+    tek := (1..=6).map(t => zorla(t, 20000)).collect()
+    hs := (1..=6).map(t => thread.spawn(move () => zorla(t, 20000))).collect()
+    cok := hs.into_iter().map(h => h.join()).collect()
+    print(tek == cok)
+    // Bir iş parçacığında ayrılan öbürlerinde bırakılır.
+    for t in 0..8
+        l := thread.spawn(move () => (0..5000).map(i => "{t}-{i}").collect()).join()
+        assert_eq(l.len(), 5000)
+        assert_eq(&l[4999], "{t}-4999")
+    // Sınıf sınırları: 1024 bayt ve komşuları.
+    for n in [1, 15, 16, 17, 1007, 1008, 1023, 1024, 1025, 5000]
+        var s = ""
+        for i in 0..n: s.push_char(Char.from(97 + i % 26).unwrap())
+        assert_eq(s.len(), n)
+        assert_eq(s.slice(n - 1, n), "{Char.from(97 + (n - 1) % 26).unwrap()}")
+    print("tamam")

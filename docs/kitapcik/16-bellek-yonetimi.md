@@ -7,6 +7,13 @@
 
 `free` çağırmazsınız ve çöp toplayıcı yoktur. Değer, sahibi kapsamdan çıkınca hemen bırakılır.
 
+1024 bayta kadar olan parçaları NeT'in kendi ayırıcısı verir; bu, küçük nesnelerle dolu programları belirgin hızlandırır. Bilmeniz gereken iki şey:
+
+- Bırakılan küçük parçalar program içinde yeniden kullanılır ama işletim sistemine geri verilmez. Programın bellek kullanımı en yoğun andaki düzeyde kalabilir.
+- NeT'in ayırdığı belleği bir C kütüphanesi `free` ile bırakamaz; NeT'e geri verip orada bırakın. C'nin ayırdığını NeT'in bırakması sorun değildir.
+
+Sistemin ayırıcısını kullanmak için programı `NET_ALLOC=system` ortam değişkeniyle derleyin.
+
 ## Drop: kapsam sonunda iş yapmak
 
 ```net

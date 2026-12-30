@@ -3,6 +3,7 @@ extern y_thread_spawn(f: *Fn()) -> *Byte
 extern y_thread_join(h: *Byte)
 extern y_thread_detach(h: *Byte)
 extern y_cpu_count() -> Int
+extern y_mono_ns() -> Int
 extern y_sleep_ms(ms: Int)
 extern y_lock_new() -> *Byte
 extern y_lock_free(l: *Byte)
@@ -223,8 +224,25 @@ RangeInclusive
 /// [0, n) aralığını parçalayıp çekirdeklere dağıtır. Parça sayısı çekirdekten çoktur ki
 /// işi erken biten boş durmasın. Sonuçlar parça sırasındadır.
 par_run[R: SendRef, W: Fn(Int, Int) -> R + Copy + SendRef](n: Int, w: W) -> List[R]
+    var out = []
+    var done = 0
+    // Dağıtmanın bedeli 1-3 ms. Çok elemanlı işe sırayla başlanır; 1 ms içinde
+    // bitmezse kalanı dağıtılır. Az elemanlı iş (her biri ağır olabilir) hemen dağıtılır.
+    if n >= 64
+        start := unsafe: y_mono_ns()
+        var step = 1
+        while done < n and (unsafe: y_mono_ns()) - start < 1000000
+            end := (done + step).min(n)
+            out.push(w(done, end))
+            done = end
+            step *= 2
+    if done == n: return out
+    first := done
+    n := n - done
     k := cpu_count().min(n)
-    if k <= 1: return [w(0, n)]
+    if k <= 1
+        out.push(w(first, first + n))
+        return out
     parts := n.min(k * 8)
     next := Atomic.new(0)
     next := &next
@@ -233,14 +251,15 @@ par_run[R: SendRef, W: Fn(Int, Int) -> R + Copy + SendRef](n: Int, w: W) -> List
         loop
             i := next.add(1)
             if i >= parts: return out
-            out.push((i, w(part_at(n, parts, i), part_at(n, parts, i + 1))))
+            out.push((i, w(first + part_at(n, parts, i), first + part_at(n, parts, i + 1))))
     var all = scope(s =>
         hs := (1..k).map(_ => s.spawn(work)).collect()
         var all = work()
         for h in hs.into_iter(): for x in h.join().into_iter(): all.push(x)
         all)
     all.sort_by_key(x => x.0)
-    all.into_iter().map(x => x.1).collect()
+    for x in all.into_iter(): out.push(x.1)
+    out
 part_at(n, parts, i: Int) -> Int = n / parts * i + (n % parts).min(i)
 
 /// Paralel dizilerin sonuç metotları.

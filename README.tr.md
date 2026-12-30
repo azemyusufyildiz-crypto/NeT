@@ -401,28 +401,38 @@ Aynı işi yapan NeT ve Rust programları, 11 koşunun ortancası (parantezde en
 
 | Yük | NeT | Rust | NeT / Rust |
 |---|---:|---:|---:|
-| map (karma tablo) | 101 (94–120) | 137 (122–148) | 0,74 |
-| text (metin kurma ve bölme) | 26 (25–28) | 33 (30–36) | 0,79 |
-| string (metin anahtarlı tablo) | 52 (50–61) | 62 (58–68) | 0,84 |
-| nbody (kayan nokta) | 159 (152–173) | 179 (163–194) | 0,89 |
-| fib (özyineleme) | 109 (99–122) | 114 (100–126) | 0,96 |
-| tree (çok sayıda küçük bellek ayırma) | 230 (217–260) | 239 (218–256) | 0,96 |
-| mandel (fraktal, kayan nokta) | 49 (47–56) | 50 (47–56) | 0,98 |
-| collatz (tamsayı döngüsü) | 129 (125–147) | 130 (125–147) | 0,99 |
-| dyn (trait nesnesi üzerinden çağrı) | 72 (69–80) | 73 (70–81) | 0,99 |
-| bfs (ızgarada arama) | 39 (37–43) | 39 (37–42) | 1,00 |
-| edit (metin farkı) | 12 (12–14) | 12 (11–13) | 1,00 |
-| hash (bit işlemleri) | 101 (96–114) | 101 (97–114) | 1,00 |
-| queens (bitlerle geri izleme) | 6 (6–7) | 6 (6–7) | 1,00 |
-| sieve (asal eleği) | 80 (77–83) | 79 (75–82) | 1,01 |
-| matmul (matris çarpımı) | 15 (14–17) | 14 (14–19) | 1,07 |
-| sort (1 milyon sayı) | 32 (30–35) | 27 (26–30) | 1,19 |
+| tree (çok sayıda küçük bellek ayırma) | 26 (26–27) | 176 (175–193) | 0,15 |
+| string (metin anahtarlı tablo) | 16 (16–16) | 46 (46–47) | 0,35 |
+| dyn (trait nesnesi üzerinden çağrı) | 23 (22–24) | 59 (59–61) | 0,39 |
+| text (metin kurma ve bölme) | 20 (20–21) | 26 (25–27) | 0,77 |
+| map (karma tablo) | 99 (92–109) | 117 (107–125) | 0,85 |
+| nbody (kayan nokta) | 126 (123–137) | 143 (140–151) | 0,88 |
+| bfs (ızgarada arama) | 32 (32–33) | 32 (31–32) | 1,00 |
+| collatz (tamsayı döngüsü) | 100 (99–101) | 100 (100–102) | 1,00 |
+| fib (özyineleme) | 93 (83–106) | 93 (87–104) | 1,00 |
+| hash (bit işlemleri) | 78 (77–78) | 78 (78–78) | 1,00 |
+| mandel (fraktal, kayan nokta) | 38 (38–38) | 38 (38–38) | 1,00 |
+| queens (bitlerle geri izleme) | 5 (5–5) | 5 (5–5) | 1,00 |
+| sieve (asal eleği) | 71 (70–72) | 71 (70–73) | 1,00 |
+| matmul (matris çarpımı) | 12 (12–12) | 11 (11–12) | 1,09 |
+| edit (metin farkı) | 10 (9–11) | 9 (9–9) | 1,11 |
+| sort (1 milyon sayı) | 28 (28–29) | 22 (22–22) | 1,27 |
+
+**`tree`, `string` ve `dyn` neden bu kadar önde?** NeT programları küçük nesneler için kendi bellek ayırıcısını taşır; Rust ise varsayılan olarak sistemin ayırıcısını kullanır ve Android'inki yavaştır. Rust programlarına hızlı bir ayırıcı konursa ya da NeT `NET_ALLOC=system` ile derlenirse farkın çoğu kapanır. Bu, üretilen kodun daha iyi olduğunu göstermez.
+
+JSON, 200.000 nesneli 11 MB metin, dönüşümlü 11 çalıştırmanın medyanı (`bench/json/calistir.sh`; aynı süreçteki ikinci geçiş ölçülür, yani üçü de ısınmıştır):
+
+| | Okuma (ms) | Yazma (ms) |
+|---|---:|---:|
+| NeT | 43 (41–45) | 53 (49–55) |
+| Node 24 | 117 (98–128) | 53 (50–59) |
+| Python 3.14 | 186 (177–191) | 186 (174–191) |
 
 Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Önce sonucu sayılmayan bir ısınma turu yapılır, her turda önce çalışan dil değişir. Telefon ölçüm sırasında boşta değildi, bu yüzden küçük farklar anlamlı sayılmaz; milisaniyeye değil orana bakın. En oynak iş `fib`: beş ayrı ölçümde oran 0,73 ile 1,43 arasında çıktı. Tablo işlerindeki fark karma fonksiyonu seçiminden de gelebilir; Rust'ın varsayılanı saldırılara karşı daha dayanıklıdır. Aynı ölçümü yapmak için: `./bench/calistir.sh 11` (sayı verilmezse 7 tur)
 
 ## Güvenlik
 
-- Hatalı **204 program** denetleyicinin katı kipinde (`NET_KATI=1`) tek tek denenir, hepsi reddedilmelidir. Bunların 119 tanesi sahiplik kurallarını atlatmaya çalışır. Normal kipte bunlardan 38 tanesini derleyici kopyayla çözüp kabul eder; onlar da AddressSanitizer altında çalıştırılır.
+- Hatalı **204 program** denetleyicinin katı kipinde (`NET_KATI=1`) tek tek denenir, hepsi reddedilmelidir. Bunların 119 tanesi sahiplik kurallarını atlatmaya çalışır. Normal kipte bunlardan 35 tanesini derleyici kopyayla çözüp kabul eder; onlar da AddressSanitizer altında çalıştırılır.
 - Geçerli programlar ayrıca **AddressSanitizer** altında çalıştırılır.
 - Derleyicinin ön yüzü bozulmuş programlarla sınanır.
 - Güvence biçimsel olarak **kanıtlanmamıştır** ve ThreadSanitizer ile henüz sınanmamıştır.

@@ -146,6 +146,45 @@ fn copies_are_listed_and_builds_are_cached() {
 }
 
 #[test]
+fn small_allocator_does_not_grow() {
+    // Biten iş parçacıklarının belleği yeniden kullanılır; bir yerde üretilip başka yerde bırakılan da.
+    let d = dir("ayirici");
+    std::fs::write(
+        d.join("a.nt"),
+        r#"use std.fs
+use std.thread
+use std.thread.ParIterator
+
+tepe() -> Int
+    for l in fs.read("/proc/self/status").unwrap().lines()
+        if l.starts_with("VmHWM:"): return l.slice(6, l.len() - 2).trim().to_int().unwrap()
+    0
+is(n: Int) -> Int
+    l := (0..n).map(i => "parça {i}").collect()
+    l.iter().map(s => s.len()).sum()
+main()
+    for _ in 0..20: _ = thread.spawn(() => is(2000)).join()
+    a := tepe()
+    for _ in 0..400: _ = thread.spawn(() => is(2000)).join()
+    b := tepe()
+    (tx, rx) := thread.channel()
+    h := thread.spawn(move () =>
+        for i in 0..1000000
+            if i % 1000 == 0: thread.sleep(1)
+            tx.send("ileti numarası {i}"))
+    var n = 0
+    for _ in 0..1000000: n += rx.receive().unwrap().len()
+    h.join()
+    print("{b - a} {tepe() - b} {n}")
+"#,
+    )
+    .unwrap();
+    let (c, o) = net(&d, &["run", "--release", "a.nt"]);
+    let v: Vec<i64> = o.lines().last().unwrap_or("").split(' ').filter_map(|x| x.parse().ok()).collect();
+    assert!(c == 0 && v.len() == 3 && v[0] < 3000 && v[1] < 40000, "{o}");
+}
+
+#[test]
 fn saved_copies_do_not_escape_closures() {
     // Normal kip: çakışma için saklanan kopya kapanışın içindedir, referansı dışarı çıkamaz.
     let d = dir("kacak");

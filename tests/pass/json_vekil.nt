@@ -1,0 +1,36 @@
+use std.json
+use std.random.Random
+use std.thread.ParIterator
+
+main()
+    // Vekil çift tek karakterdir; eksik ya da bozuk yarı U+FFFD olur, ardındaki metin korunur.
+    for t in ["\"\\ud83d\\ude00\"", "\"\\ud83d\\n0041\"", "\"\\ud83d\\u0041\"", "\"\\ud83d\"", "\"\\ude00x\"", "\"\\ud83d\\ud83d\\ude00\"", "\"\\ud83d\\\"", "\"\\ud83d\\u12\""]
+        when json.parse(t)
+            Ok(j) -> print(j.as_text().unwrap().chars().map(c => c as Int).collect())
+            Err(e) -> print("hata: {e}")
+    // Tohumlar farklı olsa da haritalar eşittir.
+    a := json.parse("\{\"a\":1,\"b\":\{\}\}").unwrap()
+    b := json.parse("\{\"b\":\{\},\"a\":1\}").unwrap()
+    print(a == b)
+    // Paralel sonuç, iş boyundan bağımsız olarak sıralı sonuçla aynıdır.
+    for n in [0, 1, 2, 7, 100, 5000]
+        assert_eq((0..n).par_iter().map(x => x * x).collect(), (0..n).map(x => x * x).collect())
+        assert_eq((0..n).par_iter().count(), n)
+        assert_eq((0..n).par_iter().map(x => x * x).sum(), (0..n).map(x => x * x).sum())
+        assert_eq((0..n).par_iter().max(), (0..n).max())
+    // Kısa sayıların hızlı yolu metinden okumayla aynı değeri verir (yazım değeri tek belirler).
+    var r = Random.seeded(7)
+    for _ in 0..3000
+        var t = if r.int(0, 2) == 0: "-" else ""
+        t.push("{r.int(0, 10)}")
+        if not t.ends_with("0"): for _ in 0..r.int(0, 14): t.push("{r.int(0, 10)}")
+        if r.int(0, 3) > 0
+            t.push(".")
+            for _ in 0..r.int(1, 12): t.push("{r.int(0, 10)}")
+        if r.int(0, 5) == 0: t.push("e{r.int(-20, 20)}")
+        a := json.parse(&t).unwrap().as_number().unwrap()
+        assert_eq("{a}", "{t.to_float().unwrap()}")
+    for t in ["-0", "0", "123456789012345678901234567890", "0.1", "1e400", "999999999999999", "9007199254740993", "-1.5E+3"]
+        print("{t} = {json.parse(t).unwrap()}")
+    for t in ["01", "1.", "-", "1e", ".5", "+1"]: assert(json.parse(t) is Err(_))
+    print("tamam")

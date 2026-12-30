@@ -174,23 +174,39 @@ Parser
             0x6E -> .word("null", Json.Null)
             c if c == 45 or (c >= 48 and c <= 57) -> .number()
             _ -> .error("beklenmeyen karakter")
-    digits(~self) -> Int
+    /// Basamakları `m`e ekler; okunan basamak sayısı.
+    digits(~self, m: ~Int) -> Int
         start := .pos
-        while .peek() >= 48 and .peek() <= 57: .pos += 1
-        .pos - start
+        loop
+            c := .peek()
+            if c < 48 or c > 57: return .pos - start
+            // Büyük sayılar aşağıda metinden okunur; burada yalnızca taşmamalı.
+            if *m < 100000000000000000: *m = *m * 10 + c - 48
+            .pos += 1
     number(~self) -> Json!
         start := .pos
-        if .peek() == 45: .pos += 1
+        neg := .peek() == 45
+        if neg: .pos += 1
         zero := .peek() == 48
-        n := .digits()
+        var m = 0
+        n := .digits(~m)
         if n == 0 or (zero and n > 1): return .error("geçersiz sayı")
+        var frac = 0
         if .peek() == 46
             .pos += 1
-            if .digits() == 0: return .error("ondalık basamak eksik")
+            frac = .digits(~m)
+            if frac == 0: return .error("ondalık basamak eksik")
         if .peek() == 101 or .peek() == 69
             .pos += 1
             if .peek() == 43 or .peek() == 45: .pos += 1
-            if .digits() == 0: return .error("üs eksik")
+            var e = 0
+            if .digits(~e) == 0: return .error("üs eksik")
+        else if n + frac <= 15
+            // İkisi de tam gösterilebildiğinden tek bölme doğru yuvarlanır.
+            var p = 1
+            for _ in 0..frac: p *= 10
+            f := m as Float / p as Float
+            return Ok(Json.Number(if neg: -f else f))
         when .text.slice(start, .pos).to_float(): Some(f) -> Ok(Json.Number(f)), None -> .error("geçersiz sayı")
     hex4(~self) -> Int!
         var n = 0
@@ -218,8 +234,10 @@ Parser
             if c != 0x22 and c != 0x5C
                 .pos += 1
                 continue
-            s.push(.text.slice(start, .pos))
+            part := .text.slice(start, .pos)
             .pos += 1
+            if c == 0x22 and s.is_empty(): return Ok(part)
+            s.push(&part)
             if c == 0x22: return Ok(s)
             e := .peek()
             .pos += 1
@@ -234,11 +252,15 @@ Parser
                 0x74 -> s.push("\t")
                 0x75 ->
                     var n = .hex4()?
-                    if n >= 0xD800 and n < 0xDC00 and .peek() == 0x5C
-                        // UTF-16 vekil çifti
+                    if n >= 0xD800 and n < 0xDC00 and .peek() == 0x5C and .text.byte_at(.pos + 1) == Some(0x75)
+                        // UTF-16 vekil çifti; ikinci yarı uymuyorsa ayrı kaçış olarak yeniden okunur.
+                        back := .pos
                         .pos += 2
                         lo := .hex4()?
-                        n = 0x10000 + ((n - 0xD800) << 10) + (lo - 0xDC00)
+                        if lo >= 0xDC00 and lo < 0xE000
+                            n = 0x10000 + ((n - 0xD800) << 10) + (lo - 0xDC00)
+                        else
+                            .pos = back
                     s.push_char(Char.from(n).unwrap_or('\u{fffd}'))
                 _ -> return .error("bilinmeyen kaçış")
             start = .pos

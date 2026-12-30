@@ -1,0 +1,24 @@
+// 200 bin nesnelik (11 MB) JSON metnini okuma ve yazma. Çıktı: okuma ms, yazma ms, denetim.
+use std.json
+use std.time.Timer
+
+main()
+    var s = "["
+    for i in 0..200000
+        if i > 0: s.push(",")
+        s.push("\{\"id\":{i},\"ad\":\"kisi {i}\",\"puan\":{i}.5,\"ok\":true\}")
+    s.push("]")
+    var read = 0.0
+    var write = 0.0
+    var n = 0
+    // İlk tur ısınmadır; ikinci ölçülür.
+    for _ in 0..2
+        t := Timer.start()
+        j := json.parse(&s).unwrap()
+        read = t.elapsed_ms()
+        t := Timer.start()
+        m := "{j}"
+        write = t.elapsed_ms()
+        n = j.as_array().unwrap().len()
+        assert_eq(m.len(), s.len())
+    print("{read} {write} {n}")

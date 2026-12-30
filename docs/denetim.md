@@ -29,7 +29,7 @@ Durum: **hazır**, **kısmi**, **yok**.
 | Tip sistemi | hazır | generic, trait, ilişkili tip, `dyn`, dilim | const generic, `where`, tip takma adı |
 | Sahiplik ve ödünç | hazır | MIR üzerinde bölge çıkarımı, çakışmayı kopyayla çözme, katı kipte 204 ret testi | biçimsel kanıt; `unsafe` std kodu güvenilen taban |
 | IR ve LLVM | hazır | kendi MIR'i, metin LLVM IR, clang `-O2`; `noalias` var | `readonly`, `nonnull`, `dereferenceable` nitelikleri; artımlı derleme |
-| Runtime | hazır | işletim sistemi çağrıları (Rust), sistem `malloc`u | özel ayırıcı, bellek sayacı |
+| Runtime | hazır | işletim sistemi çağrıları (Rust), sistem `malloc`u | bellek sayacı (özel ayırıcı sonradan eklendi, bölüm 7) |
 | Kendi kendine derleme | hazır | iki derleyici bayt bayt aynı IR | araçlar yalnızca Rust sürümünde |
 | Net Insight (`analyze`) | yok | temeli var: `check --kopyalar`, W-kopya uyarıları, U0006 | komut, JSON çıktısı, ayırma ve döngü çözümlemesi |
 | Öngörülebilir bellek | yok | öznitelik sözdizimi var (`cold`, `track`) | ayırma yasağı, sabit kapasiteli kap |
@@ -101,3 +101,29 @@ Sıra değer/riske göredir. Her adım ayrı commit, iki derleyicide aynı deği
 | 10 | VancOs için küçük bir NeT modülü, QEMU testiyle | 9 | 9 | yüksek |
 | 11 | Paketlerde sürüm aralığı, bağımlılık ağacı | 8 | | orta |
 | 12 | Eksik belge bölümleri | 11 | ilgili adımlar | düşük |
+
+## 7. İlerleme
+
+**2. ve 4. adım (30 Aralık 2026).** Aynı aygıt, birkaç koşu:
+
+| İş | Önce | Sonra |
+|---|---:|---:|
+| 300 bin boş `Map` | 1290 ms | 5 ms |
+| 11 MB JSON okuma | 675 ms | 143 ms |
+| 100 hafif elemanda `par_iter` | 2,1 ms | 0,1 ms (sıralı da 0,1 ms) |
+
+- **B2 giderildi:** eşi olmayan vekil yarı U+FFFD olur, ardındaki metin korunur (`tests/pass/json_vekil.nt`).
+- **B3 giderildi:** `Map` tohumu iş parçacığı başına bir kez işletim sisteminden alınıp SplitMix64 ile türetilir (`y_seed`). `random.secure_int` eskisi gibi doğrudan işletim sisteminden okur. JSON metinleri bir kez kopyalanır, 15 basamağa kadar sayılar ara metin üretmeden okunur.
+- **B4 giderildi:** 64 ve daha çok elemanlı iş 1 ms sırayla denenir, bitmezse kalanı dağıtılır. Daha az elemanlı iş hemen dağıtılır; 64'ten az ve çok hafif elemanda `par_iter` hâlâ sıralıdan yavaştır.
+
+**JSON, ikinci tur (30 Aralık 2026).** Hedef: Python ve Node'dan hızlı okumak. Örnekleyen bir profil, sürenin %78'inin sistem ayırıcısında geçtiğini gösterdi.
+
+| 11 MB JSON, 11 turun medyanı | Okuma | Yazma |
+|---|---:|---:|
+| NeT | 43 ms | 53 ms |
+| Node | 117 ms | 53 ms |
+| Python | 186 ms | 186 ms |
+
+- 1024 bayta kadar parçalar için iş parçacığına özel ayırıcı (`net_rt/src/ayir.rs`). `tests/pass/ayirici.nt` ve `small_allocator_does_not_grow` içerik bozulmasını ve büyümeyi sınar: 400 iş parçacığından sonra 80 KB, iş parçacıkları arası 1 milyon iletiden sonra 276 KB.
+- `Map` 8 girdiye kadar tablo kurmaz, tablo ayrı kutudadır: `Map` 64'ten 40 bayta, `Json` 72'den 48 bayta indi.
+- Kalan: ThreadSanitizer bu aygıtta çalışmadığından ayırıcı onunla sınanmadı.

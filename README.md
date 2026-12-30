@@ -334,28 +334,38 @@ NeT and Rust programs doing the same work, median of 11 runs with the fastest an
 
 | Workload | NeT | Rust | NeT / Rust |
 |---|---:|---:|---:|
-| map (hash table) | 101 (94–120) | 137 (122–148) | 0.74 |
-| text (building and splitting text) | 26 (25–28) | 33 (30–36) | 0.79 |
-| string (table with string keys) | 52 (50–61) | 62 (58–68) | 0.84 |
-| nbody (floating point) | 159 (152–173) | 179 (163–194) | 0.89 |
-| fib (recursion) | 109 (99–122) | 114 (100–126) | 0.96 |
-| tree (many small allocations) | 230 (217–260) | 239 (218–256) | 0.96 |
-| mandel (fractal, floating point) | 49 (47–56) | 50 (47–56) | 0.98 |
-| collatz (integer loop) | 129 (125–147) | 130 (125–147) | 0.99 |
-| dyn (calls through a trait object) | 72 (69–80) | 73 (70–81) | 0.99 |
-| bfs (grid search) | 39 (37–43) | 39 (37–42) | 1.00 |
-| edit (text difference) | 12 (12–14) | 12 (11–13) | 1.00 |
-| hash (bit operations) | 101 (96–114) | 101 (97–114) | 1.00 |
-| queens (backtracking with bits) | 6 (6–7) | 6 (6–7) | 1.00 |
-| sieve (prime sieve) | 80 (77–83) | 79 (75–82) | 1.01 |
-| matmul (matrix multiplication) | 15 (14–17) | 14 (14–19) | 1.07 |
-| sort (1 million numbers) | 32 (30–35) | 27 (26–30) | 1.19 |
+| tree (many small allocations) | 26 (26–27) | 176 (175–193) | 0.15 |
+| string (table with string keys) | 16 (16–16) | 46 (46–47) | 0.35 |
+| dyn (calls through a trait object) | 23 (22–24) | 59 (59–61) | 0.39 |
+| text (building and splitting text) | 20 (20–21) | 26 (25–27) | 0.77 |
+| map (hash table) | 99 (92–109) | 117 (107–125) | 0.85 |
+| nbody (floating point) | 126 (123–137) | 143 (140–151) | 0.88 |
+| bfs (grid search) | 32 (32–33) | 32 (31–32) | 1.00 |
+| collatz (integer loop) | 100 (99–101) | 100 (100–102) | 1.00 |
+| fib (recursion) | 93 (83–106) | 93 (87–104) | 1.00 |
+| hash (bit operations) | 78 (77–78) | 78 (78–78) | 1.00 |
+| mandel (fractal, floating point) | 38 (38–38) | 38 (38–38) | 1.00 |
+| queens (backtracking with bits) | 5 (5–5) | 5 (5–5) | 1.00 |
+| sieve (prime sieve) | 71 (70–72) | 71 (70–73) | 1.00 |
+| matmul (matrix multiplication) | 12 (12–12) | 11 (11–12) | 1.09 |
+| edit (text difference) | 10 (9–11) | 9 (9–9) | 1.11 |
+| sort (1 million numbers) | 28 (28–29) | 22 (22–22) | 1.27 |
+
+**Why `tree`, `string` and `dyn` are so far ahead:** NeT programs ship their own allocator for small objects, while Rust uses the system one by default, and Android's is slow. With a fast allocator in the Rust programs, or with `NET_ALLOC=system` in NeT, most of that gap closes. It is not a sign that the generated code is better.
+
+JSON, 11 MB with 200,000 objects, median of 11 alternating runs (`bench/json/calistir.sh`, second pass in the same process, so all three are warmed up):
+
+| | Parse (ms) | Write (ms) |
+|---|---:|---:|
+| NeT | 43 (41–45) | 53 (49–55) |
+| Node 24 | 117 (98–128) | 53 (50–59) |
+| Python 3.14 | 186 (177–191) | 186 (174–191) |
 
 Measured on a phone (aarch64, Termux), with Rust compiled at `-C opt-level=2`. One uncounted warm-up round comes first, and the language that runs first alternates every round. The phone was not idle, so small differences mean little; look at the ratio rather than the milliseconds. `fib` is the least steady: five measurements gave ratios from 0.73 to 1.43. The difference in the table workloads may come from the choice of hash function; Rust's default is more resistant to attacks. To repeat this measurement: `./bench/calistir.sh 11` (7 rounds if no number is given)
 
 ## Safety
 
-- **204 invalid programs** are tested one by one in the checker's strict mode (`NET_KATI=1`) and must all be rejected; 119 of them try to get around the ownership rules. In normal mode the compiler accepts 38 of those by making a copy, and those are run under AddressSanitizer.
+- **204 invalid programs** are tested one by one in the checker's strict mode (`NET_KATI=1`) and must all be rejected; 119 of them try to get around the ownership rules. In normal mode the compiler accepts 35 of those by making a copy, and those are run under AddressSanitizer.
 - Valid programs are also run under **AddressSanitizer**.
 - The guarantee has **not been formally proven**, and NeT has not been tested with ThreadSanitizer yet.
 

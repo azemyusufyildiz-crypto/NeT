@@ -9,7 +9,7 @@ Bu güvence **biçimsel olarak kanıtlanmamıştır**. Dayandığı güvenilir p
 ## Nasıl sınandı?
 
 - `tests/fail/`: katı kipte (`NET_KATI=1`) reddedilmesi gereken 204 program (119 tanesi sahiplik; `swap` ile ömür kaçırma, trait/fonksiyon öğesi üzerinden sızdırma, kapanıştan kaçış gibi denetleyiciyi atlatma denemeleri dahil).
-- `crates/net/tests/anlik.rs`: aynı sahiplik programları normal kipte derlenir; derleyicinin kopyayla çözüp kabul ettikleri (şu an 38) AddressSanitizer altında çalıştırılır.
+- `crates/net/tests/anlik.rs`: aynı sahiplik programları normal kipte derlenir; derleyicinin kopyayla çözüp kabul ettikleri (şu an 35) AddressSanitizer altında çalıştırılır.
 - `tests/pass/` hata ayıklama, release ve **AddressSanitizer** altında çalışır.
 - Ön yüz bulandırması: 2800 bozulmuş programda çökme yok (`NET_FUZZ`, `NET_SEED` ile sürdürülebilir).
 - Bellek büyümesi: 10.000 yinelemelik karma yükte 24 KB (sızıntı yok).
@@ -30,6 +30,7 @@ Bu güvence **biçimsel olarak kanıtlanmamıştır**. Dayandığı güvenilir p
 - `random.Random` kriptografik değildir; `random.secure_int` işletim sistemi kaynağını kullanır.
 - `Send`, "başka iş parçacığına taşınabilir" ile birlikte "ortak okunabilir" anlamına da gelir. `unsafe Tip: Send` yazan ikisini de garanti etmelidir.
 - `net` şifresizdir. TLS yoktur; gizli veri göndermeyin.
+- Küçük parçaları NeT'in kendi ayırıcısı verir ve bunlarda sertleştirme yoktur: `unsafe` koddaki çift bırakma çalışırken yakalanmaz. `NET_ALLOC=system` sistem ayırıcısına döner.
 - Paket yöneticisi git'te yalnızca `https, http, ssh, git, file` taşıyıcılarına izin verir (`ext::` komut çalıştırma engelli), `-` ile başlayan adresleri reddeder, commit'i `net.lock` ile sabitler. Paketlerde derleme betiği yoktur; yine de bağımlılık kodu programınızın yetkileriyle çalışır.
 
 ## Bilinen riskler
