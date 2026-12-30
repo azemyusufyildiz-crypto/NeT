@@ -1,0 +1,51 @@
+{
+  "name": "NeT",
+  "scopeName": "source.net",
+  "patterns": [{ "include": "#code" }],
+  "repository": {
+    "code": {
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#string" },
+        { "name": "string.quoted.single.net", "match": "'(\\\\(u\\{[0-9a-fA-F]*\\}|.)|[^'\\\\\\n])'" },
+        { "name": "constant.numeric.net", "match": "\\b(0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(\\.[0-9][0-9_]*)?([eE][+-]?[0-9]+)?)\\b" },
+        { "name": "storage.modifier.net", "match": "(?<!\\.)\\b(pub|const|var|extern|unsafe|async|move|dyn)\\b" },
+        { "match": "^\\s*(?:pub\\s+)?(type|trait|macro|test)\\b(?=\\s+[\\w\"])", "captures": { "1": { "name": "keyword.declaration.net" } } },
+        { "name": "keyword.control.net", "match": "(?<!\\.)\\b(for|in|if|else|while|loop|when|do|return|break|continue|use|await)\\b" },
+        { "name": "keyword.operator.word.net", "match": "(?<!\\.)\\b(and|or|not|as|is|from)\\b" },
+        { "name": "constant.language.net", "match": "\\b(true|false|None)\\b" },
+        { "name": "variable.language.net", "match": "\\b(self|Self)\\b" },
+        { "name": "meta.annotation.net", "match": "@\\w+" },
+        { "name": "entity.name.type.net", "match": "\\b\\p{Lu}[\\p{L}\\p{N}_]*" },
+        { "name": "entity.name.function.net", "match": "[\\p{L}_][\\p{L}\\p{N}_]*(?=(\\[[^\\]\\n]*\\])?\\()" },
+        { "name": "variable.other.net", "match": "[\\p{L}_][\\p{L}\\p{N}_]*" },
+        { "name": "keyword.operator.net", "match": ":=|->|=>|\\.\\.=|\\.\\.|[-+*/%&|^<>=!]=?|[?~]" }
+      ]
+    },
+    "comment": {
+      "patterns": [
+        { "name": "comment.line.documentation.net", "match": "///.*$" },
+        { "name": "comment.line.double-slash.net", "match": "//.*$" },
+        { "include": "#block" }
+      ]
+    },
+    "block": { "name": "comment.block.net", "begin": "/\\*", "end": "\\*/", "patterns": [{ "include": "#block" }] },
+    "string": {
+      "patterns": [
+        { "name": "string.quoted.other.raw.net", "begin": "`", "end": "`" },
+        {
+          "name": "string.quoted.double.net", "begin": "\"", "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.net", "match": "\\\\(u\\{[0-9a-fA-F]*\\}|.)" },
+            {
+              "name": "meta.interpolation.net", "begin": "\\{", "end": "\\}",
+              "beginCaptures": { "0": { "name": "punctuation.section.embedded.net" } },
+              "endCaptures": { "0": { "name": "punctuation.section.embedded.net" } },
+              "patterns": [{ "include": "#code" }]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

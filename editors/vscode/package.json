@@ -1,0 +1,32 @@
+{
+  "name": "net-lang",
+  "displayName": "NeT",
+  "description": "NeT language support: highlighting, errors, hover, go to definition, completion and formatting",
+  "version": "0.1.0",
+  "publisher": "net-lang",
+  "license": "MIT",
+  "private": true,
+  "repository": { "type": "git", "url": "https://github.com/azemyusufyildiz-crypto/NeT.git", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.91.0" },
+  "categories": ["Programming Languages", "Formatters"],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [{ "id": "net", "aliases": ["NeT", "net"], "extensions": [".nt"], "configuration": "./language-configuration.json" }],
+    "grammars": [{ "language": "net", "scopeName": "source.net", "path": "./syntaxes/net.tmLanguage.json" }],
+    "commands": [
+      { "command": "net.run", "title": "NeT: Run File", "icon": "$(play)" },
+      { "command": "net.restart", "title": "NeT: Restart Language Server" }
+    ],
+    "menus": { "editor/title/run": [{ "command": "net.run", "when": "resourceLangId == net" }] },
+    "configuration": {
+      "title": "NeT",
+      "properties": {
+        "net.path": { "type": "string", "default": "net", "scope": "machine", "description": "Path of the `net` command." }
+      }
+    },
+    "configurationDefaults": { "[net]": { "editor.tabSize": 4, "editor.insertSpaces": true } }
+  },
+  "scripts": { "package": "vsce package" },
+  "dependencies": { "vscode-languageclient": "12.0.0" },
+  "devDependencies": { "@vscode/vsce": "4.1.1" }
+}
