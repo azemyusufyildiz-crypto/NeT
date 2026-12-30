@@ -298,7 +298,8 @@ error[E0207]: 'counter' cannot be modified
 | *(always available)* | `print`, `String`, `List`, `Map`, `Set`, `Option`, `Result`, `Box`, `Shared`, iterators |
 | `std.fs` | files and directories |
 | `std.json` | reading and writing JSON |
-| `std.net` | TCP (blocking and async), a simple HTTP client |
+| `std.net` | TCP (blocking and async), HTTP/HTTPS client |
+| `std.regex` | regular expressions (linear time) |
 | `std.thread` | threads, `scope`, `par_iter`, `Mutex`, channels, `Atomic` |
 | `std.task` | async tasks, timeouts, background work |
 | `std.time` | dates, times, stopwatch |
@@ -360,7 +361,7 @@ The main compiler is written in Rust and uses no external crates. Its core has a
 ## Limits
 
 - Windows and macOS are not supported. A CI definition for Linux exists but has not been run yet.
-- There is no HTTPS/TLS, no regular expressions and no central package registry.
+- There is no central package registry. HTTPS needs OpenSSL (`libssl`) on the machine that runs the program.
 - There are no const generics, `where` clauses or type aliases.
 - The async executor is single-threaded and not suited to tens of thousands of simultaneous connections.
 - The book, the API reference and the comments in the source code are only in Turkish for now.

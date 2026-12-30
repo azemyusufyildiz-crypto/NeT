@@ -7,6 +7,11 @@ extern y_fs_modified(p: *Byte, n: Int) -> Int
 extern y_fs_op(op: Int, p: *Byte, n: Int) -> Int
 extern y_fs_op2(op: Int, a: *Byte, an: Int, b: *Byte, bn: Int) -> Int
 extern y_fs_list(p: *Byte, n: Int, out: *String) -> Int
+extern y_file_open(p: *Byte, n, mode: Int) -> Int
+extern y_file_read(fd: Int, buf: *Byte, n: Int) -> Int
+extern y_file_write(fd: Int, p: *Byte, n: Int) -> Int
+extern y_file_seek(fd, at: Int) -> Int
+extern y_file_close(fd: Int)
 extern y_utf8_valid(p: *Byte, n: Int) -> Int
 
 check(code: Int, path: &String) -> ()!
@@ -80,3 +85,93 @@ pub extension(path: &String) -> String?
         None
     else
         parts.last().cloned()
+
+const BUF: Int = 65536
+open_file(path: &String, mode: Int) -> Int!
+    fd := unsafe: y_file_open(path.as_ptr(), path.len(), mode)
+    check(fd, path)?
+    Ok(fd)
+
+/// Parça parça okunan dosya; büyük dosyayı belleğe almadan işler. Kapsamdan çıkınca kapanır.
+pub type Reader(fd: Int, path: String, buf: List[Byte], pos, len: Int)
+    pub open(path: &String) -> Reader!
+        Ok(Reader(fd: open_file(path, 0)?, path: path.clone(), buf: List.filled(0, BUF), pos: 0, len: 0))
+    /// Tamponu doldurur; dosya bittiyse false.
+    fill(~self) -> Bool!
+        if .pos < .len: return Ok(true)
+        n := unsafe: y_file_read(.fd, ptr_of(&.buf[0]), BUF)
+        check(n, .path)?
+        .pos = 0
+        .len = n
+        Ok(n > 0)
+    /// Satır sonu hariç bir satır; dosya bittiyse None.
+    pub read_line(~self) -> String?!
+        var line: List[Byte] = []
+        var any = false
+        while .fill()?
+            any = true
+            part := .buf[self.pos..self.len]
+            if Some(i) := part.index_of(&10)
+                line.append(part[..i].to_list())
+                .pos += i + 1
+                break
+            line.append(part.to_list())
+            .pos = .len
+        if not any: return Ok(None)
+        if line.last() == Some(&13): line.pop()
+        Ok(Some(String.from_bytes(line).context(.path)?))
+    /// En çok `n` bayt; boş liste dosyanın bittiğini gösterir.
+    pub read_bytes(~self, n: Int) -> List[Byte]!
+        var out: List[Byte] = []
+        while out.len() < n and .fill()?
+            k := (n - out.len()).min(.len - .pos)
+            out.append(.buf[self.pos..self.pos + k].to_list())
+            .pos += k
+        Ok(out)
+    /// Baştan `at`. bayta gider.
+    pub seek(~self, at: Int) -> ()!
+        if at < 0: return fail("{.path}: {at}")
+        check(unsafe: y_file_seek(.fd, at), .path)?
+        .pos = 0
+        .len = 0
+        Ok(())
+    /// Satırlar üzerinde yineleyici: `for l in r.lines(): print(l?)`.
+    pub lines(~self) -> Lines = Lines(r: self, done: false)
+Reader: Drop
+    drop(~self) = unsafe: y_file_close(.fd)
+
+pub type Lines(r: ~Reader, done: Bool)
+Lines: Iterator[String!]
+    next(~self) -> String!?
+        if .done: return None
+        when .r.read_line()
+            Ok(Some(l)) -> Some(Ok(l))
+            Ok(None) -> None
+            Err(e) ->
+                .done = true
+                Some(Err(e))
+
+/// Parça parça yazılan dosya. `close` çağırın: yazma hatası ancak öyle görülür.
+pub type Writer(fd: Int, path, buf: String)
+    /// Dosyayı oluşturur ya da içeriğini siler.
+    pub create(path: &String) -> Writer! = Ok(Writer(fd: open_file(path, 1)?, path: path.clone(), buf: ""))
+    /// Var olanın sonuna ekler; yoksa oluşturur.
+    pub append(path: &String) -> Writer! = Ok(Writer(fd: open_file(path, 2)?, path: path.clone(), buf: ""))
+    pub write(~self, text: &String) -> ()!
+        .buf.push(text)
+        if .buf.len() >= BUF: .flush() else Ok(())
+    pub write_line(~self, text: &String) -> ()!
+        .buf.push(text)
+        .write("\n")
+    /// Bekleyen veriyi işletim sistemine verir.
+    pub flush(~self) -> ()!
+        r := check(unsafe: y_file_write(.fd, .buf.as_ptr(), .buf.len()), .path)
+        .buf.clear()
+        r
+    pub close(move self) -> ()!
+        var w = self
+        w.flush()
+Writer: Drop
+    drop(~self)
+        if not .buf.is_empty(): _ = .flush()
+        unsafe: y_file_close(.fd)

@@ -20,6 +20,7 @@ pub const STD: &[(&str, &str)] = &[
     ("task", include_str!("../../../std/task.nt")),
     ("os", include_str!("../../../std/os.nt")),
     ("random", include_str!("../../../std/random.nt")),
+    ("regex", include_str!("../../../std/regex.nt")),
 ];
 
 /// Bir paketin kaynak kökü ve bağımlılıkları.

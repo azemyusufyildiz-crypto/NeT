@@ -13,7 +13,7 @@ use types.*
 // Tanım toplama: modülleri yükler, isimleri çözer, imzaları tiplere çevirir.
 
 /// Standart kütüphane modülleri; `prelude` ilk olmalı.
-pub const STD: List[String] = ["prelude", "mem", "fs", "math", "time", "net", "json", "thread", "task", "os", "random"]
+pub const STD: List[String] = ["prelude", "mem", "fs", "math", "time", "net", "json", "thread", "task", "os", "random", "regex"]
 
 /// Standart kütüphane kaynağı: NET_HOME, yoksa çalışılan klasörün `std` klasörü.
 std_text(name: &String) -> String

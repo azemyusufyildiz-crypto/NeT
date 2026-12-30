@@ -96,7 +96,7 @@ async function netCalistir(modul, { yaz, girdi = "", klasorler = [], cevir = s =
   const simdi = () => BigInt(Math.round((performance.now() - ilk) * 1e6 + ileri));
   const yur = []; const SON = 2n ** 63n - 1n;
   const ust = () => yur[yur.length - 1];
-  const boru = new Map();
+  const boru = new Map(), acik = new Map();
 
   // ---- bellekteki dosyalar: yol -> Uint8Array ya da null (klasör)
   const dosya = new Map([["", null]]), an = new Map();
@@ -166,6 +166,22 @@ async function netCalistir(modul, { yaz, girdi = "", klasorler = [], cevir = s =
       if (ek === 1n && e) { const t = new Uint8Array(e.length + b.length); t.set(e); t.set(b, e.length); b = t; }
       return koy(y, b) ? 0n : bozuk(YOK);
     },
+    y_file_open: (p, n, kip) => {
+      const y = yol(p, n), d = dosya.get(y);
+      if (d === null) return bozuk("Is a directory (os error 21)");
+      if (kip === 0n && !d || (kip === 1n || !d) && !koy(y, new Uint8Array(0))) return bozuk(YOK);
+      acik.set(sira, { y, k: 0 }); return BigInt(sira++);
+    },
+    y_file_read: (fd, p, n) => {
+      const f = acik.get(N(fd)), b = (dosya.get(f.y) ?? new Uint8Array(0)).subarray(f.k, f.k + N(n));
+      tara(); u8.set(b, N(p)); f.k += b.length; return BigInt(b.length);
+    },
+    y_file_write: (fd, p, n) => {
+      const f = acik.get(N(fd)), e = dosya.get(f.y) ?? new Uint8Array(0), b = oku(p, n), t = new Uint8Array(e.length + b.length);
+      t.set(e); t.set(b, e.length); dosya.set(f.y, t); return 0n;
+    },
+    y_file_seek: (fd, k) => { acik.get(N(fd)).k = N(k); return 0n; },
+    y_file_close: fd => { acik.delete(N(fd)); },
     y_fs_kind: (p, n) => { const d = dosya.get(yol(p, n)); return d === undefined ? 0n : d ? 1n : 2n; },
     y_fs_size: (p, n) => { const d = dosya.get(yol(p, n)); return d === undefined ? bozuk(YOK) : BigInt(d?.length ?? 0); },
     y_fs_modified: (p, n) => { const y = yol(p, n); return dosya.has(y) ? BigInt(an.get(y) ?? 0) : bozuk(YOK); },

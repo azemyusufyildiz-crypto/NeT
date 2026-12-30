@@ -54,7 +54,14 @@ geçersiz saat: {}:{}:{} ⇒ invalid time: {}:{}:{}
 geçersiz tarih metni: {} ⇒ invalid date text: {}
 geçersiz port: {} ⇒ invalid port: {}
 satır çok uzun ⇒ line too long
-HTTPS desteklenmiyor ⇒ HTTPS is not supported
+HTTPS için OpenSSL (libssl) kurulu olmalı ⇒ HTTPS needs OpenSSL (libssl) to be installed
+sertifika doğrulanamadı: {} ⇒ certificate verification failed: {}
+TLS hatası: {} ⇒ TLS error: {}
+güvenli bağlantı yarıda kesildi ⇒ secure connection was cut off
+geçersiz sunucu adı ⇒ invalid server name
+geçersiz HTTP isteği ⇒ invalid HTTP request
+geçersiz HTTP başlığı: {} ⇒ invalid HTTP header: {}
+HTTP yanıtı yarıda kesildi ⇒ HTTP response was cut off
 geçersiz adres: {} ⇒ invalid address: {}
 adres boşluk içeremez ⇒ an address cannot contain spaces
 geçersiz HTTP yanıtı ⇒ invalid HTTP response
@@ -63,3 +70,18 @@ tarayıcıda ağ yok ⇒ no network in the browser
 tarayıcıda program çalıştırılamaz ⇒ programs cannot be run in the browser
 tarayıcıda iş parçacıkları sırayla çalışır; bu program bir diğerini beklerken kilitlendi ⇒ threads run one after another in the browser; this program deadlocked waiting for another one
 '{}' tarayıcıda yok ⇒ '{}' is not available in the browser
+geçersiz desen ({}. karakter): {} ⇒ invalid pattern (at character {}): {}
+çok fazla iç içe grup ⇒ groups are nested too deeply
+süslü parantez içinde sayı bekleniyordu; düz karakter için önüne ters bölü koyun ⇒ expected a number in braces; put a backslash before it for a literal brace
+yinelenecek bir şey yok ⇒ nothing to repeat
+yineleme sayısı 0-1000 arasında ve sıralı olmalı ⇒ repeat counts must be in order and between 0 and 1000
+desen '\' ile bitemez ⇒ a pattern cannot end with '\'
+bilinmeyen kaçış '\{}' ⇒ unknown escape '\{}'
+']' eksik ⇒ missing ']'
+')' eksik ⇒ missing ')'
+fazladan ')' ⇒ unmatched ')'
+aralığın sonu tek karakter olmalı ⇒ a range must end with a single character
+aralık ters: '{}-{}' ⇒ range is reversed: '{}-{}'
+desteklenmeyen grup türü ⇒ unsupported kind of group
+geçersiz grup adı ⇒ invalid group name
+desen çok büyük ⇒ pattern is too large

@@ -228,7 +228,7 @@ pub type Infer: Default
         d := Diag.error("E0203", o.span, "'{ts}' tipi '{bs}' sınırını sağlamıyor")
         when (&o.bound, &t)
             (Bound.Trait(i, _), Ty.Adt(..)) if ["Show", "Eq", "Ord", "Clone", "Hash", "Default"].contains(p.traits[*i].name) ->
-                d.help("tanıma `with {p.traits[*i].name}` ekleyin ya da trait'i elle uygulayın")
+                d.help("tanıma `: {p.traits[*i].name}` ekleyin ya da trait'i elle uygulayın")
             (Bound.Trait(..), Ty.Param(_, n)) -> d.help("generic parametreye sınır ekleyin: [{n}: {bs}]")
             (Bound.Owned | Bound.Send, _) -> d.help("değer ödünç alınmış referans içermemeli; `move` ile sahipliği geçirin veya `Shared[T]` kullanın")
             (Bound.SendRef, _) -> d.help("ham işaretçi ve `Future` iş parçacıkları arasında paylaşılamaz; generic parametreye `SendRef` sınırı ekleyin")

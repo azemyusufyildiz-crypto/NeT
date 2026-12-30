@@ -40,7 +40,8 @@ Bu bir ilk sürümdür: uçtan uca çalışır ve sınanmıştır, ama üretim i
 
 **Çalışma zamanı ve kütüphane**
 - Async dosya işlemi yok (`task.blocking` kullanın); zayıf referans yok.
-- TLS/HTTPS, UDP, saat dilimi, akışlı dosya okuma, düzenli ifade yok.
+- UDP, saat dilimi yok. HTTPS sistemdeki OpenSSL ile çalışır; HTTP istemcisi yönlendirme izlemez ve yalnızca UTF-8 gövde okur.
+- Düzenli ifadelerde geri başvuru ve bakınma yok; `(a?)+` gibi boş eşleşebilen yinelemelerde sonuç Python/Perl ile aynı olmayabilir.
 - Panik yakalanamaz.
 
 **Araçlar**

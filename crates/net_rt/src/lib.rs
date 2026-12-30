@@ -6,6 +6,7 @@
 #![allow(clippy::missing_safety_doc)]
 #[path = "../../net/src/dil.rs"]
 mod dil;
+mod tls;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_void, CStr};
 use std::io::{BufRead, Read, Write};
@@ -286,6 +287,39 @@ pub unsafe extern "C" fn y_fs_write(p: *const u8, n: i64, d: *const u8, dn: i64,
     o.create(true).write(true);
     if append == 1 { o.append(true) } else { o.truncate(true) };
     unit(o.open(text(p, n)).and_then(|mut f| f.write_all(bytes(d, dn))))
+}
+/// `mode` 0: oku, 1: baştan yaz, 2: sonuna ekle. Dosya tanıtıcısını verir.
+#[no_mangle]
+pub unsafe extern "C" fn y_file_open(p: *const u8, n: i64, mode: i64) -> i64 {
+    let mut o = std::fs::OpenOptions::new();
+    match mode {
+        0 => o.read(true),
+        1 => o.create(true).write(true).truncate(true),
+        _ => o.create(true).append(true),
+    };
+    // Klasör okumak için açılabilir ama okunamaz; hata açarken verilir.
+    let r = o.open(text(p, n)).and_then(|f| if f.metadata()?.is_dir() { Err(std::io::Error::from_raw_os_error(21)) } else { Ok(f) });
+    r.map_or_else(io, |f| f.into_raw_fd() as i64)
+}
+unsafe fn with_file<R>(fd: i64, f: impl FnOnce(&mut std::fs::File) -> R) -> R {
+    f(&mut std::mem::ManuallyDrop::new(std::fs::File::from_raw_fd(fd as i32)))
+}
+#[no_mangle]
+pub unsafe extern "C" fn y_file_read(fd: i64, buf: *mut u8, n: i64) -> i64 {
+    let b = std::slice::from_raw_parts_mut(buf, n as usize);
+    with_file(fd, |f| retry(|| f.read(b))).map_or_else(io, |n| n as i64)
+}
+#[no_mangle]
+pub unsafe extern "C" fn y_file_write(fd: i64, p: *const u8, n: i64) -> i64 {
+    unit(with_file(fd, |f| f.write_all(bytes(p, n))))
+}
+#[no_mangle]
+pub unsafe extern "C" fn y_file_seek(fd: i64, at: i64) -> i64 {
+    with_file(fd, |f| std::io::Seek::seek(f, std::io::SeekFrom::Start(at as u64))).map_or_else(io, |_| 0)
+}
+#[no_mangle]
+pub unsafe extern "C" fn y_file_close(fd: i64) {
+    drop(std::fs::File::from_raw_fd(fd as i32));
 }
 /// 0: yok, 1: dosya, 2: klasör
 #[no_mangle]

@@ -151,6 +151,7 @@ UTF-8 metin. Sabitler bellek ayırmaz (cap = 0); ilk değişiklikte kopyalanır.
 - `from_bytes(b: &List[Byte]) -> Result[String, Error]` — Baytlardan metin; geçerli UTF-8 değilse hata.
 - `slice(self, start: Int, end: Int) -> String` — [start, end) bayt aralığının kopyası.
 - `as_view(self) -> StringView` — Tümünün kopyasız görünümü.
+- `chars_from(self, start: Int) -> Chars` — `start` bayt konumundan başlayan karakterler.
 - `chars(self) -> Chars`
 - `iter(self) -> Chars`
 - `find(self, p: &String) -> Int?` — İlk geçtiği yerin bayt konumu.
@@ -640,6 +641,35 @@ Uyguladığı trait'ler: Clone, Eq, Hash, Ord, Show
 
 ## Modül `std.fs`
 
+### type `Reader`
+
+Parça parça okunan dosya; büyük dosyayı belleğe almadan işler. Kapsamdan çıkınca kapanır.
+
+- `open(path: &String) -> Result[Reader, Error]`
+- `read_line(~self) -> Result[String?, Error]` — Satır sonu hariç bir satır; dosya bittiyse None.
+- `read_bytes(~self, n: Int) -> Result[List[Byte], Error]` — En çok `n` bayt; boş liste dosyanın bittiğini gösterir.
+- `seek(~self, at: Int) -> Result[(), Error]` — Baştan `at`. bayta gider.
+- `lines(~self) -> Lines` — Satırlar üzerinde yineleyici: `for l in r.lines(): print(l?)`.
+
+Uyguladığı trait'ler: Drop
+
+### type `Lines`
+
+Uyguladığı trait'ler: Iterator
+
+### type `Writer`
+
+Parça parça yazılan dosya. `close` çağırın: yazma hatası ancak öyle görülür.
+
+- `create(path: &String) -> Result[Writer, Error]` — Dosyayı oluşturur ya da içeriğini siler.
+- `append(path: &String) -> Result[Writer, Error]` — Var olanın sonuna ekler; yoksa oluşturur.
+- `write(~self, text: &String) -> Result[(), Error]`
+- `write_line(~self, text: &String) -> Result[(), Error]`
+- `flush(~self) -> Result[(), Error]` — Bekleyen veriyi işletim sistemine verir.
+- `close(move self) -> Result[(), Error]`
+
+Uyguladığı trait'ler: Drop
+
 ### Fonksiyonlar
 
 - `read(path: &String) -> Result[String, Error]` — Dosyayı UTF-8 metin olarak okur.
@@ -742,6 +772,7 @@ Uyguladığı trait'ler: Clone, Eq, Hash, Ord, Show
 Açık TCP bağlantısı; kapsamdan çıkınca kapanır.
 
 - `open(host: &String, port: Int) -> Result[Connection, Error]`
+- `open_secure(host: &String, port: Int) -> Result[Connection, Error]` — Şifreli (TLS) bağlantı. Sertifika ve sunucu adı doğrulanır; sistemde OpenSSL kurulu olmalıdır.
 - `write(~self, text: &String) -> Result[(), Error]`
 - `read_bytes(~self) -> Result[List[Byte], Error]` — Tek seferde gelen baytlar; boş liste karşı tarafın kapattığını gösterir.
 - `read_line(~self) -> Result[String?, Error]` — '\n'e kadar okur (satır sonu hariç); bağlantı bittiyse None. Satır en çok 1 MB olabilir.
@@ -788,11 +819,15 @@ Uyguladığı trait'ler: Clone
 
 ### type `Response`
 
+HTTP yanıtı. Başlık adları küçük harflidir.
+
 Alanlar: `status: Int`, `headers: Map[String, String]`, `body: String`
 
 ### Fonksiyonlar
 
-- `http_get(url: &String) -> Result[Response, Error]` — Şifresiz HTTP GET (`http://`). HTTPS desteklenmez.
+- `http_request(method: &String, url: &String, headers: &Map[String, String], body: &String) -> Result[Response, Error]` — HTTP isteği gönderir; `https://` adreslerinde sertifika ve sunucu adı doğrulanır. Yönlendirmeler izlenmez: 3xx yanıtın `location` başlığına bakın.
+- `http_get(url: &String) -> Result[Response, Error]` — HTTP GET (`http://` ya da `https://`).
+- `http_post(url: &String, content_type: &String, body: &String) -> Result[Response, Error]` — Gövdeyi `content_type` türüyle gönderir.
 - `http_get_async(url: &String) -> Future[Result[Response, Error]]` — `http_get`in `await` ile kullanılanı. Süre sınırı için `task.timeout` ile sarın.
 
 ## Modül `std.task`
@@ -1004,4 +1039,32 @@ Uyguladığı trait'ler: Show
 ### Fonksiyonlar
 
 - `secure_int() -> Int` — İşletim sisteminin güvenli kaynağından 64 bit.
+
+## Modül `std.regex`
+
+### type `Match`
+
+Bulunan parça. Konumlar bayt cinsindendir: `text[m.start..m.end]`.
+
+Alanlar: `start: Int`, `end: Int`, `text: String`
+
+- `group(self, i: Int) -> String?` — `i`. grup; 0 tüm parçadır. Grup eşleşmeye katılmadıysa None.
+- `name(self, n: &String) -> String?` — `(?<ad>...)` grubu.
+- `group_count(self) -> Int` — Desendeki grup sayısı (0. dahil).
+
+Uyguladığı trait'ler: Clone, Show
+
+### type `Regex`
+
+Derlenmiş desen. Aynı desen çok kez kullanılacaksa bir kez oluşturun.
+
+- `new(pattern: &String) -> Result[Regex, Error]`
+- `is_match(self, text: &String) -> Bool`
+- `find(self, text: &String) -> Match?` — İlk eşleşme.
+- `find_all(self, text: &String) -> List[Match]` — Örtüşmeyen tüm eşleşmeler.
+- `replace(self, text: &String, with: &String) -> String` — Tüm eşleşmeleri değiştirir. `with` içinde `$1`, `$ad`, `${ad}` gruptur, `$$` dolar işaretidir.
+- `replace_with[F: Fn(&Match) -> String](self, text: &String, f: F) -> String` — Her eşleşmenin yerine `f` sonucunu koyar.
+- `split(self, text: &String) -> List[String]` — Eşleşmelerin arasında kalan parçalar.
+
+Uyguladığı trait'ler: Clone
 

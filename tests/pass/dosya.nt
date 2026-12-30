@@ -1,0 +1,33 @@
+// Parça parça okuma ve yazma.
+use std.fs
+yol := "build/test_akis.txt"
+w = fs.Writer.create(yol)?
+for i in 0..30000: w.write_line("satır {i}")?
+w.write("sonuncu\r")?
+w.close()?
+print(fs.size(yol)?)
+r = fs.Reader.open(yol)?
+n = 0
+toplam = 0
+son = ""
+for l in r.lines()
+    son = l?
+    n += 1
+    toplam += son.len()
+print(n, toplam, son, r.read_line()?)
+r.seek(7)?
+print(r.read_bytes(9)?.len(), r.read_line()?, r.read_bytes(1000000)?.len(), r.read_bytes(5)?)
+uzun := "ş".repeat(100000)
+fs.write(yol, uzun + "\n\nson")?
+r = fs.Reader.open(yol)?
+print(r.read_line()?.map(l => l == uzun), r.read_line()?, r.read_line()?, r.read_line()?)
+w = fs.Writer.append(yol)?
+w.write("+ek")?
+drop(w)
+print(fs.read(yol)?.ends_with("son+ek"))
+fs.write_bytes(yol, &[65, 10, 255, 10])?
+r = fs.Reader.open(yol)?
+print(r.lines().map(l => l.is_ok()).collect())
+fs.write(yol, "")?
+print(fs.Reader.open(yol)?.lines().count(), fs.Reader.open("build").is_err(), fs.Reader.open("yok/yok").err(), fs.Writer.create("yok/yok").is_err())
+fs.remove(yol)?

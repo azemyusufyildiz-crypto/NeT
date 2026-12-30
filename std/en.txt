@@ -231,7 +231,7 @@ tip çıkarılamadı; bir tip belirtin (ör. `x: List[Int] = ...`) ⇒ could not
 `.clone()` kullanın; tek seferlik kapanış için parametre sınırı `FnOnce` olmalı ⇒ use `.clone()`; for a one-shot closure the parameter bound must be `FnOnce`
 tip çıkarılamadı; bir tip belirtin (ör. `x: Tip = ...`) ⇒ could not infer the type; write it explicitly (e.g. `x: Type = ...`)
 '{}' tipi '{}' sınırını sağlamıyor ⇒ type '{}' does not satisfy the bound '{}'
-tanıma `with {}` ekleyin ya da trait'i elle uygulayın ⇒ add `{}` to the type's definition or implement the trait by hand
+tanıma `: {}` ekleyin ya da trait'i elle uygulayın ⇒ add `{}` to the type's definition or implement the trait by hand
 generic parametreye sınır ekleyin: [{}: {}] ⇒ add a bound to the generic parameter: [{}: {}]
 değer ödünç alınmış referans içermemeli; `move` ile sahipliği geçirin veya `Shared[T]` kullanın ⇒ the value must not contain borrowed references; pass ownership with `move` or use `Shared[T]`
 ham işaretçi ve `Future` iş parçacıkları arasında paylaşılamaz; generic parametreye `SendRef` sınırı ekleyin ⇒ raw pointers and `Future` cannot be shared between threads; add a `SendRef` bound to the generic parameter

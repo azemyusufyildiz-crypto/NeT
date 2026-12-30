@@ -379,6 +379,7 @@ impl<'a> Lexer<'a> {
                 b'}' if depth == 0 => return Some((colon.unwrap_or(i), i)),
                 b')' | b']' | b'}' => depth -= 1,
                 b':' if depth == 0 && colon.is_none() => colon = Some(i),
+                b'`' => i += self.b[i + 1..end].iter().position(|c| *c == b'`').map_or(0, |n| n + 1),
                 b'"' => {
                     i += 1;
                     while i < end && self.b[i] != b'"' {

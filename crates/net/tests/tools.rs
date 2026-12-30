@@ -332,3 +332,52 @@ fn lsp() {
     s.send(r#"{"jsonrpc":"2.0","method":"exit"}"#);
     assert!(s.c.wait().unwrap().success());
 }
+
+/// HTTPS: güvenilen sertifika kabul edilir; güvenilmeyen, adı tutmayan ve yarıda kesilen yanıt reddedilir.
+#[test]
+fn https() {
+    let d = dir("https");
+    let ssl = |args: &[&str]| Command::new("openssl").args(args).current_dir(&d).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let gen = ssl(&["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "k.pem", "-out", "c.pem", "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"]);
+    let Ok(mut gen) = gen else {
+        assert!(std::env::var_os("CI").is_none(), "openssl yok");
+        return;
+    };
+    assert!(gen.wait().unwrap().success());
+    // `-HTTP`: dosyanın içeriği yanıtın tamamıdır.
+    std::fs::write(d.join("tam"), "HTTP/1.0 200 OK\r\nContent-Length: 5\r\nX-A: b\r\n\r\nselam").unwrap();
+    std::fs::write(d.join("eksik"), "HTTP/1.0 200 OK\r\nContent-Length: 50\r\n\r\nselam").unwrap();
+    std::fs::write(d.join("t.nt"), r#"use std.(net, os, task)
+u := "https://localhost:{os.args()[0]}"
+r = net.http_get(u + "/tam")
+when r
+    Ok(r) -> print(r.status, r.body, r.headers.get("x-a"))
+    Err(e) -> print(e)
+print(task.run(net.http_get_async(u + "/tam")).is_ok())
+print(net.http_get(u + "/eksik").is_err())
+print(net.http_get(u.replace("localhost", "127.0.0.1") + "/tam").is_err())
+"#).unwrap();
+    let (c, o) = net(&d, &["build", "t.nt", "-o", "t"]);
+    assert_eq!(c, 0, "{o}");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string();
+    let mut srv = ssl(&["s_server", "-accept", &port, "-cert", "c.pem", "-key", "k.pem", "-HTTP", "-quiet"]).unwrap();
+    for _ in 0..100 {
+        if std::net::TcpStream::connect(format!("127.0.0.1:{port}")).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let run = |ca: Option<&str>| {
+        let mut c = Command::new(d.join("t"));
+        c.arg(&port).current_dir(&d).env("NET_LANG", "tr");
+        if let Some(f) = ca {
+            c.env("SSL_CERT_FILE", d.join(f));
+        }
+        String::from_utf8(c.output().unwrap().stdout).unwrap()
+    };
+    let (good, bad) = (run(Some("c.pem")), run(None));
+    let _ = srv.kill();
+    let _ = srv.wait();
+    assert_eq!(good, "200 selam Some(\"b\")\ntrue\ntrue\ntrue\n");
+    assert!(bad.contains("sertifika doğrulanamadı") && bad.ends_with("false\ntrue\ntrue\n"), "{bad}");
+}

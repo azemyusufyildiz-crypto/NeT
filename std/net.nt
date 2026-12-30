@@ -1,6 +1,11 @@
-/// TCP ağ işlemleri ve basit HTTP istemcisi. `Async` ile başlayanlar `await` ile kullanılır.
+/// TCP ve TLS ağ işlemleri, basit HTTP/HTTPS istemcisi. `Async` ile başlayanlar `await` ile kullanılır.
 use std.task
 use std.thread.Mutex
+extern y_tls_open(fd: Int, p: *Byte, n: Int) -> Int
+extern y_tls_read(h: Int, buf: *Byte, n: Int) -> Int
+extern y_tls_write(h: Int, p: *Byte, n: Int) -> Int
+extern y_tls_finish(h: Int) -> Int
+extern y_tls_free(h: Int)
 extern y_tcp_connect(p: *Byte, n, port: Int) -> Int
 extern y_tcp_listen(p: *Byte, n, port: Int) -> Int
 extern y_tcp_accept(fd: Int) -> Int
@@ -20,20 +25,29 @@ check(n: Int) -> Int! = if n < 0: Err(last_os_error()) else Ok(n)
 check_port(p: Int) -> Int! = if p < 0 or p > 65535: fail(local_text("geçersiz port: {p}")) else Ok(p)
 
 /// Açık TCP bağlantısı; kapsamdan çıkınca kapanır.
-pub type Connection(fd: Int, pending: List[Byte], scanned: Int)
+pub type Connection(fd, tls: Int, pending: List[Byte], scanned: Int)
     pub open(host: &String, port: Int) -> Connection!
         check_port(port)?
         fd := check(unsafe
             y_tcp_connect(host.as_ptr(), host.len(), port)).context("{host}:{port}")?
-        Ok(Connection(fd:, pending: [], scanned: 0))
+        Ok(Connection(fd:, tls: 0, pending: [], scanned: 0))
+    /// Şifreli (TLS) bağlantı. Sertifika ve sunucu adı doğrulanır; sistemde OpenSSL kurulu olmalıdır.
+    pub open_secure(host: &String, port: Int) -> Connection!
+        var c = Connection.open(host, port)?
+        c.set_timeout(30000)?
+        // 0: hata. Adres negatif görünebilir (Android işaretçileri etiketler).
+        c.tls = unsafe: y_tls_open(c.fd, host.as_ptr(), host.len())
+        if c.tls == 0: return fail("{host}:{port}: {last_os_error()}")
+        c.set_timeout(0)?
+        Ok(c)
     pub write(~self, text: &String) -> ()!
-        check(unsafe: y_tcp_write(.fd, text.as_ptr(), text.len()))?
+        check(unsafe: if .tls != 0: y_tls_write(.tls, text.as_ptr(), text.len()) else y_tcp_write(.fd, text.as_ptr(), text.len()))?
         Ok(())
     /// Tek seferde gelen baytlar; boş liste karşı tarafın kapattığını gösterir.
     pub read_bytes(~self) -> List[Byte]!
         if not .pending.is_empty(): return Ok(.take_all())
         var buf = [0 as Byte; 4096]
-        n := check(unsafe: y_tcp_read(.fd, ptr_of(&buf[0]), 4096))?
+        n := check(unsafe: if .tls != 0: y_tls_read(.tls, ptr_of(&buf[0]), 4096) else y_tcp_read(.fd, ptr_of(&buf[0]), 4096))?
         Ok((0..n).map(i => buf[i]).collect())
     /// '\n'e kadar okur (satır sonu hariç); bağlantı bittiyse None. Satır en çok 1 MB olabilir.
     pub read_line(~self) -> String?!
@@ -77,6 +91,7 @@ pub type Connection(fd: Int, pending: List[Byte], scanned: Int)
         Ok(())
     /// Yazma yönünü kapatır (karşı taraf dosya sonu görür).
     pub finish(~self) -> ()!
+        if .tls != 0: check(unsafe: y_tls_finish(.tls))?
         check(unsafe: y_tcp_shutdown_write(.fd))?
         Ok(())
     pub peer(self) -> String!
@@ -84,7 +99,9 @@ pub type Connection(fd: Int, pending: List[Byte], scanned: Int)
         check(unsafe: y_tcp_peer(.fd, ptr_of(&s)))?
         Ok(s)
 Connection: Drop
-    drop(~self) = unsafe: y_tcp_close(.fd)
+    drop(~self) = unsafe
+        if .tls != 0: y_tls_free(.tls)
+        y_tcp_close(.fd)
 
 /// Gelen bağlantıları dinleyen soket.
 pub type Listener(fd: Int)
@@ -94,7 +111,7 @@ pub type Listener(fd: Int)
         Ok(Listener(fd: check(unsafe
             y_tcp_listen(host.as_ptr(), host.len(), port)).context("{host}:{port}")?))
     pub accept(self) -> Connection!
-        Ok(Connection(fd: check(unsafe: y_tcp_accept(.fd))?, pending: [], scanned: 0))
+        Ok(Connection(fd: check(unsafe: y_tcp_accept(.fd))?, tls: 0, pending: [], scanned: 0))
     pub port(self) -> Int! = check(unsafe: y_tcp_port(.fd))
 Listener: Drop
     drop(~self) = unsafe: y_tcp_close(.fd)
@@ -104,7 +121,7 @@ Listener: Drop
 pub type AsyncConnection(c: Shared[Mutex[Connection]]): Clone
     pub open(host: &String, port: Int) -> Future[AsyncConnection!] = async_open(host.clone(), port)
     from_fd(fd: Int) -> AsyncConnection
-        AsyncConnection(c: Shared.new(Mutex.new(Connection(fd:, pending: [], scanned: 0))))
+        AsyncConnection(c: Shared.new(Mutex.new(Connection(fd:, tls: 0, pending: [], scanned: 0))))
     pub write(self, text: &String) -> Future[()!] = async_write(.clone(), text.clone())
     /// Tek seferde gelen baytlar; boş liste karşı tarafın kapattığını gösterir.
     pub read_bytes(self) -> Future[List[Byte]!] = async_read(.clone())
@@ -169,39 +186,89 @@ async async_accept(l: AsyncListener) -> AsyncConnection!
         if fd != -2: return Ok(AsyncConnection.from_fd(check(fd)?))
         await task.ready(l.l.fd, false)
 
+/// HTTP yanıtı. Başlık adları küçük harflidir.
 pub type Response(pub status: Int, pub headers: Map[String, String], pub body: String)
-type Request(name: String, port: Int, text: String)
-request(url: &String) -> Request!
-    if url.starts_with("https://"): return fail(local_text("HTTPS desteklenmiyor"))
-    Some((_, rest)) := url.split_once("http://") else return fail(local_text("geçersiz adres: {url}"))
+type Request(name: String, port: Int, secure: Bool, text: String)
+one_line(s: &String) -> Bool = not s.bytes().iter().any(b => *b < 32 or *b == 127)
+request(method, url: &String, headers: &Map[String, String], body: &String) -> Request!
+    Some((scheme, rest)) := url.split_once("://") else return fail(local_text("geçersiz adres: {url}"))
+    secure := scheme == "https"
+    if not secure and scheme != "http": return fail(local_text("geçersiz adres: {url}"))
     (host, path) := when rest.split_once("/"): Some((h, p)) -> (h, "/" + p), None -> (rest, "/")
     (name, port) := when host.split_once(":")
-        Some((n, p)) -> (n, p.to_int().ok_or("geçersiz port: {p}")?)
-        None -> (host.clone(), 80)
+        Some((n, p)) -> (n, p.to_int().ok_or(local_text("geçersiz port: {p}"))?)
+        None -> (host.clone(), if secure: 443 else 80)
     if path.words().len() != 1 or host.words().len() != 1: return fail(local_text("adres boşluk içeremez"))
-    text := "GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: net\r\nConnection: close\r\n\r\n"
-    Ok(Request(name:, port:, text:))
-response(raw: &String) -> Response!
+    if method.words().len() != 1 or not (one_line(method) and one_line(url)): return fail(local_text("geçersiz HTTP isteği"))
+    var text = "{method} {path} HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n"
+    var agent = false
+    for (k, v) in headers
+        // Satır sonu içeren başlık, isteğe başka başlıklar sokabilir.
+        if k.words().len() != 1 or k.contains(":") or not (one_line(k) and one_line(v)): return fail(local_text("geçersiz HTTP başlığı: {k}"))
+        if k.to_lower() == "user-agent": agent = true
+        text += "{k}: {v}\r\n"
+    if not agent: text += "User-Agent: net\r\n"
+    if not body.is_empty() or method == "POST" or method == "PUT": text += "Content-Length: {body.len()}\r\n"
+    Ok(Request(name:, port:, secure:, text: text + "\r\n" + body))
+/// Gelen baytlardaki yanıtın toplam uzunluğu; başlık bitmediyse ya da uzunluk bildirilmediyse None.
+expected(all: &List[Byte], from: Int, bodyless: Bool) -> Int?
+    for i in from..(all.len() - 3)
+        if all[i] == 13 and all[i + 1] == 10 and all[i + 2] == 13 and all[i + 3] == 10
+            head := String.from_bytes(all[..i].to_list()).ok()?
+            parts := head.split(" ")
+            status := parts.get(1)?.to_int()?
+            if bodyless or status == 204 or status == 304: return Some(i + 4)
+            for line in head.lines()
+                if Some((k, v)) := line.split_once(":"): if k.to_lower() == "content-length": return Some(i + 4 + v.trim().to_int()?.max(0))
+            return None
+    None
+response(raw: List[Byte], bodyless: Bool) -> Response!
+    total := expected(&raw, 0, bodyless)
+    if Some(n) := total: if raw.len() < n: return fail(local_text("HTTP yanıtı yarıda kesildi"))
+    raw := String.from_bytes(raw)?
     (head, body) := when raw.split_once("\r\n\r\n"): Some(x) -> x, None -> return fail(local_text("geçersiz HTTP yanıtı"))
     lines := head.lines()
     parts := lines[0].split(" ")
     if parts.len() < 2: return fail(local_text("geçersiz HTTP yanıtı"))
-    status := parts[1].to_int().ok_or("geçersiz HTTP durum kodu")?
+    status := parts[1].to_int().ok_or(local_text("geçersiz HTTP yanıtı"))?
     var headers = Map.new()
     for line in lines[1..lines.len()]
         if Some((k, v)) := line.split_once(":"): headers.insert(k.to_lower(), v.trim())
     Ok(Response(status:, headers:, body:))
-/// Şifresiz HTTP GET (`http://`). HTTPS desteklenmez.
-pub http_get(url: &String) -> Response!
-    q := request(url)?
-    var c = Connection.open(q.name, q.port)?
+send(q: &Request, bodyless: Bool) -> Response!
+    var c = if q.secure: Connection.open_secure(q.name, q.port)? else Connection.open(q.name, q.port)?
     c.set_timeout(30000)?
     c.write(q.text)?
-    response(c.read_all()?)
+    // Uzunluk bildirildiyse o kadar okunur; sunucunun bağlantıyı kapatması beklenmez.
+    var all: List[Byte] = []
+    var total: Int? = None
+    loop
+        b := c.read_bytes()?
+        if b.is_empty(): break
+        from := (all.len() - 3).max(0)
+        all.append(b)
+        if total.is_none(): total = expected(&all, from, bodyless)
+        if Some(n) := total: if all.len() >= n
+            all.truncate(n)
+            break
+    response(all, bodyless)
+/// HTTP isteği gönderir; `https://` adreslerinde sertifika ve sunucu adı doğrulanır.
+/// Yönlendirmeler izlenmez: 3xx yanıtın `location` başlığına bakın.
+pub http_request(method, url: &String, headers: &Map[String, String], body: &String) -> Response!
+    send(&request(method, url, headers, body)?, method == "HEAD")
+/// HTTP GET (`http://` ya da `https://`).
+pub http_get(url: &String) -> Response! = http_request("GET", url, &Map.new(), "")
+/// Gövdeyi `content_type` türüyle gönderir.
+pub http_post(url, content_type, body: &String) -> Response!
+    http_request("POST", url, &["Content-Type": content_type.clone()], body)
 /// `http_get`in `await` ile kullanılanı. Süre sınırı için `task.timeout` ile sarın.
 pub http_get_async(url: &String) -> Future[Response!] = async_get(url.clone())
 async async_get(url: String) -> Response!
-    q := request(url)?
+    q := request("GET", url, &Map.new(), "")?
+    // TLS el sıkışması engelleyicidir; ayrı iş parçacığında yürür.
+    if q.secure: return await task.blocking(move () => send(&q, false))
     c := await AsyncConnection.open(q.name, q.port)?
     await c.write(q.text)?
-    response((await c.read_all())?)
+    while (await async_fill(c.clone()))? > 0: ()
+    raw := c.c.lock().take_all()
+    response(raw, false)

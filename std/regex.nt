@@ -1,0 +1,420 @@
+/// Düzenli ifadeler. Arama süresi metnin uzunluğuyla doğru orantılıdır; hiçbir desen programı kilitlemez.
+/// Bu yüzden geri başvuru (`\1`) ve bakınma (`(?=...)`) yoktur.
+/// `(a?)+` gibi boş eşleşebilen parçaların yinelenmesinde sonuç, geri izlemeli motorlardan farklı olabilir.
+///
+/// Desen: `. [a-z] [^a-z] \d \w \s \D \W \S \b \B ^ $ * + ? {2,5} *? +? ?? a|b (...) (?:...) (?<ad>...)`.
+/// Başa yazılan `(?i)` büyük/küçük harf ayırmaz, `(?m)` ile `^ $` satır başı/sonudur, `(?s)` ile `.` satır sonuna da uyar.
+
+type Item: Clone
+    Range(Char, Char)
+    Kind(Char)
+
+type Node: Clone
+    Empty
+    One(Char)
+    Any
+    Class(List[Item], Bool)
+    Assert(Char)
+    Seq(List[Node])
+    Alt(List[Node])
+    Repeat(Box[Node], Int, Int, Bool)
+    Group(Box[Node], Int)
+
+type Op: Clone
+    Char(Char)
+    Any
+    Class(List[Item], Bool)
+    Assert(Char)
+    Split(Int, Int)
+    Jump(Int)
+    Save(Int)
+    Match
+
+is_word(c: Char) -> Bool = c == '_' or c.is_letter() or c.is_number()
+kind(k, c: Char) -> Bool = when k
+    'd' -> c.digit().is_some()
+    'D' -> not c.digit().is_some()
+    'w' -> is_word(c)
+    'W' -> not is_word(c)
+    's' -> c.is_space()
+    _ -> not c.is_space()
+
+/// `at` konumundan önceki karakter.
+before(s: &String, at: Int) -> Char?
+    var i = at - 1
+    while i > 0 and s.byte_at(i).unwrap() & 0xC0 == 0x80: i -= 1
+    if i < 0: None else s.chars_from(i).next()
+same(a, b: Char) -> Bool = a.to_lower() == b.to_lower() or a.to_upper() == b.to_upper()
+/// `$1`, `$ad`, `${ad}`, `$$`.
+expand(m: &Match, with: &String) -> String
+    var out = ""
+    s := with.chars().collect()
+    var i = 0
+    while i < s.len()
+        if s[i] != '$' or i + 1 == s.len()
+            out.push_char(s[i])
+            i += 1
+            continue
+        i += 1
+        if s[i] == '$'
+            out.push_char('$')
+            i += 1
+            continue
+        braced := s[i] == '{'
+        if braced: i += 1
+        var key = ""
+        while i < s.len() and is_word(s[i])
+            key.push_char(s[i])
+            i += 1
+        if braced and i < s.len() and s[i] == '}': i += 1
+        g := when key.to_int(): Some(k) -> m.group(k), None -> m.name(key)
+        out += g.unwrap_or("")
+    out
+
+type Parser(s: List[Char], i: Int, names: Map[String, Int], groups: Int)
+    peek(self) -> Char? = .s.get(.i).cloned()
+    eat(~self, c: Char) -> Bool
+        hit := .peek() == Some(c)
+        if hit: .i += 1
+        hit
+    bad[T](self, m: String) -> T! = fail(local_text("geçersiz desen ({.i + 1}. karakter): {local_text(m)}"))
+    alt(~self, depth: Int) -> Node!
+        if depth > 200: return .bad("çok fazla iç içe grup")
+        var arms = [.seq(depth)?]
+        while .eat('|'): arms.push(.seq(depth)?)
+        Ok(if arms.len() == 1: arms.pop().unwrap() else Node.Alt(arms))
+    seq(~self, depth: Int) -> Node!
+        var out = []
+        while Some(c) := .peek()
+            if c == '|' or c == ')': break
+            n := .atom(depth)?
+            out.push(.repeat(n)?)
+        Ok(if out.is_empty(): Node.Empty else Node.Seq(out))
+    repeat(~self, n: Node) -> Node!
+        var n = n
+        var times = 0
+        loop
+            at := .i
+            (lo, hi) := when .peek()
+                Some('*') -> (0, -1)
+                Some('+') -> (1, -1)
+                Some('?') -> (0, 1)
+                Some('{') -> when .counts()
+                    Some(x) -> x
+                    None -> return .bad("süslü parantez içinde sayı bekleniyordu; düz karakter için önüne ters bölü koyun")
+                _ -> return Ok(n)
+            if times > 0 or n is Node.Assert(_)
+                .i = at
+                return .bad("yinelenecek bir şey yok")
+            .i += 1
+            if hi >= 0 and lo > hi or lo.max(hi) > 1000: return .bad("yineleme sayısı 0-1000 arasında ve sıralı olmalı")
+            lazy := .eat('?')
+            n = Node.Repeat(Box.new(n), lo, hi, lazy)
+            times += 1
+    /// `{2}`, `{2,}`, `{2,5}`; imleç kapanış ayracında kalır.
+    counts(~self) -> (Int, Int)?
+        .i += 1
+        lo := .number()?
+        var hi = lo
+        if .eat(','): hi = if .peek() == Some('}'): -1 else .number()?
+        if .peek() == Some('}'): Some((lo, hi)) else None
+    number(~self) -> Int?
+        var s = ""
+        while Some(c) := .peek()
+            if not c.digit().is_some() or s.len() > 6: break
+            s.push_char(c)
+            .i += 1
+        s.to_int()
+    atom(~self, depth: Int) -> Node!
+        c := .peek().unwrap()
+        .i += 1
+        Ok(when c
+            '.' -> Node.Any
+            '^' | '$' -> Node.Assert(c)
+            '[' -> .class()?
+            '(' -> .group(depth)?
+            '*' | '+' | '?' | '{' ->
+                .i -= 1
+                return .bad("yinelenecek bir şey yok")
+            '\\' ->
+                Some(e) := .peek() else return .bad("desen '\\' ile bitemez")
+                when e
+                    'b' | 'B' ->
+                        .i += 1
+                        Node.Assert(e)
+                    _ -> when .escape()?
+                        Item.Range(a, _) -> Node.One(a)
+                        k -> Node.Class([k], false)
+            _ -> Node.One(c))
+    /// `\` sonrası.
+    escape(~self) -> Item!
+        Some(e) := .peek() else return .bad("desen '\\' ile bitemez")
+        one := (c: Char) => Item.Range(c, c)
+        r := when e
+            'd' | 'D' | 'w' | 'W' | 's' | 'S' -> Item.Kind(e)
+            'n' -> one('\n')
+            't' -> one('\t')
+            'r' -> one('\r')
+            _ if is_word(e) -> return .bad("bilinmeyen kaçış '\\{e}'")
+            _ -> one(e)
+        .i += 1
+        Ok(r)
+    class(~self) -> Node!
+        neg := .eat('^')
+        var items = []
+        loop
+            Some(c) := .peek() else return .bad("']' eksik")
+            .i += 1
+            if c == ']' and not items.is_empty(): return Ok(Node.Class(items, neg))
+            a := if c == '\\': .escape()? else Item.Range(c, c)
+            range := .peek() == Some('-') and .i + 1 < .s.len() and .s[.i + 1] != ']'
+            when a
+                Item.Range(lo, _) if range ->
+                    .i += 1
+                    d := .peek().unwrap()
+                    .i += 1
+                    hi := when if d == '\\': .escape()? else Item.Range(d, d)
+                        Item.Range(x, _) -> x
+                        _ -> return .bad("aralığın sonu tek karakter olmalı")
+                    if lo > hi: return .bad("aralık ters: '{lo}-{hi}'")
+                    items.push(Item.Range(lo, hi))
+                a -> items.push(a)
+    group(~self, depth: Int) -> Node!
+        var name: String? = None
+        var capture = true
+        if .eat('?')
+            if .eat(':')
+                capture = false
+            else
+                .eat('P')
+                if not .eat('<') or .peek() == Some('=') or .peek() == Some('!'): return .bad("desteklenmeyen grup türü")
+                var n = ""
+                while Some(c) := .peek()
+                    if not is_word(c): break
+                    n.push_char(c)
+                    .i += 1
+                if n.is_empty() or not .eat('>') or .names.contains(&n): return .bad("geçersiz grup adı")
+                name = Some(n)
+        id := .groups + 1
+        if capture: .groups = id
+        if Some(n) := name: .names.insert(n, id)
+        n := .alt(depth + 1)?
+        if not .eat(')'): return .bad("')' eksik")
+        Ok(if capture: Node.Group(Box.new(n), id) else n)
+
+const MAX_OPS: Int = 20000
+
+emit(n: &Node, ops: ~List[Op])
+    // Sınır aşıldıysa gerisi üretilmez; `new` hata verir.
+    if ops.len() > MAX_OPS: return
+    when n
+        Node.Empty -> ()
+        Node.One(c) -> ops.push(Op.Char(*c))
+        Node.Any -> ops.push(Op.Any)
+        Node.Class(l, neg) -> ops.push(Op.Class(l.clone(), *neg))
+        Node.Assert(c) -> ops.push(Op.Assert(*c))
+        Node.Seq(l) -> for x in l: emit(x, ops)
+        Node.Alt(l) ->
+            var ends = []
+            for (i, x) in l.iter().enumerate()
+                if i + 1 == l.len()
+                    emit(x, ops)
+                else
+                    at := ops.len()
+                    ops.push(Op.Match)
+                    emit(x, ops)
+                    ends.push(ops.len())
+                    ops.push(Op.Match)
+                    ops[at] = Op.Split(at + 1, ops.len())
+            for e in ends: ops[e] = Op.Jump(ops.len())
+        Node.Group(x, id) ->
+            ops.push(Op.Save(id * 2))
+            emit(&**x, ops)
+            ops.push(Op.Save(id * 2 + 1))
+        Node.Repeat(x, lo, hi, lazy) ->
+            split := (a, b: Int) => if *lazy: Op.Split(b, a) else Op.Split(a, b)
+            for _ in 0..*lo
+                had := ops.len()
+                emit(&**x, ops)
+                if ops.len() == had: break
+            if *hi < 0
+                at := ops.len()
+                ops.push(Op.Match)
+                emit(&**x, ops)
+                ops.push(Op.Jump(at))
+                ops[at] = split(at + 1, ops.len())
+            else
+                var skips = []
+                for _ in *lo..*hi
+                    skips.push(ops.len())
+                    ops.push(Op.Match)
+                    emit(&**x, ops)
+                for at in skips: ops[at] = split(at + 1, ops.len())
+
+/// Bulunan parça. Konumlar bayt cinsindendir: `text[m.start..m.end]`.
+pub type Match(pub start, pub end: Int, pub text: String, groups: List[String?], names: Shared[Map[String, Int]]): Clone
+    /// `i`. grup; 0 tüm parçadır. Grup eşleşmeye katılmadıysa None.
+    pub group(self, i: Int) -> String? = .groups.get(i).cloned().otherwise(Some(None)).unwrap()
+    /// `(?<ad>...)` grubu.
+    pub name(self, n: &String) -> String? = .group(.names.get(n).cloned()?)
+    /// Desendeki grup sayısı (0. dahil).
+    pub group_count(self) -> Int = .groups.len()
+Match: Show
+    show(self, out: ~String) = out.push(.text)
+
+/// Bir adımda sırada bekleyen durumlar ve her birinin grup konumları.
+type Threads(list: List[Int], seen: List[Int], caps: List[Int])
+
+/// Derlenmiş desen. Aynı desen çok kez kullanılacaksa bir kez oluşturun.
+pub type Regex(ops: List[Op], slots: Int, names: Shared[Map[String, Int]], fold, multi, dot_all: Bool, first: String): Clone
+    pub new(pattern: &String) -> Regex!
+        var p = Parser(s: pattern.chars().collect(), i: 0, names: [:], groups: 0)
+        (var fold, var multi, var dot_all) := (false, false, false)
+        if pattern.starts_with("(?") and p.s.len() > 2 and (p.s[2] == 'i' or p.s[2] == 'm' or p.s[2] == 's')
+            p.i = 2
+            loop
+                if p.eat('i'): fold = true
+                else if p.eat('m'): multi = true
+                else if p.eat('s'): dot_all = true
+                else if p.eat(')'): break
+                else return p.bad("desteklenmeyen grup türü")
+        root := p.alt(0)?
+        if p.i < p.s.len(): return p.bad("fazladan ')'")
+        var ops = []
+        emit(&root, ~ops)
+        ops.push(Op.Match)
+        if ops.len() > MAX_OPS: return fail(local_text("desen çok büyük"))
+        // Desen düz karakterlerle başlıyorsa arama doğrudan onların geçtiği yere atlar.
+        var first = ""
+        if not fold: for o in &ops
+            when o
+                Op.Char(c) -> first.push_char(*c)
+                _ -> break
+        Ok(Regex(ops:, slots: p.groups * 2 + 2, names: Shared.new(p.names), fold:, multi:, dot_all:, first:))
+    pub is_match(self, text: &String) -> Bool = .run(text, 0, true).is_some()
+    /// İlk eşleşme.
+    pub find(self, text: &String) -> Match? = .run(text, 0, false).map(c => .to_match(text, &c))
+    /// Örtüşmeyen tüm eşleşmeler.
+    pub find_all(self, text: &String) -> List[Match]
+        var out = []
+        .each(text, c => out.push(.to_match(text, c)))
+        out
+    /// Tüm eşleşmeleri değiştirir. `with` içinde `$1`, `$ad`, `${ad}` gruptur, `$$` dolar işaretidir.
+    pub replace(self, text, with: &String) -> String = .replace_with(text, m => expand(m, with))
+    /// Her eşleşmenin yerine `f` sonucunu koyar.
+    pub replace_with[F: Fn(&Match) -> String](self, text: &String, f: F) -> String
+        var out = ""
+        var at = 0
+        for m in .find_all(text)
+            out += text[at..m.start]
+            out += f(&m)
+            at = m.end
+        out += text[at..]
+        out
+    /// Eşleşmelerin arasında kalan parçalar.
+    pub split(self, text: &String) -> List[String]
+        var out = []
+        var at = 0
+        for m in .find_all(text)
+            out.push(text.slice(at, m.start))
+            at = m.end
+        out.push(text.slice(at, text.len()))
+        out
+
+    each[F: Fn(&List[Int]) -> ()](self, text: &String, f: F)
+        var at = 0
+        while at <= text.len()
+            Some(c) := .run(text, at, false) else return
+            f(&c)
+            // Boş eşleşmeden sonra bir karakter ilerlenir.
+            at = if c[1] > c[0]: c[1] else c[1] + text.chars_from(c[1]).next().map(c => c.byte_len()).unwrap_or(1)
+    to_match(self, text: &String, c: &List[Int]) -> Match
+        g := (0..c.len() / 2).map(i => if c[2 * i] < 0 or c[2 * i + 1] < 0: None else Some(text.slice(c[2 * i], c[2 * i + 1]))).collect()
+        Match(start: c[0], end: c[1], text: text.slice(c[0], c[1]), groups: g, names: .names.clone())
+
+    /// Tüm durumları metin üzerinde birlikte ilerletir. Sonuç: grupların bayt konumları.
+    run(self, text: &String, start: Int, any: Bool) -> List[Int]?
+        n := .ops.len()
+        new := () => Threads(list: [], seen: List.filled(-1, n), caps: List.filled(-1, n * .slots))
+        (var now, var next) := (new(), new())
+        var best: List[Int]? = None
+        var pos = start
+        var prev = before(text, start)
+        var it = text.chars_from(start)
+        var c = it.next()
+        var stack = []
+        loop
+            if now.list.is_empty()
+                if best.is_some(): break
+                // Bekleyen durum yok: ilk karakterlerin geçtiği yere atla.
+                if not .first.is_empty()
+                    Some(at) := text.find_from(.first, pos) else break
+                    if at > pos
+                        pos = at
+                        prev = before(text, at)
+                        it = text.chars_from(at)
+                        c = it.next()
+            if best.is_none()
+                var caps = List.filled(-1, .slots)
+                caps[0] = pos
+                .add(~now, 0, pos, prev, c, caps, ~stack)
+            size := c.map(c => c.byte_len()).unwrap_or(0)
+            peek := it.next()
+            next.list.clear()
+            for t in 0..now.list.len()
+                pc := now.list[t]
+                base := pc * .slots
+                hit := when (&.ops[pc], c)
+                    (Op.Match, _) ->
+                        if any: return Some([])
+                        var b = now.caps[base..base + .slots].to_list()
+                        b[1] = pos
+                        best = Some(b)
+                        break
+                    (_, None) -> false
+                    (Op.Char(x), Some(c)) -> *x == c or .fold and same(*x, c)
+                    (Op.Any, Some(c)) -> .dot_all or c != '\n'
+                    (Op.Class(l, neg), Some(c)) -> .in_class(l, c) != *neg
+                    _ -> false
+                if hit: .add(~next, pc + 1, pos + size, c, peek, now.caps[base..base + .slots].to_list(), ~stack)
+            if c.is_none(): break
+            pos += size
+            prev = c
+            c = peek
+            t := now
+            now = next
+            next = t
+        best
+    in_class(self, l: &List[Item], c: Char) -> Bool
+        one := (c: Char) => l.iter().any(x => when x
+            Item.Range(a, b) -> *a <= c and c <= *b
+            Item.Kind(k) -> kind(*k, c))
+        one(c) or .fold and (one(c.to_lower()) or one(c.to_upper()))
+    /// `pc`den karakter tüketmeden ulaşılan durumları önceliğe göre ekler.
+    add(self, to: ~Threads, pc, pos: Int, prev, next: Char?, var c: List[Int], stack: ~List[(Int, Int, Int)])
+        stack.push((pc, 0, 0))
+        while Some((pc, slot, old)) := stack.pop()
+            if pc < 0
+                c[slot] = old
+                continue
+            // `seen[pc]`, durumun listedeki yeridir; liste her adımda boşaldığı için doğrulanır.
+            i := to.seen[pc]
+            if i >= 0 and i < to.list.len() and to.list[i] == pc: continue
+            to.seen[pc] = to.list.len()
+            to.list.push(pc)
+            when &.ops[pc]
+                Op.Jump(a) -> stack.push((*a, 0, 0))
+                Op.Split(a, b) ->
+                    stack.push((*b, 0, 0))
+                    stack.push((*a, 0, 0))
+                Op.Save(k) ->
+                    stack.push((-1, *k, c[*k]))
+                    c[*k] = pos
+                    stack.push((pc + 1, 0, 0))
+                Op.Assert(k) -> if .holds(*k, pos, prev, next): stack.push((pc + 1, 0, 0))
+                _ ->
+                    for (j, x) in c.iter().enumerate(): to.caps[pc * .slots + j] = *x
+    holds(self, k: Char, pos: Int, prev, next: Char?) -> Bool = when k
+        '^' -> prev.is_none() or .multi and prev == Some('\n')
+        '$' -> next.is_none() or .multi and next == Some('\n')
+        _ -> ((prev.map(is_word) == Some(true)) != (next.map(is_word) == Some(true))) == (k == 'b')

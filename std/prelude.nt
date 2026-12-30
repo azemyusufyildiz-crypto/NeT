@@ -564,6 +564,10 @@ String
             ptr_offset(.ptr, start), len: end - start, cap: -1, life: None)
     /// Tümünün kopyasız görünümü.
     pub as_view(self) -> StringView = .part(0, .len)
+    /// `start` bayt konumundan başlayan karakterler.
+    pub chars_from(self, start: Int) -> Chars
+        .check_range(start, .len)
+        Chars(text: self, pos: start)
     pub chars(self) -> Chars = Chars(text: self, pos: 0)
     pub iter(self) -> Chars = .chars()
     matches_at(self, i: Int, p: &String) -> Bool

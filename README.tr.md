@@ -325,7 +325,8 @@ hata[E0101]: tanımsız isim: 'saya'
 | *(her yerde hazır)* | `print`, `String`, `List`, `Map`, `Set`, `Option`, `Result`, `Box`, `Shared`, yineleyiciler |
 | `std.fs` | dosya ve klasör işlemleri |
 | `std.json` | JSON okuma ve yazma |
-| `std.net` | TCP (engelleyen ve async), basit HTTP istemcisi |
+| `std.net` | TCP (engelleyen ve async), HTTP/HTTPS istemcisi |
+| `std.regex` | düzenli ifadeler (doğrusal süre) |
 | `std.thread` | iş parçacığı, `scope`, `par_iter`, `Mutex`, kanal, `Atomic` |
 | `std.task` | async görevler, süre sınırı, arka plan işleri |
 | `std.time` | tarih, saat, kronometre |
@@ -442,7 +443,7 @@ docs/                 kitapçık, belirtim, mimari, logo
 ## Sınırlar
 
 - Windows ve macOS desteklenmez. Linux için CI tanımı hazırdır ama henüz çalıştırılmamıştır.
-- HTTPS/TLS, düzenli ifade ve merkezî paket kaydı yoktur.
+- Merkezî paket kaydı yoktur. HTTPS için programın çalıştığı makinede OpenSSL (`libssl`) gerekir.
 - Const generic, `where` ve tip takma adı yoktur.
 - Async yürütücü tek iş parçacıklıdır, on binlerce eşzamanlı bağlantı için uygun değildir.
 - Sürüm 1.0'a kadar dil değişebilir.

@@ -1,0 +1,18 @@
+// Düzenli ifadeler: gruplar, bayraklar, hatalar, kötü niyetli desenler.
+use std.regex.Regex
+r = Regex.new(`(\w+)@(?<alan>\w+)\.com`)?
+m = r.find("yaz: ada@örnek.com, x@y.com") else panic("yok")
+print(m.start, m.end, m, m.group(1), m.name("alan"), m.name("z"), m.group(9), m.group_count())
+print(r.find_all("ada@a.com x@y.com").len(), r.replace("ada@a.com, x@y.com", "$alan/$1 $$ $\{1\}x"))
+print(Regex.new("(?i)ÇAY|şeker")?.find_all("çay ŞEKER Çay"))
+print(Regex.new(`\s*,\s*`)?.split("a , b,c"), Regex.new("x*")?.replace("abxxc", "-"))
+print(Regex.new("(?m)^\\w+$")?.find_all("bir\niki uc\ndort"), Regex.new(`\bçığ\b`)?.is_match("bir çığ düştü"))
+print(Regex.new(`\d{4}-\d{2}`)?.replace_with("2024-05 ve 1999-12", m => m.text.reversed()))
+for p in ["(", ")", "a**", "[a", `a{3,1}`, "\\", "(?=a)", "\\1", "*a", "[z-a]", `a{2000}`, `((a{900}){900})`, "(?<a>x)(?<a>y)", `a{x}`, "(?i"]
+    print(p, Regex.new(p).err().unwrap())
+print(Regex.new("(a*)*b")?.is_match("a".repeat(20000)), Regex.new("(a|aa)+$")?.is_match("a".repeat(5000) + "b"))
+s = "lorem ipsum dolor ".repeat(20000) + "kod-1234"
+print(Regex.new(`[a-z]+-\d+`)?.find(s).map(m => m.text), Regex.new(`kod-(\d+)`)?.find(s).map(m => m.group(1)))
+print(Regex.new("")?.find_all("ığ").iter().map(m => m.start).collect(), Regex.new(`((?:){1000}){1000}`)?.is_match(""))
+print(Regex.new("a*?b|a+")?.find("aaac"), Regex.new("(?s)a.b")?.is_match("a\nb"), Regex.new("a.b")?.is_match("a\nb"))
+print(Regex.new("[^\\w ]")?.replace("a-b c!ğ", "."), Regex.new("(a)|(b)")?.find("b").map(m => (m.group(1), m.group(2))))

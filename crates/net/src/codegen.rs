@@ -36,7 +36,7 @@ impl Mirs {
             return Some(b.clone());
         }
         let ds = crate::driver::lower_std(p, f, self)?;
-        assert!(ds.is_empty(), "standart kütüphane hatası: {}", ds[0].msg);
+        assert!(ds.is_empty(), "standart kütüphane hatası: {}: {}", p.fns[f].name, ds[0].msg);
         self.fns.borrow().get(&f).cloned()
     }
 }

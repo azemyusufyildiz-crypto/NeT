@@ -321,7 +321,7 @@ impl Infer {
         let d = Diag::error("E0203", o.span, format!("'{ts}' tipi '{bs}' sınırını sağlamıyor"));
         match (&o.bound, &t) {
             (Bound::Trait(i, _), Ty::Adt(..)) if ["Show", "Eq", "Ord", "Clone", "Hash", "Default"].contains(&&*p.traits[*i].name) => {
-                d.help(format!("tanıma `with {}` ekleyin ya da trait'i elle uygulayın", p.traits[*i].name))
+                d.help(format!("tanıma `: {}` ekleyin ya da trait'i elle uygulayın", p.traits[*i].name))
             }
             (Bound::Trait(..), Ty::Param(_, n)) => d.help(format!("generic parametreye sınır ekleyin: [{n}: {bs}]")),
             (Bound::Owned | Bound::Send, _) => d.help("değer ödünç alınmış referans içermemeli; `move` ile sahipliği geçirin veya `Shared[T]` kullanın"),

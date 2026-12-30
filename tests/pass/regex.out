@@ -1,0 +1,27 @@
+5 19 ada@örnek.com Some("ada") Some("örnek") None None 3
+2 a/ada $ adax, y/x $ xx
+[çay, ŞEKER, Çay]
+["a", "b", "c"] -a-b--c-
+[bir, dort] true
+50-4202 ve 21-9991
+( geçersiz desen (2. karakter): ')' eksik
+) geçersiz desen (1. karakter): fazladan ')'
+a** geçersiz desen (3. karakter): yinelenecek bir şey yok
+[a geçersiz desen (3. karakter): ']' eksik
+a{3,1} geçersiz desen (7. karakter): yineleme sayısı 0-1000 arasında ve sıralı olmalı
+\ geçersiz desen (2. karakter): desen '\' ile bitemez
+(?=a) geçersiz desen (3. karakter): desteklenmeyen grup türü
+\1 geçersiz desen (2. karakter): bilinmeyen kaçış '\1'
+*a geçersiz desen (1. karakter): yinelenecek bir şey yok
+[z-a] geçersiz desen (5. karakter): aralık ters: 'z-a'
+a{2000} geçersiz desen (8. karakter): yineleme sayısı 0-1000 arasında ve sıralı olmalı
+((a{900}){900}) desen çok büyük
+(?<a>x)(?<a>y) geçersiz desen (13. karakter): geçersiz grup adı
+a{x} geçersiz desen (3. karakter): süslü parantez içinde sayı bekleniyordu; düz karakter için önüne ters bölü koyun
+(?i geçersiz desen (4. karakter): desteklenmeyen grup türü
+false false
+Some("kod-1234") Some(Some("1234"))
+[0, 2, 4] true
+Some(aaa) true false
+a.b c.ğ Some((None, Some("b")))
+--- çıkış 0
