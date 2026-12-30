@@ -629,6 +629,7 @@ Uyguladığı trait'ler: Clone, Eq, Hash, Ord, Show
 - `result_copied[T: Clone, E](r: Result[&T, E]) -> Result[T, E]`
 - `fail[T](message: &String) -> Result[T, Error]` — `Err(Error.new(..))` kısaltması.
 - `view_copied(s: StringView) -> String` — Derleyici, `String` beklenen yerde metin parçası bulunca kendisi çağırır.
+- `unsafe merge_halves[T, F: Fn(&T, &T) -> Int](v: *T, t: *T, m: Int, n: Int, f: ~F)`
 
 ## Modül `std.mem`
 

@@ -414,9 +414,11 @@ Aynı işi yapan NeT ve Rust programları, 11 koşunun ortancası (parantezde en
 | mandel (fraktal, kayan nokta) | 38 (38–38) | 38 (38–38) | 1,00 |
 | queens (bitlerle geri izleme) | 5 (5–5) | 5 (5–5) | 1,00 |
 | sieve (asal eleği) | 71 (70–72) | 71 (70–73) | 1,00 |
+| sort (1 milyon sayı) | 30 (27–59) | 29 (27–55) | 1,03 |
 | matmul (matris çarpımı) | 12 (12–12) | 11 (11–12) | 1,09 |
 | edit (metin farkı) | 10 (9–11) | 9 (9–9) | 1,11 |
-| sort (1 milyon sayı) | 28 (28–29) | 22 (22–22) | 1,27 |
+
+`sort`, yeniden yazıldıktan sonra ayrı ve daha oynak bir koşuda ölçüldü. 6 veri türü ve 6 boyda ayrıntılı karşılaştırma: [sıralama raporu](docs/siralama.md).
 
 **`tree`, `string` ve `dyn` neden bu kadar önde?** NeT programları küçük nesneler için kendi bellek ayırıcısını taşır; Rust ise varsayılan olarak sistemin ayırıcısını kullanır ve Android'inki yavaştır. Rust programlarına hızlı bir ayırıcı konursa ya da NeT `NET_ALLOC=system` ile derlenirse farkın çoğu kapanır. Bu, üretilen kodun daha iyi olduğunu göstermez.
 

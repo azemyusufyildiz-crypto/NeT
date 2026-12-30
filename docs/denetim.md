@@ -127,3 +127,5 @@ Sıra değer/riske göredir. Her adım ayrı commit, iki derleyicide aynı deği
 - 1024 bayta kadar parçalar için iş parçacığına özel ayırıcı (`net_rt/src/ayir.rs`). `tests/pass/ayirici.nt` ve `small_allocator_does_not_grow` içerik bozulmasını ve büyümeyi sınar: 400 iş parçacığından sonra 80 KB, iş parçacıkları arası 1 milyon iletiden sonra 276 KB.
 - `Map` 8 girdiye kadar tablo kurmaz, tablo ayrı kutudadır: `Map` 64'ten 40 bayta, `Json` 72'den 48 bayta indi.
 - Kalan: ThreadSanitizer bu aygıtta çalışmadığından ayırıcı onunla sınanmadı.
+
+**Sıralama (30 Aralık 2026).** `sort` genel benchmark'ta Rust'a göre 1,27'den 1,03'e indi, büyük listede tampon yarıya indi. Yöntem, 36 ölçümün tamamı ve geride kalınan durumlar: [siralama.md](siralama.md).

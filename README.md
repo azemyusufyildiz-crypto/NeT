@@ -347,9 +347,11 @@ NeT and Rust programs doing the same work, median of 11 runs with the fastest an
 | mandel (fractal, floating point) | 38 (38–38) | 38 (38–38) | 1.00 |
 | queens (backtracking with bits) | 5 (5–5) | 5 (5–5) | 1.00 |
 | sieve (prime sieve) | 71 (70–72) | 71 (70–73) | 1.00 |
+| sort (1 million numbers) | 30 (27–59) | 29 (27–55) | 1.03 |
 | matmul (matrix multiplication) | 12 (12–12) | 11 (11–12) | 1.09 |
 | edit (text difference) | 10 (9–11) | 9 (9–9) | 1.11 |
-| sort (1 million numbers) | 28 (28–29) | 22 (22–22) | 1.27 |
+
+`sort` was measured in a later, noisier run after its rewrite; a detailed comparison over 6 data shapes and 6 sizes is in [docs/siralama.md](docs/siralama.md) (Turkish).
 
 **Why `tree`, `string` and `dyn` are so far ahead:** NeT programs ship their own allocator for small objects, while Rust uses the system one by default, and Android's is slow. With a fast allocator in the Rust programs, or with `NET_ALLOC=system` in NeT, most of that gap closes. It is not a sign that the generated code is better.
 

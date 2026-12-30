@@ -21,6 +21,18 @@ for n in sizes
         sum = l.iter().map(p => p.i).sum()
         if not ok(l) or sum != n * (n - 1) / 2: bad += 1
 print(sizes.len() * 8, bad)
+// Büyük veri iki yarıda sıralanıp birleştirilir (8 MB sınırı: 16 baytlık 524288 eleman).
+for kind in 0..4
+    n = 530001
+    keys = (0..n).map(i => when kind: 0 -> r.int(0, 1000000), 1 -> r.int(0, 3), 2 -> n - i, _ -> i % 265000).collect()
+    l = keys.iter().enumerate().map(((i, k)) => P(*k, i)).collect()
+    l.sort_by((a, b) => a.k.cmp(&b.k))
+    if not ok(l) or l.iter().map(p => p.i).sum() != n * (n - 1) / 2: print("büyük", kind)
+z = (0..530001).map(i => (i, i)).collect()
+rz = Random.seeded(1)
+z.sort_by((_, _) => rz.int(-1, 2))
+z.sort()
+print(z.iter().enumerate().all(((i, x)) => x.0 == i and x.1 == i))
 // Rastgele karşılaştırma: sıra anlamsız ama her eleman tam bir kez kalır.
 for n in [5, 33, 500, 5000]
     s = (0..n).map(i => "öğe {i}").collect()

@@ -1104,16 +1104,17 @@ insertion_sort[T, F: Fn(&T, &T) -> Int](v: *T, from, n: Int, f: ~F) = unsafe
             ptr_copy(ptr_offset(v, k), ptr_offset(v, k - 1), 1)
             k -= 1
         ptr_write(ptr_offset(v, k), x)
-/// Yan yana iki `w`lik sıralı parçayı iki uçtan birden birleştirir. Karşılaştırma tutarsızsa false;
-/// o durumda `src` bozulmamıştır.
-merge_two[T, F: Fn(&T, &T) -> Int](src, dst: *T, w: Int, f: ~F) -> Bool = unsafe
+/// Yan yana [0, m) ve [m, n) sıralı parçalarını (m = n / 2) iki uçtan birden birleştirir.
+/// Karşılaştırma tutarsızsa false; o durumda `src` bozulmamıştır.
+merge_two[T, F: Fn(&T, &T) -> Int](src, dst: *T, n: Int, f: ~F) -> Bool = unsafe
+    m := n / 2
     var a = src
-    var b = ptr_offset(src, w)
-    var ae = ptr_offset(src, w - 1)
-    var be = ptr_offset(src, 2 * w - 1)
+    var b = ptr_offset(src, m)
+    var ae = ptr_offset(src, m - 1)
+    var be = ptr_offset(src, n - 1)
     var d = dst
-    var de = ptr_offset(dst, 2 * w - 1)
-    for _ in 0..w
+    var de = ptr_offset(dst, n - 1)
+    for _ in 0..m
         r := f(&*b, &*a) < 0
         ptr_copy(d, if r: b else a, 1)
         b = ptr_offset(b, r as Int)
@@ -1124,6 +1125,12 @@ merge_two[T, F: Fn(&T, &T) -> Int](src, dst: *T, w: Int, f: ~F) -> Bool = unsafe
         ae = ptr_offset(ae, -(l as Int))
         be = ptr_offset(be, l as Int - 1)
         de = ptr_offset(de, -1)
+    if n & 1 == 1
+        // Ortadaki eleman hangi parçada kaldıysa oradan gelir.
+        r := addr(a) > addr(ae)
+        ptr_copy(d, if r: b else a, 1)
+        b = ptr_offset(b, r as Int)
+        a = ptr_offset(a, 1 - r as Int)
     addr(a) == addr(ptr_offset(ae, 1)) and addr(b) == addr(ptr_offset(be, 1))
 /// 4 elemanı dallanmadan, kararlı sıralar.
 sort_four[T, F: Fn(&T, &T) -> Int](v, d: *T, f: ~F) = unsafe
@@ -1147,7 +1154,7 @@ sort_four[T, F: Fn(&T, &T) -> Int](v, d: *T, f: ~F) = unsafe
 merge_pass[T, F: Fn(&T, &T) -> Int](src, dst: *T, n, w: Int, f: ~F) = unsafe
     var lo = 0
     while lo < n
-        if lo + 2 * w > n or not merge_two(ptr_offset(src, lo), ptr_offset(dst, lo), w, f)
+        if lo + 2 * w > n or not merge_two(ptr_offset(src, lo), ptr_offset(dst, lo), 2 * w, f)
             mid := n.min(lo + w)
             hi := n.min(lo + 2 * w)
             (var a, var b, var k) := (lo, mid, lo)
@@ -1179,6 +1186,28 @@ merge_sort[T, F: Fn(&T, &T) -> Int](v, t: *T, n: Int, f: ~F) = unsafe
         d = x
         w *= 2
     if addr(s) != addr(v): ptr_copy(v, s, n)
+/// En çok 32 elemanı sıralar. İki yarı `t`de ayrı ayrı sıralanıp `v`ye birleştirilir;
+/// `t`de n + 8 elemanlık yer olmalıdır.
+sort_small[T, F: Fn(&T, &T) -> Int](v, t: *T, n: Int, f: ~F) = unsafe
+    if n < 2: return
+    m := n / 2
+    for (lo, len) in [(0, m), (m, n - m)]
+        (from, to) := (ptr_offset(v, lo), ptr_offset(t, lo))
+        var k = 1
+        if m >= 8
+            tmp := ptr_offset(t, n)
+            sort_four(from, tmp, f)
+            sort_four(ptr_offset(from, 4), ptr_offset(tmp, 4), f)
+            if not merge_two(tmp, to, 8, f): ptr_copy(to, tmp, 8)
+            k = 8
+        else if m >= 4
+            sort_four(from, to, f)
+            k = 4
+        else
+            ptr_copy(to, from, 1)
+        ptr_copy(ptr_offset(to, k), ptr_offset(from, k), len - k)
+        insertion_sort(to, k, len, f)
+    if not merge_two(t, v, n, f): ptr_copy(v, t, n)
 /// Üç elemanın ortancası.
 median[T, F: Fn(&T, &T) -> Int](a, b, c: *T, f: ~F) -> *T = unsafe
     x := f(&*a, &*b) < 0
@@ -1188,19 +1217,33 @@ median[T, F: Fn(&T, &T) -> Int](a, b, c: *T, f: ~F) -> *T = unsafe
     if z == x: b else c
 /// Kararlı bölme; dönen sayı sol tarafın uzunluğu.
 partition[T, F: Fn(&T, &T) -> Int](v, t: *T, n: Int, p: *T, eq: Bool, f: ~F) -> Int = unsafe
+    // Pivotun bit kopyası: `t`ye yazmak onu değiştiremediğinden döngüde yeniden okunmaz.
+    pivot := ptr_read(p)
     var l = 0
     var r = ptr_offset(t, n - 1)
-    for i in 0..n
+    var i = 0
+    while i + 4 <= n
+        // Sabit boylu adım açılır.
+        for j in 0..4
+            x := ptr_offset(v, i + j)
+            left := if eq: not (f(&pivot, &*x) < 0) else f(&*x, &pivot) < 0
+            ptr_copy(ptr_offset(if left: t else r, l), x, 1)
+            l += left as Int
+            r = ptr_offset(r, -1)
+        i += 4
+    for i in i..n
         x := ptr_offset(v, i)
-        left := if eq: not (f(&*p, &*x) < 0) else f(&*x, &*p) < 0
+        left := if eq: not (f(&pivot, &*x) < 0) else f(&*x, &pivot) < 0
         ptr_copy(ptr_offset(if left: t else r, l), x, 1)
         l += left as Int
         r = ptr_offset(r, -1)
+    forget(pivot)
     ptr_copy(v, t, l)
     for i in l..n: ptr_copy(ptr_offset(v, i), ptr_offset(t, n - 1 - (i - l)), 1)
     l
 /// Kararlı hızlı sıralama; bölmeler kötü giderse (`depth` biterse) birleştirmeye döner.
-quick_sort[T, F: Fn(&T, &T) -> Int](v, t: *T, var n, var depth: Int, f: ~F) = unsafe
+/// `low`: varsa bütün elemanlar ondan küçük değildir.
+quick_sort[T, F: Fn(&T, &T) -> Int](v, t: *T, var n, var depth: Int, var low: *T, f: ~F) = unsafe
     var v = v
     while n > 32
         if depth == 0: return merge_sort(v, t, n, f)
@@ -1208,17 +1251,35 @@ quick_sort[T, F: Fn(&T, &T) -> Int](v, t: *T, var n, var depth: Int, f: ~F) = un
         e := n / 8
         at := (i: Int) => ptr_offset(v, i * e)
         p := if n < 128: median(at(1), at(4), at(7), f) else median(median(at(0), at(1), at(2), f), median(at(3), at(4), at(5), f), median(at(6), at(7), ptr_offset(v, n - 1), f), f)
-        var l = partition(v, t, n, p, false, f)
-        // Pivottan küçük yoksa ona eşit olanlar ayrılır; onların sırası kesindir.
-        if l == 0
-            l = partition(v, t, n, p, true, f)
-            v = ptr_offset(v, l)
-        else
-            quick_sort(ptr_offset(v, l), t, n - l, depth, f)
+        // Pivot en küçük değerse ona eşit olanlar ayrılır; onların sırası kesindir.
+        var l = 0
+        if addr(low) == 0 or f(&*low, &*p) < 0
+            // Bölme elemanları taşır; pivotun bit kopyası sağ parça sıralanırken yalnızca okunur.
+            pivot := ptr_read(p)
+            l = partition(v, t, n, p, false, f)
+            if l > 0: quick_sort(ptr_offset(v, l), t, n - l, depth, ptr_of(&pivot), f)
+            forget(pivot)
+        if l > 0
             n = l
             continue
+        l = partition(v, t, n, p, true, f)
+        v = ptr_offset(v, l)
         n -= l
-    if n > 1: merge_sort(v, t, n, f)
+        low = null()
+    sort_small(v, t, n, f)
+// Sıralı [0, m) ve [m, n) parçalarını yerinde birleştirir; `t` m elemanlık tampon.
+pub unsafe merge_halves[T, F: Fn(&T, &T) -> Int](v, t: *T, m, n: Int, f: ~F) = unsafe
+    if f(&*ptr_offset(v, m), &*ptr_offset(v, m - 1)) >= 0: return
+    ptr_copy(t, v, m)
+    (var a, var b, var k) := (0, m, 0)
+    while a < m and b < n
+        (x, y) := (ptr_offset(t, a), ptr_offset(v, b))
+        right := f(&*y, &*x) < 0
+        ptr_copy(ptr_offset(v, k), if right: y else x, 1)
+        b += right as Int
+        a += 1 - right as Int
+        k += 1
+    ptr_copy(ptr_offset(v, k), ptr_offset(t, a), m - a)
 [T] ~ [T]
     /// Salt okunur bakış; `&[T]` beklenen yerde kendiliğinden alınır.
     pub as_slice(self) -> &[T] = Slice(first: &*.first, len: .len)
@@ -1258,8 +1319,11 @@ quick_sort[T, F: Fn(&T, &T) -> Int](v, t: *T, var n, var depth: Int, f: ~F) = un
         var f = f
         base: *T = ptr_of(.first)
         unsafe
-            // Baştaki sıralı parça; liste zaten sıralıysa iş biter.
+            // Baştaki sıralı parça; kesin azalan parça ters çevrilir (eşit eleman yoktur, kararlılık bozulmaz).
             var i = 1
+            if f(&*ptr_offset(base, 1), &*base) < 0
+                while i < n and f(&*ptr_offset(base, i), &*ptr_offset(base, i - 1)) < 0: i += 1
+                SliceMut(first: ~*base, len: i).reverse()
             while i < n and f(&*ptr_offset(base, i), &*ptr_offset(base, i - 1)) >= 0: i += 1
             if i == n: return
             if n <= 20
@@ -1267,9 +1331,14 @@ quick_sort[T, F: Fn(&T, &T) -> Int](v, t: *T, var n, var depth: Int, f: ~F) = un
                 return
             var depth = 0
             while n >> depth > 0: depth += 1
-            buf: *T = alloc_array(n)
-            quick_sort(base, buf, n, 2 * depth, ~f)
-            free_array(buf, n)
+            // 8 MB'tan büyük veride iki yarı ayrı sıralanıp birleştirilir: tampon yarıya iner.
+            m := if n > 8388608 / size_of(base).max(1): n / 2 else 0
+            size := n - m + 8
+            buf: *T = alloc_array(size)
+            if m > 0: quick_sort(base, buf, m, 2 * depth, null(), ~f)
+            quick_sort(ptr_offset(base, m), buf, n - m, 2 * depth, null(), ~f)
+            if m > 0: merge_halves(base, buf, m, n, ~f)
+            free_array(buf, size)
     /// Verilen anahtara göre küçükten büyüğe sıralar.
     pub sort_by_key[K: Ord, F: Fn(&T) -> K](move self, f: F)
         .sort_by((a, b) => f(a).cmp(&f(b)))

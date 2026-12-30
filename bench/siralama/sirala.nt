@@ -1,0 +1,55 @@
+// Kullanım: sirala <tür> <n> [toplam]. En az `toplam` (4 milyon) elemanlık iş yapar; yalnızca sıralamayı ölçer.
+// Çıktı: ms, denetim toplamı, tepe bellek (KB).
+use std.fs
+use std.os
+use std.time.Timer
+
+type Lcg(x: Int)
+    next(~self) -> Int
+        .x = (.x * 1103515245 + 12345) % 2147483648
+        .x
+
+uret(tur: &String, n: Int, r: ~Lcg) -> List[Int]
+    var l = List.with_capacity(n)
+    when *tur
+        "rastgele" -> for _ in 0..n: l.push(r.next())
+        "sirali" -> for i in 0..n: l.push(i)
+        "ters" -> for i in 0..n: l.push(n - i)
+        // Kök n kadar farklı değer.
+        "tekrarli"
+            ->
+            var k = 1
+            while k * k < n: k += 1
+            for _ in 0..n: l.push(r.next() / 8 % k)
+        "esit" -> for _ in 0..n: l.push(r.next() / 8 % 4)
+        "neredeyse"
+            ->
+            // %1 eleman rastgele bir yerle takaslı.
+            for i in 0..n: l.push(i)
+            for _ in 0..n / 100 + 1
+                a := r.next() / 8 % n
+                b := r.next() / 8 % n
+                l.swap(a, b)
+        _ -> panic("tür: {tur}")
+    l
+
+tepe() -> Int
+    for l in fs.read("/proc/self/status").unwrap().lines()
+        if l.starts_with("VmHWM:"): return l.slice(6, l.len() - 2).trim().to_int().unwrap()
+    0
+
+main()
+    a := os.args()
+    n := a[1].to_int().unwrap()
+    var r = Lcg(x: 42)
+    total := if a.len() > 2: a[2].to_int().unwrap() else 4000000
+    k := (total / n).max(1)
+    var v = (0..k).map(_ => uret(&a[0], n, ~r)).collect()
+    t := Timer.start()
+    for l in ~v: l.sort()
+    ms := t.elapsed_ms()
+    var h = 0
+    for l in &v
+        for i in 1..n: assert(l[i - 1] <= l[i])
+        for i in 0..n: h = (h * 31 + l[i]) % 1000000007
+    print("{ms} {h} {tepe()}")
