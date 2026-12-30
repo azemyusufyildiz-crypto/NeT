@@ -2,7 +2,7 @@
 # Downloads a prebuilt NeT release and installs it. Rust is not needed; clang is.
 #   curl -fsSL https://raw.githubusercontent.com/azemyusufyildiz-crypto/NeT/main/get.sh | sh
 # NET_PREFIX: install folder (default: $PREFIX on Termux, otherwise ~/.net)
-# NET_VERSION: a release tag such as v0.2.0 (default: latest)
+# NET_VERSION: a release tag such as v0.2.1 (default: latest)
 set -eu
 
 # Everything runs from main, so a download that is cut off does nothing.

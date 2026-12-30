@@ -9,7 +9,7 @@ pkg install clang
 curl -fsSL https://raw.githubusercontent.com/azemyusufyildiz-crypto/NeT/main/get.sh | sh
 ```
 
-Betik paketi indirir, sha256 özetini doğrular ve `$PREFIX` içine kurar. Başka klasör için `NET_PREFIX`, belirli bir sürüm için `NET_VERSION=v0.2.0` verin.
+Betik paketi indirir, sha256 özetini doğrular ve `$PREFIX` içine kurar. Başka klasör için `NET_PREFIX`, belirli bir sürüm için `NET_VERSION=v0.2.1` verin.
 
 ## Kaynaktan derlemek için gerekenler
 

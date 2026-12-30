@@ -10,7 +10,7 @@ use types.Ty
 // değişkenler için de konum ve tip yazılır; `gdb`/`lldb` ile kaynak düzeyinde izlenir.
 
 /// Derleyici sürümü.
-pub const SURUM: String = "0.2.0"
+pub const SURUM: String = "0.2.1"
 
 pub type Dwarf: Default
     nodes: List[String]

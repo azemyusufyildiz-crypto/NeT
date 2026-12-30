@@ -11,7 +11,7 @@ Hat uçtan uca çalışıyor ve kendini derliyor. Yeniden yazılması gereken bi
 
 | # | Bulgu | Tür | Kanıt |
 |---|---|---|---|
-| B1 | Kapanış ya da fonksiyon, basit (`Copy`) bir yerelin referansını kaçırabiliyordu | bellek güvenliği | yerelde düzeltildi ve `saved_copies_do_not_escape_closures` testi eklendi; **GitHub'daki sürümde ve 0.2.0 paketinde duruyor** |
+| B1 | Kapanış ya da fonksiyon, basit (`Copy`) bir yerelin referansını kaçırabiliyordu | bellek güvenliği | 0.2.1'de düzeltildi (`saved_copies_do_not_escape_closures` testi); 0.2.0 ve öncesi etkilenir |
 | B2 | `json.parse`, vekil çiftin ikinci yarısını denetlemiyor: `"\ud83d\n0041"` sessizce yanlış karakter oluyor | doğruluk | çalıştırıldı |
 | B3 | Boş bir `Map` oluşturmak bile pahalı; bu yüzden çok nesneli 11 MB JSON 675 ms'de okunuyor (aynı metin: Python 159 ms, Node 124 ms) | başarım | 300 bin boş nesne 659 ms, 300 bin sayı 68 ms. Neden: her `Map.new()` rastgele tohum için `/dev/urandom` dosyasını açıyor (`y_entropy`) |
 | B4 | Küçük işte `par_iter` sıralıdan yavaş: 100 elemanda 2,09 ms'ye karşı 0,09 ms | başarım | çalıştırıldı |
