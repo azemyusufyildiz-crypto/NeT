@@ -225,6 +225,14 @@ pub type TypeDecl: Clone
     pub variants: List[(Ident, List[FieldDecl])]
     pub doc: String
 
+/// `type Ad[T] = Tip`
+pub type AliasDecl: Clone
+    pub name: Ident
+    pub is_pub: Bool
+    pub generics: List[GenericParam]
+    pub ty: TypeExpr
+    pub doc: String
+
 pub type TraitDecl: Clone
     pub name: Ident
     pub is_pub: Bool
@@ -278,6 +286,7 @@ pub type TestDecl: Clone
 pub type Item: Clone
     Fn(Shared[FnDecl])
     Type(Shared[TypeDecl])
+    Alias(Shared[AliasDecl])
     Trait(Shared[TraitDecl])
     Impl(Shared[ImplDecl])
     Use(Shared[UseDecl])

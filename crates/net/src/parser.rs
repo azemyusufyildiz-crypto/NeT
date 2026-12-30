@@ -523,6 +523,11 @@ impl Parser {
                 kind = UseKind::Glob;
                 break;
             }
+            if self.is("{") {
+                let d = Diag::error("E0002", self.span(), "'use' içinde süslü parantez kullanılmaz");
+                self.errors.push(d.help("birden çok ad için `use modül.(a, b)` yazın"));
+                return Err(());
+            }
             path.push(self.ident()?);
         }
         if matches!(kind, UseKind::Single(_)) && self.eat("as") {
@@ -582,6 +587,19 @@ impl Parser {
         Ok((n, fs))
     }
 
+    /// `type Ad =` sonrasında varyant değil tip mi var? `A(..)`, `A | B` ve bloklu yazım varyanttır.
+    fn alias_ahead(&self) -> bool {
+        let T::Ident(x) = &self.tok().t else { return true };
+        let n = self.at(1);
+        if &**x == "dyn" || [".", "[", "?", "!"].iter().any(|s| self.is_at(1, s)) && !n.nl {
+            return true;
+        }
+        if self.is_at(1, "(") && !n.nl {
+            return &**x == "Fn";
+        }
+        !self.is_at(1, "|") && (matches!(n.t, T::Eof) || n.nl && n.col <= self.indent)
+    }
+
     fn type_decl(&mut self, is_pub: bool, doc: String, out: &mut Vec<Item>) -> R<()> {
         self.i += 1;
         let name = self.ident()?;
@@ -598,7 +616,16 @@ impl Parser {
                 }
             }
         }
+        let plain = fields.is_empty() && derives.is_empty();
         if self.eat("=") {
+            if plain && self.alias_ahead() {
+                if let Some(g) = generics.iter().find(|g| !g.bounds.is_empty()) {
+                    self.errors.push(Diag::error("E0002", g.name.span, "tip takma adında sınır yazılamaz"));
+                }
+                let ty = self.ty()?;
+                out.push(Item::Alias(Rc::new(AliasDecl { name, is_pub, generics, ty, doc })));
+                return Ok(());
+            }
             loop {
                 variants.push(self.variant()?);
                 if !(self.cont() && self.eat("|")) {

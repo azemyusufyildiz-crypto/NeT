@@ -26,7 +26,7 @@ Durum: **hazır**, **kısmi**, **yok**.
 | Alan | Durum | Bugün ne var | Eksik |
 |---|---|---|---|
 | Lexer, parser, AST | hazır | elle yazılmış özyinelemeli iniş, hatadan toparlanma, 200 (ayarlanabilir) bozuk programla bulandırma testi | |
-| Tip sistemi | hazır | generic, trait, ilişkili tip, `dyn`, dilim | const generic, `where`, tip takma adı |
+| Tip sistemi | hazır | generic, trait, ilişkili tip, `dyn`, dilim | const generic, `where` |
 | Sahiplik ve ödünç | hazır | MIR üzerinde bölge çıkarımı, çakışmayı kopyayla çözme, katı kipte 204 ret testi | biçimsel kanıt; `unsafe` std kodu güvenilen taban |
 | IR ve LLVM | hazır | kendi MIR'i, metin LLVM IR, clang `-O2`; `noalias` var | `readonly`, `nonnull`, `dereferenceable` nitelikleri; artımlı derleme |
 | Runtime | hazır | işletim sistemi çağrıları (Rust), sistem `malloc`u | bellek sayacı (özel ayırıcı sonradan eklendi, bölüm 7) |

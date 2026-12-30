@@ -433,6 +433,10 @@ Parser
             if .eat("*")
                 kind = UseKind.Glob
                 break
+            if .is("\{")
+                d := Diag.error("E0002", .span(), "'use' içinde süslü parantez kullanılmaz")
+                .errors.push(d.help("birden çok ad için `use modül.(a, b)` yazın"))
+                return Err(())
             path.push(.ident()?)
         if kind is UseKind.Single(_) and .eat("as"): kind = UseKind.Single(Some(.ident()?))
         Ok(Item.Use(Shared.new(UseDecl(path:, kind:, is_pub:, span: start.to(.prev())))))
@@ -471,6 +475,14 @@ Parser
                 Ok(()))?
         Ok((n, fs))
 
+    /// `type Ad =` sonrasında varyant değil tip mi var? `A(..)`, `A | B` ve bloklu yazım varyanttır.
+    alias_ahead(self) -> Bool
+        T.Ident(x) := &.tok().t else return true
+        n := .at(1)
+        if x == "dyn" or (not n.nl and (.is_at(1, ".") or .is_at(1, "[") or .is_at(1, "?") or .is_at(1, "!"))): return true
+        if .is_at(1, "(") and not n.nl: return x == "Fn"
+        not .is_at(1, "|") and (n.t is T.Eof or (n.nl and n.col <= .indent))
+
     type_decl(~self, is_pub: Bool, doc: String, out: ~List[Item]) -> Result[(), ()]
         .i += 1
         name := .ident()?
@@ -484,7 +496,14 @@ Parser
             loop
                 derives.push(.ident()?)
                 if not .eat(","): break
+        plain := fields.is_empty() and derives.is_empty()
         if .eat("=")
+            if plain and .alias_ahead()
+                if Some(g) := generics.iter().find(g => not g.bounds.is_empty())
+                    .errors.push(Diag.error("E0002", g.name.span, "tip takma adında sınır yazılamaz"))
+                ty := .ty()?
+                out.push(Item.Alias(Shared.new(AliasDecl(name:, is_pub:, generics:, ty:, doc:))))
+                return Ok(())
             loop
                 variants.push(.variant()?)
                 if not (.cont() and .eat("|")): break

@@ -196,6 +196,12 @@ impl Loader<'_> {
                         });
                         self.define(m, &t.name, Def::Adt(id), t.is_pub);
                     }
+                    Item::Alias(t) => {
+                        let id = self.p.aliases.len();
+                        let names = t.generics.iter().map(|g| g.name.name.clone()).collect();
+                        self.p.aliases.push(AliasInfo { module: m, decl: t.clone(), names, open: false, ty: None });
+                        self.define(m, &t.name, Def::Alias(id), t.is_pub);
+                    }
                     Item::Trait(t) => {
                         let id = self.p.traits.len();
                         self.p.traits.push(TraitInfo {
@@ -404,6 +410,40 @@ impl Program {
         Some(cur)
     }
 
+    /// Takma adın karşılığı olan tip.
+    pub fn alias(&mut self, id: usize, args: &[Ty]) -> Ty {
+        if let Some(t) = &self.aliases[id].ty {
+            return t.subst(args);
+        }
+        let d = self.aliases[id].decl.clone();
+        if self.aliases[id].open {
+            self.err(Diag::error("E0104", d.name.span, format!("'{}' takma adı kendine başvuruyor", d.name.name)));
+            return Ty::Error;
+        }
+        self.aliases[id].open = true;
+        let sc = Scope { module: self.aliases[id].module, generics: self.aliases[id].names.clone(), self_ty: None, assoc: vec![] };
+        let t = self.ty(&sc, &d.ty, &mut || None);
+        self.aliases[id].ty = Some(t.clone());
+        t.subst(args)
+    }
+
+    /// Desendeki tip yolu; takma ad asıl tipine çevrilir.
+    pub fn pat_path(&mut self, m: ModId, path: &[Name], span: Span) -> Option<Def> {
+        let d = self.lookup_path(m, path, span)?;
+        Some(self.adt_of(d).map_or(d, Def::Adt))
+    }
+
+    pub fn adt_of(&self, d: Def) -> Option<AdtId> {
+        match d {
+            Def::Adt(i) => Some(i),
+            Def::Alias(i) => match &self.aliases[i].ty {
+                Some(Ty::Adt(a, _)) => Some(*a),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// AST tipini çözer. `infer` verilirse `_` ve eksik argümanlar için kullanılır.
     pub fn ty(&mut self, sc: &Scope, t: &TypeExpr, infer: &mut dyn FnMut() -> Option<Ty>) -> Ty {
         match &t.kind {
@@ -461,6 +501,21 @@ impl Program {
                             }
                         }
                         let m = format!("'{}' {} tip argümanı bekliyor, {} verildi", self.adts[id].name, want, args.len());
+                        self.err(Diag::error("E0104", t.span, m));
+                        Ty::Error
+                    }
+                    Some(Def::Alias(id)) => {
+                        let want = self.aliases[id].names.len();
+                        if args.len() == want {
+                            return self.alias(id, &args);
+                        }
+                        if args.is_empty() {
+                            let v: Option<Vec<Ty>> = (0..want).map(|_| infer()).collect();
+                            if let Some(v) = v {
+                                return self.alias(id, &v);
+                            }
+                        }
+                        let m = format!("'{}' {} tip argümanı bekliyor, {} verildi", self.aliases[id].decl.name.name, want, args.len());
                         self.err(Diag::error("E0104", t.span, m));
                         Ty::Error
                     }
@@ -758,6 +813,9 @@ impl Program {
                 }
                 _ => {}
             }
+        }
+        for i in 0..self.aliases.len() {
+            self.alias(i, &[]);
         }
         // 2) alanlar ve üst trait'ler
         for (m, it) in &items {

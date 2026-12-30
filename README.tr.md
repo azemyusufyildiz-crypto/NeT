@@ -387,7 +387,7 @@ Bugün gerçek bir ürün yazacaksanız Rust ya da C++ seçin. NeT, aynı fikirl
 | Araçlar | 9 | Her iş tek `net` komutunda |
 | Sözdizimi | 8 | Süslü parantez, noktalı virgül ve `'a` yok; `~` ve `=>` işaretlerini öğrenmek gerekir |
 | Hata iletileri | 8 | Türkçe ya da İngilizce, konumlu, çoğu öneri içerir |
-| Kuralların tutarlılığı | 7 | Birkaç özel durum var, ör. `map(Some)` yazılamaz |
+| Kuralların tutarlılığı | 7 | Birkaç özel durum var, ör. bir trait bir tipe yalnızca bir kez uygulanabilir |
 | Kurulum ve ekosistem | 5 | Rust ve clang ister, hazır paket çok az |
 | Sahipliği öğrenmek | 6 | En zor kısım; yazımı sade ama kavram Rust'taki kadar yeni |
 
@@ -473,7 +473,7 @@ docs/                 kitapçık, belirtim, mimari, logo
 
 - Windows ve macOS desteklenmez. Linux için CI tanımı hazırdır ama henüz çalıştırılmamıştır.
 - Merkezî paket kaydı yoktur. HTTPS için programın çalıştığı makinede OpenSSL (`libssl`) gerekir.
-- Const generic, `where` ve tip takma adı yoktur.
+- Const generic ve `where` yoktur.
 - Async yürütücü tek iş parçacıklıdır, on binlerce eşzamanlı bağlantı için uygun değildir.
 - Sürüm 1.0'a kadar dil değişebilir.
 

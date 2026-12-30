@@ -23,7 +23,7 @@ Bloklar girintiyle belirlenir; süslü parantez ve noktalı virgül yoktur. Bir 
 
 ```ebnf
 dosya     = { öğe } ;
-öğe       = fn | tip | trait | uygulama | use | const | makro | test ;
+öğe       = fn | tip | takma ad | trait | uygulama | use | const | makro | test ;
 fn        = { "@" AD } ["pub"] ["unsafe"] ["async"] ["extern" [METİN]] ad [generics]
             "(" [param { "," param }] ")" ["->" T ["from" AD { "," AD }]] [GÖVDE("=")] ;
 param     = ["~" | "move" | "var"] "self" | ["var"] ad { "," ["var"] ad } ":" T ;
@@ -31,6 +31,7 @@ generics  = "[" AD [":" sınır { "+" sınır }] { "," ... } "]" ;
 sınır     = T | ("Fn" | "FnOnce") "(" [T {"," T}] ")" ["->" T] ;
 tip       = ["pub"] "type" AD [generics] ["(" alanlar {"," alanlar} ")"] [":" AD {"," AD}]
             ["=" varyant {"|" varyant}] [ALT{ alanlar | varyant | fn }] ;
+takma ad  = ["pub"] "type" AD ["[" AD {"," AD} "]"] "=" T ;   (* tek ad da takma addır; `A(..)`, `A | B` ve blok varyanttır *)
 alanlar   = ["pub"] ad { "," ["pub"] ad } ":" T ;
 varyant   = AD ["(" (T | alanlar) {"," ...} ")"] ;
 trait     = ["pub"] "trait" AD [generics] [":" T {"+" T}] [ALT{ fn | "type" AD [":" sınır {"+" sınır}] }] ;

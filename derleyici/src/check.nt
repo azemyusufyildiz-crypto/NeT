@@ -765,6 +765,7 @@ Check
     pub expr(~self, e: &ast.Expr, want: Option[&Ty]) -> Expr
         s := e.span
         w := want.map(t => .inf.sh(t))
+        if w is Some(Ty.DynFn(..)): if Some(c) := .ctor_fn(e): return .expr(&c, want)
         when &e.kind
             ExprK.Int(n) ->
                 t := when &w
@@ -994,8 +995,9 @@ Check
             .used.insert(l)
             def := .locals[l].span
             ty := .locals[l].ty.clone()
-            .hover(s, c => "{n}: {c.show(&ty)}", Some(def))
-            .hover_ty(n, ty)
+            if not n.starts_with("#")
+                .hover(s, c => "{n}: {c.show(&ty)}", Some(def))
+                .hover_ty(n, ty)
             return .lref(l, s)
         if n == "self"
             .err("E0101", s, "'self' burada yok; metot ilk parametre olarak self almalı")
@@ -1066,7 +1068,7 @@ Check
                 return Some(Path.Ty(.ty(&te)))
             Some(when .p.lookup(.sc.module, n)?
                 Def.Mod(m) -> Path.Mod(m)
-                Def.Adt(_) -> Path.Ty(.ty(&te))
+                Def.Adt(_) | Def.Alias(_) -> Path.Ty(.ty(&te))
                 Def.Trait(t) -> Path.Trait(t)
                 Def.Fn(f) -> Path.Fn(f)
                 Def.Const(c) -> Path.Const(c)
@@ -1091,6 +1093,9 @@ Check
                 Def.Adt(i) ->
                     n := .p.adts[i].generics.names.len()
                     Path.Ty(Ty.Adt(i, .inf.fresh_n(n)))
+                Def.Alias(i) ->
+                    a := .inf.fresh_n(.p.aliases[i].names.len())
+                    Path.Ty(.p.alias(i, &a))
                 Def.Trait(t) -> Path.Trait(t)
                 Def.Fn(f) -> Path.Fn(f)
                 Def.Const(c) -> Path.Const(c)
@@ -1273,6 +1278,38 @@ Check
         fs := args.iter().zip(ftys.iter()).enumerate().map(((k, (a, t))) => (k, .expect(a, t))).collect()
         ex(EK.Adt(v, fs, None), t, s)
 
+    /// Hata üretmeden `a.b` yolunun gösterdiği tanım.
+    def_quiet(self, e: &ast.Expr) -> Def? = when &e.kind
+        ExprK.String(n) if .find_local(n).is_none() -> .p.lookup(.sc.module, n)
+        ExprK.Field(b, f) -> when .def_quiet(b)?
+            Def.Mod(m) -> .p.modules[m].scope.get(&f.name).map(d => d.0)
+            _ -> None
+        _ -> None
+
+    adt_quiet(self, e: &ast.Expr) -> Int? = .def_quiet(e).and_then(d => .p.adt_of(d))
+
+    /// Değer alan yapıcı adı (`Some`, `Sekil.Daire`, `Nokta`) ise onu çağıran kapanış.
+    ctor_fn(self, e: &ast.Expr) -> ast.Expr?
+        k := when &e.kind
+            ExprK.String("Some" | "Ok" | "Err") -> 1
+            ExprK.String(_) | ExprK.Field(..) -> when .adt_quiet(e)
+                Some(i) if not .p.adts[i].is_enum -> .p.adts[i].variants.first()?.fields.len()
+                Some(_) -> 0
+                None ->
+                    ExprK.Field(b, f) := &e.kind else return None
+                    i := .adt_quiet(b)?
+                    .p.adts[i].variants[.variant(i, &f.name)?].fields.len()
+            _ -> 0
+        if k == 0: return None
+        if ExprK.String(n) := &e.kind: if .find_local(n).is_some(): return None
+        var params: List[(ast.Pat, TypeExpr?)] = []
+        var args = []
+        for i in 0..k
+            params.push((ast.Pat(kind: PatK.Bind("#{i}", false), span: e.span), None))
+            args.push(ast.Expr(kind: ExprK.String("#{i}"), span: e.span))
+        body := ast.Expr(kind: ExprK.Call(Box.new(e.clone()), args), span: e.span)
+        Some(ast.Expr(kind: ExprK.Closure(false, params, None, Box.new(body)), span: e.span))
+
     call_fn(~self, id: Int, sub: List[Ty], args: List[Arg], want: Option[&Ty], s: Span) -> Expr
         f := &.p.fns[id]
         ptys: List[Ty] = f.params.iter().map(p => p.1.subst(&sub)).collect()
@@ -1297,6 +1334,12 @@ Check
         .solve()
         n := args.len()
         var out: List[Expr?] = (0..n).map(_ => None).collect()
+        // `map(Some)`: fonksiyon beklenen yerde yapıcı adı.
+        var ctors: List[ast.Expr?] = []
+        for (i, a) in args.iter().enumerate()
+            t := .inf.sh(&ptys[i])
+            f := .inf.obls.iter().any(o => o.bound is Bound.Fn(..) and .inf.sh(&o.ty) == t)
+            ctors.push(when a: Arg.Ast(a) if f -> .ctor_fn(a), _ -> None)
         // `x => ..` ve `~(x => ..)`: parametre tipleri sınırdan gelir, bu yüzden en sona kalırlar.
         is_closure := (a: &Arg) => when a
             Arg.Ast(ast.Expr(kind: ExprK.Ref(_, x), ..)) -> x.kind is ExprK.Closure(_, _, _, _)
@@ -1304,6 +1347,8 @@ Check
             _ -> false
         for pass in 0..2
             for (i, a) in args.iter().enumerate()
+                yeni := ctors[i].as_ref().map(c => Arg.Ast(c))
+                a := yeni.as_ref().unwrap_or(a)
                 if is_closure(a) != (pass == 1): continue
                 h := when a
                     Arg.Hir(h) -> .coerce(h.clone(), &ptys[i])
@@ -1452,7 +1497,8 @@ Check
         for (n, v) in &.p.inherent
             if v.iter().any(((im, _)) => same_head(&.p.impls[*im].self_ty, &base))
                 cands.push(n.clone())
-        if Some(x) := closest(&name.name, cands)
+        alt: String? = if name.name == "copied": cands.iter().find(x => *x == "cloned").cloned() else None
+        if Some(x) := alt.or_else(() => closest(&name.name, cands))
             d = d.help("bunu mu demek istediniz: '{x}'?")
         .p.err(d)
         for a in args: .expr(a, None)
@@ -2107,7 +2153,9 @@ Check
         ex(EK.Match(Box.new(sc), out), res.clone().unwrap_or(Ty.Never), s)
     pat_fits(self, p: &ast.Pat, i: Int) -> Bool = when &p.kind
         PatK.Variant(path, _) -> .variant(i, path.last().unwrap()).is_some()
-        PatK.Struct(path, ..) -> .p.adts[i].name == *path.last().unwrap()
+        PatK.Struct(path, ..) ->
+            n := path.last().unwrap()
+            .p.adts[i].name == *n or .p.lookup(.sc.module, n).and_then(d => .p.adt_of(d)) == Some(i)
         PatK.Or(v) -> v.iter().any(p => .pat_fits(p, i))
         PatK.Str(_) -> .p.is_lang(i, "String")
         _ -> false
@@ -2344,7 +2392,7 @@ Check
                         ("Some" | "None", 1) -> Some(.p.lang.adts["Option"])
                         ("Ok" | "Err", 1) -> Some(.p.lang.adts["Result"])
                         (_, 1) -> None
-                        _ -> when .p.lookup_path(.sc.module, &path[0..path.len() - 1], s)
+                        _ -> when .p.pat_path(.sc.module, &path[0..path.len() - 1], s)
                             Some(Def.Adt(i)) -> Some(i)
                             _ -> None
                     if Some(i) := guess
@@ -2353,7 +2401,7 @@ Check
                         ty = .inf.sh(&ty)
                 if Ty.Adt(i, args) := &ty
                     if path.len() > 1
-                        when .p.lookup_path(.sc.module, &path[0..path.len() - 1], s)
+                        when .p.pat_path(.sc.module, &path[0..path.len() - 1], s)
                             Some(Def.Adt(j)) if j == *i -> ()
                             Some(_) ->
                                 t := .show(&ty)
@@ -2396,7 +2444,7 @@ Check
                     .pat(q, &Ty.Error, mode, mutable)
                 mk(PK.Wild, Ty.Error)
             PatK.Struct(path, fs, rest) ->
-                Some(Def.Adt(i)) := .p.lookup_path(.sc.module, path, s) else return mk(PK.Wild, Ty.Error)
+                Some(Def.Adt(i)) := .p.pat_path(.sc.module, path, s) else return mk(PK.Wild, Ty.Error)
                 a := .inf.fresh_n(.p.adts[i].generics.names.len())
                 st := Ty.Adt(i, a.clone())
                 if not .inf.unify(&ty, &st)

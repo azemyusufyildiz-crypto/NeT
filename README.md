@@ -391,7 +391,7 @@ The main compiler is written in Rust and uses no external crates. Its core has a
 
 - Windows and macOS are not supported. A CI definition for Linux exists but has not been run yet.
 - There is no central package registry. HTTPS needs OpenSSL (`libssl`) on the machine that runs the program.
-- There are no const generics, `where` clauses or type aliases.
+- There are no const generics or `where` clauses.
 - The async executor is single-threaded and not suited to tens of thousands of simultaneous connections.
 - The book, the API reference and the comments in the source code are only in Turkish for now.
 - The language may change until version 1.0.

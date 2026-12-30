@@ -280,6 +280,7 @@ impl Server {
             match it {
                 Item::Fn(f) => add(&f.name.name, 12, f.name.span),
                 Item::Type(t) => add(&t.name.name, if t.is_enum { 10 } else { 23 }, t.name.span),
+                Item::Alias(t) => add(&t.name.name, 26, t.name.span),
                 Item::Trait(t) => add(&t.name.name, 11, t.name.span),
                 Item::Const(c) => add(&c.name.name, 14, c.name.span),
                 Item::Macro(c) => add(&c.name.name, 12, c.name.span),
@@ -301,7 +302,7 @@ impl Server {
             let recv = &b[b.trim_end_matches(is_id).len()..];
             let name = file.display().to_string();
             let module = pr.modules.iter().position(|m| pr.sm.files[m.file as usize].path == name);
-            match module.and_then(|m| pr.lookup(m, recv)) {
+            match module.and_then(|m| pr.lookup(m, recv)).map(|d| pr.adt_of(d).map_or(d, Def::Adt)) {
                 Some(Def::Mod(m)) => {
                     for (n, (d, vis)) in &pr.modules[m].scope {
                         if *vis {
@@ -373,7 +374,7 @@ impl Server {
 fn kind(d: &Def) -> usize {
     match d {
         Def::Fn(_) | Def::Macro(_) => 3,
-        Def::Adt(_) => 22,
+        Def::Adt(_) | Def::Alias(_) => 22,
         Def::Trait(_) => 8,
         Def::Const(_) => 21,
         Def::Mod(_) => 9,

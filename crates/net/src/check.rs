@@ -997,6 +997,11 @@ impl<'a> Check<'a> {
     pub fn expr(&mut self, e: &ast::Expr, want: Option<&Ty>) -> Expr {
         let s = e.span;
         let w = want.map(|t| self.inf.sh(t));
+        if let Some(Ty::DynFn(..)) = &w {
+            if let Some(c) = self.ctor_fn(e) {
+                return self.expr(&c, want);
+            }
+        }
         match &e.kind {
             ExprK::Int(n) => {
                 let t = match &w {
@@ -1283,8 +1288,10 @@ impl<'a> Check<'a> {
             self.used.insert(l);
             let def = self.locals[l].span;
             let ty = self.locals[l].ty.clone();
-            self.hover(s, |c| format!("{n}: {}", c.show(&ty)), Some(def));
-            self.hover_ty(n, ty);
+            if !n.starts_with('#') {
+                self.hover(s, |c| format!("{n}: {}", c.show(&ty)), Some(def));
+                self.hover_ty(n, ty);
+            }
             return self.lref(l, s);
         }
         if &**n == "self" {
@@ -1376,7 +1383,7 @@ impl<'a> Check<'a> {
                 }
                 Some(match self.p.lookup(self.sc.module, n)? {
                     Def::Mod(m) => Path::Mod(m),
-                    Def::Adt(_) => Path::Ty(self.ty(&te)),
+                    Def::Adt(_) | Def::Alias(_) => Path::Ty(self.ty(&te)),
                     Def::Trait(t) => Path::Trait(t),
                     Def::Fn(f) => Path::Fn(f),
                     Def::Const(c) => Path::Const(c),
@@ -1409,6 +1416,10 @@ impl<'a> Check<'a> {
                     Def::Adt(i) => {
                         let n = self.p.adts[i].generics.names.len();
                         Path::Ty(Ty::Adt(i, self.inf.fresh_n(n)))
+                    }
+                    Def::Alias(i) => {
+                        let a = self.inf.fresh_n(self.p.aliases[i].names.len());
+                        Path::Ty(self.p.alias(i, &a))
                     }
                     Def::Trait(t) => Path::Trait(t),
                     Def::Fn(f) => Path::Fn(f),
@@ -1664,6 +1675,44 @@ impl<'a> Check<'a> {
         ex(EK::Adt(v, fs, None), t, s)
     }
 
+    /// Hata üretmeden `a.b` yolunun gösterdiği tanım.
+    fn def_quiet(&self, e: &ast::Expr) -> Option<Def> {
+        match &e.kind {
+            ExprK::Name(n) if self.find_local(n).is_none() => self.p.lookup(self.sc.module, n),
+            ExprK::Field(b, f) => match self.def_quiet(b)? {
+                Def::Mod(m) => self.p.modules[m].scope.get(&f.name).map(|d| d.0),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Değer alan yapıcı adı (`Some`, `Sekil.Daire`, `Nokta`) ise onu çağıran kapanış.
+    fn ctor_fn(&self, e: &ast::Expr) -> Option<ast::Expr> {
+        let adt = |e: &ast::Expr| self.def_quiet(e).and_then(|d| self.p.adt_of(d));
+        let k = match &e.kind {
+            ExprK::Name(n) if ["Some", "Ok", "Err"].contains(&&**n) => self.find_local(n).is_none() as usize,
+            ExprK::Name(_) | ExprK::Field(..) => match adt(e) {
+                Some(i) if !self.p.adts[i].is_enum => self.p.adts[i].variants.first()?.fields.len(),
+                Some(_) => 0,
+                None => {
+                    let ExprK::Field(b, f) = &e.kind else { return None };
+                    let i = adt(b)?;
+                    self.p.adts[i].variants[self.variant(i, &f.name)?].fields.len()
+                }
+            },
+            _ => 0,
+        };
+        if k == 0 {
+            return None;
+        }
+        let names: Vec<Name> = (0..k).map(|i| format!("#{i}").into()).collect();
+        let params = names.iter().map(|n| (ast::Pat { kind: PatK::Bind(n.clone(), false), span: e.span }, None)).collect();
+        let args = names.iter().map(|n| ast::Expr { kind: ExprK::Name(n.clone()), span: e.span }).collect();
+        let body = ast::Expr { kind: ExprK::Call(Box::new(e.clone()), args), span: e.span };
+        Some(ast::Expr { kind: ExprK::Closure { mv: false, params, ret: None, body: Box::new(body) }, span: e.span })
+    }
+
     fn call_fn(&mut self, id: FnId, sub: Vec<Ty>, args: Vec<Arg>, want: Option<&Ty>, s: Span) -> Expr {
         let f = &self.p.fns[id];
         let ptys: Vec<Ty> = f.params.iter().map(|p| p.1.subst(&sub)).collect();
@@ -1698,6 +1747,18 @@ impl<'a> Check<'a> {
         self.solve();
         let n = args.len();
         let mut out: Vec<Option<Expr>> = (0..n).map(|_| None).collect();
+        // `map(Some)`: fonksiyon beklenen yerde yapıcı adı.
+        let ctors: Vec<Option<ast::Expr>> = args
+            .iter()
+            .zip(&ptys)
+            .map(|(a, t)| {
+                let Arg::Ast(a) = a else { return None };
+                let t = self.inf.sh(t);
+                let f = self.inf.obls.iter().any(|o| matches!(o.bound, Bound::Fn { .. }) && self.inf.sh(&o.ty) == t);
+                if f { self.ctor_fn(a) } else { None }
+            })
+            .collect();
+        let args: Vec<Arg> = args.into_iter().zip(&ctors).map(|(a, c)| c.as_ref().map_or(a, Arg::Ast)).collect();
         // `|x| ..` ve `&mut |x| ..`: parametre tipleri sınırdan gelir, bu yüzden en sona kalırlar.
         let is_closure = |a: &Arg| match a {
             Arg::Ast(ast::Expr { kind: ExprK::Ref(_, x), .. }) => matches!(x.kind, ExprK::Closure { .. }),
@@ -1910,7 +1971,8 @@ impl<'a> Check<'a> {
                 cands.push(n.clone());
             }
         }
-        if let Some(x) = closest(&name.name, cands) {
+        let alt: Option<Name> = cands.iter().find(|x| &*name.name == "copied" && &***x == "cloned").cloned();
+        if let Some(x) = alt.or_else(|| closest(&name.name, cands)) {
             d = d.help(format!("bunu mu demek istediniz: '{x}'?"));
         }
         self.p.err(d);
@@ -2699,7 +2761,10 @@ impl<'a> Check<'a> {
     fn pat_fits(&self, p: &ast::Pat, i: AdtId) -> bool {
         match &p.kind {
             PatK::Variant(path, _) => self.variant(i, path.last().unwrap()).is_some(),
-            PatK::Struct(path, ..) => self.p.adts[i].name == *path.last().unwrap(),
+            PatK::Struct(path, ..) => {
+                let n = path.last().unwrap();
+                self.p.adts[i].name == *n || self.p.lookup(self.sc.module, n).and_then(|d| self.p.adt_of(d)) == Some(i)
+            }
             PatK::Or(v) => v.iter().any(|p| self.pat_fits(p, i)),
             PatK::Str(_) => self.p.is_lang(i, "String"),
             _ => false,
@@ -2998,7 +3063,7 @@ impl<'a> Check<'a> {
                         ("Some" | "None", 1) => Some(self.p.lang.adts["Option"]),
                         ("Ok" | "Err", 1) => Some(self.p.lang.adts["Result"]),
                         (_, 1) => None,
-                        _ => match self.p.lookup_path(self.sc.module, &path[..path.len() - 1], s) {
+                        _ => match self.p.pat_path(self.sc.module, &path[..path.len() - 1], s) {
                             Some(Def::Adt(i)) => Some(i),
                             _ => None,
                         },
@@ -3011,7 +3076,7 @@ impl<'a> Check<'a> {
                 }
                 if let Ty::Adt(i, args) = &ty {
                     if path.len() > 1 {
-                        match self.p.lookup_path(self.sc.module, &path[..path.len() - 1], s) {
+                        match self.p.pat_path(self.sc.module, &path[..path.len() - 1], s) {
                             Some(Def::Adt(j)) if j == *i => {}
                             Some(_) => {
                                 let t = self.show(&ty);
@@ -3067,7 +3132,7 @@ impl<'a> Check<'a> {
                 mk(PK::Wild, Ty::Error)
             }
             PatK::Struct(path, fs, rest) => {
-                let Some(Def::Adt(i)) = self.p.lookup_path(self.sc.module, path, s) else { return mk(PK::Wild, Ty::Error) };
+                let Some(Def::Adt(i)) = self.p.pat_path(self.sc.module, path, s) else { return mk(PK::Wild, Ty::Error) };
                 let a = self.inf.fresh_n(self.p.adts[i].generics.names.len());
                 let st = Ty::Adt(i, a.clone());
                 if !self.inf.unify(&ty, &st) {

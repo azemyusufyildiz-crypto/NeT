@@ -249,6 +249,7 @@ pub struct ImplInfo {
 pub enum Def {
     Fn(FnId),
     Adt(AdtId),
+    Alias(usize),
     Trait(TraitId),
     Const(usize),
     Macro(usize),
@@ -261,6 +262,15 @@ pub struct Module {
     pub scope: HashMap<Name, (Def, bool)>,
     pub items: Vec<ast::Item>,
     pub is_std: bool,
+}
+
+/// Tip takma adı; `ty` ilk kullanımda çözülür.
+pub struct AliasInfo {
+    pub module: ModId,
+    pub decl: Rc<ast::AliasDecl>,
+    pub names: Vec<Name>,
+    pub open: bool,
+    pub ty: Option<Ty>,
 }
 
 pub struct ConstInfo {
@@ -315,6 +325,7 @@ pub struct Program {
     pub traits: Vec<TraitInfo>,
     pub impls: Vec<ImplInfo>,
     pub consts: Vec<ConstInfo>,
+    pub aliases: Vec<AliasInfo>,
     pub macros: Vec<(ModId, Rc<ast::MacroDecl>)>,
     pub closures: Vec<ClosureInfo>,
     pub tests: Vec<(String, FnId)>,

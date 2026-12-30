@@ -347,3 +347,31 @@ print(l.len())
 //# metin parçası Int yerine geçmez E0201
 f(n: Int) = print(n)
 f("abc"[1..])
+//# takma ad kendine başvuramaz E0104
+type A = List[B]
+type B = A?
+x: Int = 1
+print(x)
+//# takma adda eksik tip argümanı E0104
+type Cift[T] = (T, T)
+f(c: Cift[Int, Int]) = print(c.0)
+f((1, 2))
+//# takma ad ayrı bir tip değildir E0201
+type Yas = Int
+f(y: Yas) = print(y)
+f("a")
+//# takma ad bilinmeyen tipi gösteremez E0101
+type Yas = Sayi
+print(1)
+//# takma adda sınır yazılmaz E0002
+type T1[K: Hash] = Map[K, Int]
+print(1)
+//# use içinde süslü parantez E0002
+use std.{fs, json}
+print(1)
+//# Some, Int yerine geçmez E0204
+f(n: Int) = print(n)
+f(Some)
+//# yapıcının parametre sayısı E0214
+type Nokta(x, y: Int)
+print([1].into_iter().map(Nokta).collect().len())

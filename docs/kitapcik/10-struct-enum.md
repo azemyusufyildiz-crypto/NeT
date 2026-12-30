@@ -110,3 +110,32 @@ Sarıkız: möö
 ```
 
 `dyn Hayvan` zaten kutuludur, `Box[dyn Hayvan]` yazmayın: bellek iki kez ayrılır. Derleyici bunu `U0006` ile söyler.
+
+## Tip takma adı
+
+Uzun bir tipe kısa bir ad verebilirsiniz. Yeni bir tip oluşmaz: `Tablo` ile `Map[String, List[Int]]` aynı şeydir.
+
+```net
+type Tablo = Map[String, List[Int]]
+type Ikili[T] = (T, T)
+
+toplam(t: Tablo, ad: String) -> Int = t.get(ad).map(l => l.iter().sum()).unwrap_or(0)
+ters(p: Ikili[Int]) -> Ikili[Int] = (p.1, p.0)
+
+print(toplam(["Ada": [3, 4]], "Ada"), ters((1, 2)))
+```
+
+`type Renk = Kirmizi | Mavi` ise takma ad değil, varyantları olan yeni bir tiptir.
+
+## Yapıcıyı fonksiyon gibi vermek
+
+Fonksiyon beklenen yerde `x => Some(x)` yerine `Some` yazılabilir. Kendi tiplerinizde de geçerlidir:
+
+```net
+type Sekil = Daire(Float) | Kare(Float)
+type Para(tutar: Int)
+
+print([1, 2].into_iter().map(Some).collect())
+print([1.5, 2.0].into_iter().map(Sekil.Daire).collect().len())
+print([5, 10].into_iter().map(Para).map(p => p.tutar).sum())
+```

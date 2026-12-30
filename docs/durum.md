@@ -24,14 +24,14 @@ Bu bir ilk sürümdür: uçtan uca çalışır ve sınanmıştır, ama üretim i
 ## Eksik ya da kısıtlı
 
 **Dil**
-- Const generic, `where`, tip takma adı yok.
+- Const generic ve `where` yok. Tip takma adında sınır (`type A[K: Hash] = ..`) yazılamaz.
 - Bir trait bir tipe yalnızca bir kez uygulanır (`Add` farklı sağ tarafla kullanılamaz).
 - `StringView` değerleri `when` içinde doğrudan metinle eşleşmez, `when *v` yazılır.
 - `scope` içinde açılan iş parçacığı aynı kapsamda yenisini açamaz (kendi `scope`unu açabilir). Kullanıcı generic fonksiyonunda `s.spawn(f)` için `F: Send` gerekir.
 - Async yürütücü tek iş parçacıklıdır ve her uyanışta bütün görevleri yoklar; aynı anda on binlerce bağlantı için uygun değildir. Bağlanma ve ad çözümleme arka planda iş parçacığı açar.
 - İlişkili tip tip alanında kullanılamaz (`K.Oge`); kendi parametresi olan ilişkili tip yok.
 - Fonksiyona tip argümanı açıkça verilemez; sonuç değişkeninin tipi yazılır.
-- Varyant adı fonksiyon gibi geçirilemez: `map(Some)` yerine `map(x => Some(x))`.
+- Yapıcı adı (`Some`, `Sekil.Daire`, `Nokta`) yalnızca fonksiyon beklenen yerde değer olur; `f = Some` yazılamaz.
 - Referans içeren tipin tek yaşam süresi vardır; iki parametrenin ömürleri bağlanamaz.
 - Koşullu (`if`) `when` dalında kopyalanamayan değer taşınarak bağlanamaz.
 - İki `~` ödüncün ve kopyalanamayan kaynakların çakışmaları kendiliğinden çözülmez.

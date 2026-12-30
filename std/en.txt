@@ -370,3 +370,7 @@ ucu açık aralık yalnızca dilim alırken yazılabilir: `l[1..]` ⇒ an open-e
 '{}' adlı bir döngü yok ⇒ there is no loop named '{}'
 '{}' değeri zaten kutuludur; `Box` ikinci bir bellek ayırır ⇒ a '{}' value is already boxed; `Box` allocates a second time
 `Box` yazmadan doğrudan kullanın ⇒ use it directly, without `Box`
+'{}' takma adı kendine başvuruyor ⇒ the alias '{}' refers to itself
+tip takma adında sınır yazılamaz ⇒ a type alias cannot have bounds
+'use' içinde süslü parantez kullanılmaz ⇒ braces are not used in 'use'
+birden çok ad için `use modül.(a, b)` yazın ⇒ write `use module.(a, b)` for several names

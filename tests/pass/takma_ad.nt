@@ -1,0 +1,75 @@
+use std.time
+// Tip takma adları ve fonksiyon gibi verilen yapıcılar.
+type Tablo = Map[String, List[Int]]
+type Sayi = Int
+type Belki[T] = T?
+type Ikili[A, B] = (A, B)
+type Ters[A, B] = Ikili[B, A]
+type Sonuc[T] = T!
+type Islem = Fn(Int) -> Int
+type Dilim = &[Int]
+type Nokta(x, y: Int): Eq
+type Yer = Nokta
+type Kutu[T](ic: T)
+type SayiKutusu = Kutu[Int]
+type Agac = List[Dal]  // ileri başvuru, özyineli tip
+type Dal(ad: String, alt: Agac)
+type Sekil
+    Daire(r: Float)
+    Kare(Float)
+    Bos
+type S = Sekil
+type Tek = Yalniz(Int)  // tek varyantlı enum olarak kalır
+type Iki = Sol | Sag
+type Zaman = time.DateTime  // modül yolu
+
+Yer: Show
+    show(self, out: ~String) = out.push("<{.x} {.y}>")
+
+ekle(t: ~Tablo, k: String, v: Sayi) = t.get_or_insert(k, () => []).push(v)
+topla(d: Dilim) -> Sayi = d.iter().sum()
+cevir[A, B](p: Ikili[A, B]) -> Ters[A, B]
+    (a, b) := p
+    (b, a)
+oku(s: String) -> Sonuc[Sayi] = s.to_int().ok_or("sayı değil: {s}")
+uygula(f: Islem, x: Int) -> Int = f(x)
+sar(f: Fn(Int) -> Int?, x: Int) -> Int? = f(x)
+derin(a: &Agac) -> Int = a.iter().map(d => 1 + derin(&d.alt)).max().unwrap_or(0)
+alan(s: S) -> Float = when s
+    S.Daire(r) -> 3.0 * r * r
+    S.Kare(k) -> k * k
+    S.Bos -> 0.0
+
+var t: Tablo = [:]
+ekle(~t, "a", 1)
+ekle(~t, "a", 2)
+print(t, topla(&t["a"]))
+b: Belki[Int] = Some(4)
+print(b, cevir((1, "x")), oku("12"), oku("z").is_err())
+print(uygula(x => x * 3, 5))
+n := Yer(1, 2)
+Yer(x:, y:) := n
+print(n, x + y, n == Nokta(1, 2))
+k := SayiKutusu(ic: 9)
+print(k.ic, derin(&[Dal("k", [Dal("d", [])]), Dal("m", [])]))
+m := Tablo.new()
+print(m.len(), alan(S.Bos), alan(Sekil.Kare(3.0)))
+when Tek.Yalniz(5): Tek.Yalniz(v) -> print(v)
+print((when Iki.Sag: Iki.Sol -> "sol", Iki.Sag -> "sağ"))
+
+// Yapıcılar fonksiyon gibi
+print([1, 2].iter().map(x => *x).map(Some).collect())
+print([1.0, 2.0].into_iter().map(Sekil.Daire).map(alan).collect())
+print([3].into_iter().map(S.Kare).map(alan).collect())
+tamam: List[Sonuc[String]] = ["a"].into_iter().map(Ok).collect()
+print(tamam.len(), tamam[0].is_ok())
+print([7, 8].into_iter().map(Kutu).map(k => k.ic).sum())
+print(sar(Some, 6))
+yap[F: Fn(Int, Int) -> Nokta](f: F) -> Nokta = f(3, 4)
+print(yap(Nokta), yap(Yer))
+print(Some(2).map(Some), "5".to_int().map(Tek.Yalniz).is_some())
+
+// Kolaylıklar
+c := 'ş'
+print(c.to_string() + 5.to_string() + true.to_string() + 1.5.to_string(), n.to_string(), [1, 2].to_string())
+print([1, 2].repeat(3), [1].repeat(0), [1].repeat(-2), ["a"].repeat(2))

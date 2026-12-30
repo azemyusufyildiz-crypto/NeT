@@ -46,6 +46,13 @@ pub fn module(p: &Program, m: ModId, title: &str) -> String {
                 }
                 methods(p, &mut o, &|t| matches!(t, Ty::Adt(i, _) if *i == id), &line);
             }
+            Item::Alias(t) if t.is_pub => {
+                let Some((Def::Alias(id), _)) = md.scope.get(&t.name.name).copied() else { continue };
+                let a = &p.aliases[id];
+                let g = if a.names.is_empty() { String::new() } else { format!("[{}]", a.names.join(", ")) };
+                let _ = writeln!(o, "\n### type `{}{g} = {}`", t.name.name, a.ty.as_ref().map_or(String::new(), |t| p.show(t)));
+                para(&mut o, &t.doc);
+            }
             Item::Trait(t) if t.is_pub && &*t.name.name != "SendMarker" => {
                 let Some((Def::Trait(id), _)) = md.scope.get(&t.name.name).copied() else { continue };
                 let tr = &p.traits[id];

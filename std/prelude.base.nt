@@ -67,6 +67,11 @@ pub trait Show
     show(self, out: ~String)
     /// Koleksiyon içinde gösterim (metinler tırnaklı yazılır).
     debug(self, out: ~String) = .show(out)
+    /// Metin karşılığı; `"{x}"` ile aynı sonuç.
+    to_string(self) -> String
+        var s = ""
+        .show(~s)
+        s
 pub trait Eq
     eq(self, other: &Self) -> Bool
 /// Sıralama: negatif küçük, sıfır eşit, pozitif büyük.
@@ -934,6 +939,11 @@ pub list_push[T](l: ~List[T], x: T) = l.push(x)
         var l = List.with_capacity(n)
         for i in 0..n: unsafe: ptr_write(ptr_offset(l.ptr, i), value.clone())
         l.len = l.cap
+        l
+    /// Listenin art arda n kopyası; n ≤ 0 ise boş liste.
+    pub repeat(self, n: Int) -> List[T]
+        var l = List.with_capacity(self.len * n.max(0))
+        for _ in 0..n: for x in self: l.push(x.clone())
         l
     /// [start, end) aralığının kopyası.
     @track

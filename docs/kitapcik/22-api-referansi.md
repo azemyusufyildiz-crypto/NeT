@@ -10,6 +10,7 @@ Metne dönüştürme. `print` ve metin içi `{x}` bunu kullanır.
 
 - `show(self, out: ~String)`
 - `debug(self, out: ~String)` — Koleksiyon içinde gösterim (metinler tırnaklı yazılır).
+- `to_string(self) -> String` — Metin karşılığı; `"{x}"` ile aynı sonuç.
 
 ### trait `Eq`
 
@@ -250,6 +251,7 @@ Heap'te büyüyebilen dizi.
 - `contains(self, x: &T) -> Bool`
 - `index_of(self, x: &T) -> Int?`
 - `filled(value: T, n: Int) -> List[T]` — Aynı değerden n tane.
+- `repeat(self, n: Int) -> List[T]` — Listenin art arda n kopyası; n ≤ 0 ise boş liste.
 - `slice(self, start: Int, end: Int) -> List[T]` — [start, end) aralığının kopyası.
 - `join(self, sep: &String) -> String` — Elemanları araya `sep` koyarak birleştirir.
 - `par_iter(self) -> ParSlice[T]`

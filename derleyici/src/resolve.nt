@@ -148,6 +148,11 @@ Loader
                             doc: t.doc.clone()
                         ))
                         .define(m, &t.name, Def.Adt(id), t.is_pub)
+                    Item.Alias(t) ->
+                        id := .p.aliases.len()
+                        names := t.generics.iter().map(g => g.name.name.clone()).collect()
+                        .p.aliases.push(AliasInfo(module: m, decl: t.clone(), names:, open: false, ty: None))
+                        .define(m, &t.name, Def.Alias(id), t.is_pub)
                     Item.Trait(t) ->
                         id := .p.traits.len()
                         .p.traits.push(TraitInfo(
@@ -294,6 +299,31 @@ Program
                     return None
         Some(cur)
 
+    /// Takma adın karşılığı olan tip.
+    pub alias(~self, id: Int, args: &[Ty]) -> Ty
+        if Some(t) := &.aliases[id].ty: return t.subst(args)
+        d := .aliases[id].decl.clone()
+        if .aliases[id].open
+            .err(Diag.error("E0104", d.name.span, "'{d.name.name}' takma adı kendine başvuruyor"))
+            return Ty.Error
+        .aliases[id].open = true
+        sc := Scope(module: .aliases[id].module, generics: .aliases[id].names.clone(), self_ty: None, assoc: [])
+        t := .ty(&sc, &d.ty, ~(() => None))
+        .aliases[id].ty = Some(t.clone())
+        t.subst(args)
+
+    /// Desendeki tip yolu; takma ad asıl tipine çevrilir.
+    pub pat_path(~self, m: Int, path: &[String], span: Span) -> Def?
+        d := .lookup_path(m, path, span)?
+        Some(when .adt_of(d): Some(i) -> Def.Adt(i), None -> d)
+
+    pub adt_of(self, d: Def) -> Int? = when d
+        Def.Adt(i) -> Some(i)
+        Def.Alias(i) -> when &.aliases[i].ty
+            Some(Ty.Adt(a, _)) -> Some(*a)
+            _ -> None
+        _ -> None
+
     /// AST tipini çözer. `infer` verilirse `_` ve eksik argümanlar için kullanılır.
     pub ty[F: Fn() -> Ty?](~self, sc: &Scope, t: &TypeExpr, infer: ~F) -> Ty = when &t.kind
         TyK.Path(path, args) ->
@@ -342,6 +372,15 @@ Program
                         v: Option[List[Ty]] = hepsi((0..want).map(_ => infer()))
                         if Some(v) := v: return Ty.Adt(id, v)
                     m := "'{.adts[id].name}' {want} tip argümanı bekliyor, {args.len()} verildi"
+                    .err(Diag.error("E0104", t.span, m))
+                    Ty.Error
+                Some(Def.Alias(id)) ->
+                    want := .aliases[id].names.len()
+                    if args.len() == want: return .alias(id, &args)
+                    if args.is_empty()
+                        v: Option[List[Ty]] = hepsi((0..want).map(_ => infer()))
+                        if Some(v) := v: return .alias(id, &v)
+                    m := "'{.aliases[id].decl.name.name}' {want} tip argümanı bekliyor, {args.len()} verildi"
                     .err(Diag.error("E0104", t.span, m))
                     Ty.Error
                 Some(Def.Trait(i)) ->
@@ -556,6 +595,7 @@ Program
                             n.push("Self.{a.name.name}")
                         .traits[id].generics.names = n
                 _ -> ()
+        for i in 0..self.aliases.len(): .alias(i, &[])
         // 2) alanlar ve üst trait'ler
         for (m, it) in &items
             when it

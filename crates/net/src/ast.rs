@@ -244,6 +244,16 @@ pub struct TypeDecl {
     pub doc: String,
 }
 
+/// `type Ad[T] = Tip`
+#[derive(Clone, Debug)]
+pub struct AliasDecl {
+    pub name: Ident,
+    pub is_pub: bool,
+    pub generics: Vec<GenericParam>,
+    pub ty: TypeExpr,
+    pub doc: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct TraitDecl {
     pub name: Ident,
@@ -312,6 +322,7 @@ pub struct TestDecl {
 pub enum Item {
     Fn(Rc<FnDecl>),
     Type(Rc<TypeDecl>),
+    Alias(Rc<AliasDecl>),
     Trait(Rc<TraitDecl>),
     Impl(Rc<ImplDecl>),
     Use(Rc<UseDecl>),
