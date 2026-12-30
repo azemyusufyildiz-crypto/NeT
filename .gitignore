@@ -4,3 +4,4 @@ build/
 *.ll
 web/dist/
 dist/
+__pycache__/
