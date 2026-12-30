@@ -773,7 +773,8 @@ unsafe [T: Send] List[T]: Send
 [T: Clone] List[T]: Clone
     clone(self) -> Self
         var l = List.with_capacity(.len)
-        for x in .iter(): l.push(x.clone())
+        for i in 0..self.len: unsafe: ptr_write(ptr_offset(l.ptr, i), (*ptr_offset(.ptr, i)).clone())
+        l.len = .len
         l
 [T: Show] List[T]: Show
     show(self, out: ~String)
@@ -927,7 +928,8 @@ pub list_push[T](l: ~List[T], x: T) = l.push(x)
     /// Aynı değerden n tane.
     pub filled(value: T, n: Int) -> List[T]
         var l = List.with_capacity(n)
-        for _ in 0..n: l.push(value.clone())
+        for i in 0..n: unsafe: ptr_write(ptr_offset(l.ptr, i), value.clone())
+        l.len = l.cap
         l
     /// [start, end) aralığının kopyası.
     @track
@@ -935,7 +937,8 @@ pub list_push[T](l: ~List[T], x: T) = l.push(x)
         if start < 0 or start > end or end > .len
             panic("\u{1}geçersiz liste aralığı {start}..{end} (uzunluk {.len})")
         var l = List.with_capacity(end - start)
-        for i in start..end: l.push(self[i].clone())
+        for i in 0..l.cap: unsafe: ptr_write(ptr_offset(l.ptr, i), (*ptr_offset(.ptr, start + i)).clone())
+        l.len = l.cap
         l
 [T: Show] List[T]
     /// Elemanları araya `sep` koyarak birleştirir.
@@ -1061,7 +1064,8 @@ pub slice_at_mut[T](s: ~[T], i: Int) -> ~T from s
     /// Elemanları kopyalayarak sahipli liste kurar.
     pub to_list(move self) -> List[T]
         var l = List.with_capacity(.len)
-        for x in .iter(): l.push(x.clone())
+        for i in 0..self.len: unsafe: ptr_write(ptr_offset(l.ptr, i), (*ptr_offset(ptr_of(.first), i)).clone())
+        l.len = .len
         l
 [T: Eq] & [T]
     pub contains(move self, x: &T) -> Bool = .index_of(x).is_some()
@@ -1083,6 +1087,130 @@ pub slice_at_mut[T](s: ~[T], i: Int) -> ~T from s
 [T: Show] & [T]
     pub join(move self, sep: &String) -> String = .iter().join(sep)
 
+/// İlk `from` eleman sıralıyken gerisini araya sokar.
+insertion_sort[T, F: Fn(&T, &T) -> Int](v: *T, from, n: Int, f: ~F) = unsafe
+    for j in from..n
+        x := ptr_read(ptr_offset(v, j))
+        var k = j
+        while k > 0 and f(&x, &*ptr_offset(v, k - 1)) < 0
+            ptr_copy(ptr_offset(v, k), ptr_offset(v, k - 1), 1)
+            k -= 1
+        ptr_write(ptr_offset(v, k), x)
+/// Yan yana iki `w`lik sıralı parçayı iki uçtan birden birleştirir. Karşılaştırma tutarsızsa false;
+/// o durumda `src` bozulmamıştır.
+merge_two[T, F: Fn(&T, &T) -> Int](src, dst: *T, w: Int, f: ~F) -> Bool = unsafe
+    var a = src
+    var b = ptr_offset(src, w)
+    var ae = ptr_offset(src, w - 1)
+    var be = ptr_offset(src, 2 * w - 1)
+    var d = dst
+    var de = ptr_offset(dst, 2 * w - 1)
+    for _ in 0..w
+        r := f(&*b, &*a) < 0
+        ptr_copy(d, if r: b else a, 1)
+        b = ptr_offset(b, r as Int)
+        a = ptr_offset(a, 1 - r as Int)
+        d = ptr_offset(d, 1)
+        l := f(&*be, &*ae) < 0
+        ptr_copy(de, if l: ae else be, 1)
+        ae = ptr_offset(ae, -(l as Int))
+        be = ptr_offset(be, l as Int - 1)
+        de = ptr_offset(de, -1)
+    addr(a) == addr(ptr_offset(ae, 1)) and addr(b) == addr(ptr_offset(be, 1))
+/// 4 elemanı dallanmadan, kararlı sıralar.
+sort_four[T, F: Fn(&T, &T) -> Int](v, d: *T, f: ~F) = unsafe
+    at := (i: Int) => ptr_offset(v, i)
+    c1 := (f(&*at(1), &*at(0)) < 0) as Int
+    c2 := (f(&*at(3), &*at(2)) < 0) as Int
+    (a, b) := (at(c1), at(1 - c1))
+    (c, e) := (at(2 + c2), at(3 - c2))
+    c3 := f(&*c, &*a) < 0
+    c4 := f(&*e, &*b) < 0
+    lo := if c3: c else a
+    hi := if c4: b else e
+    ul := if c3: a else if c4: c else b
+    ur := if c4: e else if c3: b else c
+    c5 := f(&*ur, &*ul) < 0
+    ptr_copy(d, lo, 1)
+    ptr_copy(ptr_offset(d, 1), if c5: ur else ul, 1)
+    ptr_copy(ptr_offset(d, 2), if c5: ul else ur, 1)
+    ptr_copy(ptr_offset(d, 3), hi, 1)
+/// `w`lik sıralı parçaları ikişer ikişer `dst`ye birleştirir.
+merge_pass[T, F: Fn(&T, &T) -> Int](src, dst: *T, n, w: Int, f: ~F) = unsafe
+    var lo = 0
+    while lo < n
+        if lo + 2 * w > n or not merge_two(ptr_offset(src, lo), ptr_offset(dst, lo), w, f)
+            mid := n.min(lo + w)
+            hi := n.min(lo + 2 * w)
+            (var a, var b, var k) := (lo, mid, lo)
+            while a < mid and b < hi
+                // Karşılaştırma sonucu dallanma yerine aritmetikle kullanılır (tahmin hatası olmaz).
+                right := f(&*ptr_offset(src, b), &*ptr_offset(src, a)) < 0
+                ptr_copy(ptr_offset(dst, k), ptr_offset(src, if right: b else a), 1)
+                b += right as Int
+                a += 1 - right as Int
+                k += 1
+            ptr_copy(ptr_offset(dst, k), ptr_offset(src, a), mid - a)
+            ptr_copy(ptr_offset(dst, k + mid - a), ptr_offset(src, b), hi - b)
+        lo += 2 * w
+/// `v`yi yerinde sıralar; `t` n elemanlık tampon.
+merge_sort[T, F: Fn(&T, &T) -> Int](v, t: *T, n: Int, f: ~F) = unsafe
+    var i = 0
+    while i + 4 <= n
+        sort_four(ptr_offset(v, i), ptr_offset(t, i), f)
+        i += 4
+    if i < n
+        ptr_copy(ptr_offset(t, i), ptr_offset(v, i), n - i)
+        insertion_sort(ptr_offset(t, i), 1, n - i, f)
+    (var s, var d) := (t, v)
+    var w = 4
+    while w < n
+        merge_pass(s, d, n, w, f)
+        x := s
+        s = d
+        d = x
+        w *= 2
+    if addr(s) != addr(v): ptr_copy(v, s, n)
+/// Üç elemanın ortancası.
+median[T, F: Fn(&T, &T) -> Int](a, b, c: *T, f: ~F) -> *T = unsafe
+    x := f(&*a, &*b) < 0
+    y := f(&*a, &*c) < 0
+    if x != y: return a
+    z := f(&*b, &*c) < 0
+    if z == x: b else c
+/// Kararlı bölme; dönen sayı sol tarafın uzunluğu.
+partition[T, F: Fn(&T, &T) -> Int](v, t: *T, n: Int, p: *T, eq: Bool, f: ~F) -> Int = unsafe
+    var l = 0
+    var r = ptr_offset(t, n - 1)
+    for i in 0..n
+        x := ptr_offset(v, i)
+        left := if eq: not (f(&*p, &*x) < 0) else f(&*x, &*p) < 0
+        ptr_copy(ptr_offset(if left: t else r, l), x, 1)
+        l += left as Int
+        r = ptr_offset(r, -1)
+    ptr_copy(v, t, l)
+    for i in l..n: ptr_copy(ptr_offset(v, i), ptr_offset(t, n - 1 - (i - l)), 1)
+    l
+/// Kararlı hızlı sıralama; bölmeler kötü giderse (`depth` biterse) birleştirmeye döner.
+quick_sort[T, F: Fn(&T, &T) -> Int](v, t: *T, var n, var depth: Int, f: ~F) = unsafe
+    var v = v
+    while n > 32
+        if depth == 0: return merge_sort(v, t, n, f)
+        depth -= 1
+        e := n / 8
+        at := (i: Int) => ptr_offset(v, i * e)
+        p := if n < 128: median(at(1), at(4), at(7), f) else median(median(at(0), at(1), at(2), f), median(at(3), at(4), at(5), f), median(at(6), at(7), ptr_offset(v, n - 1), f), f)
+        var l = partition(v, t, n, p, false, f)
+        // Pivottan küçük yoksa ona eşit olanlar ayrılır; onların sırası kesindir.
+        if l == 0
+            l = partition(v, t, n, p, true, f)
+            v = ptr_offset(v, l)
+        else
+            quick_sort(ptr_offset(v, l), t, n - l, depth, f)
+            n = l
+            continue
+        n -= l
+    if n > 1: merge_sort(v, t, n, f)
 [T] ~ [T]
     /// Salt okunur bakış; `&[T]` beklenen yerde kendiliğinden alınır.
     pub as_slice(self) -> &[T] = Slice(first: &*.first, len: .len)
@@ -1118,47 +1246,21 @@ pub slice_at_mut[T](s: ~[T], i: Int) -> ~T from s
     /// Kararlı sıralama (birleştirmeli); `f` negatifse a önce gelir.
     pub sort_by[F: Fn(&T, &T) -> Int](move self, f: F)
         n := .len
+        if n < 2: return
+        var f = f
         base: *T = ptr_of(.first)
         unsafe
-            // Küçük parçalar araya sokmayla, sonra ikişer birleştirme.
-            var i = 0
-            while i < n
-                for j in i + 1..n.min(i + 12)
-                    x := ptr_read(ptr_offset(base, j))
-                    var k = j
-                    while k > i and f(&x, &*ptr_offset(base, k - 1)) < 0
-                        ptr_copy(ptr_offset(base, k), ptr_offset(base, k - 1), 1)
-                        k -= 1
-                    ptr_write(ptr_offset(base, k), x)
-                i += 12
-            if n <= 12: return
+            // Baştaki sıralı parça; liste zaten sıralıysa iş biter.
+            var i = 1
+            while i < n and f(&*ptr_offset(base, i), &*ptr_offset(base, i - 1)) >= 0: i += 1
+            if i == n: return
+            if n <= 20
+                insertion_sort(base, i, n, ~f)
+                return
+            var depth = 0
+            while n >> depth > 0: depth += 1
             buf: *T = alloc_array(n)
-            var src = base
-            var dst = buf
-            var w = 12
-            while w < n
-                var lo = 0
-                while lo < n
-                    mid := n.min(lo + w)
-                    hi := n.min(lo + 2 * w)
-                    var a = lo
-                    var b = mid
-                    var k = lo
-                    // Karşılaştırma sonucu dallanma yerine aritmetikle kullanılır (tahmin hatası olmaz).
-                    while a < mid and b < hi
-                        right := f(&*ptr_offset(src, b), &*ptr_offset(src, a)) < 0
-                        ptr_copy(ptr_offset(dst, k), ptr_offset(src, if right: b else a), 1)
-                        b += right as Int
-                        a += 1 - right as Int
-                        k += 1
-                    ptr_copy(ptr_offset(dst, k), ptr_offset(src, a), mid - a)
-                    ptr_copy(ptr_offset(dst, k + mid - a), ptr_offset(src, b), hi - b)
-                    lo += 2 * w
-                t := src
-                src = dst
-                dst = t
-                w *= 2
-            if addr(src) != addr(base): ptr_copy(base, src, n)
+            quick_sort(base, buf, n, 2 * depth, ~f)
             free_array(buf, n)
     /// Verilen anahtara göre küçükten büyüğe sıralar.
     pub sort_by_key[K: Ord, F: Fn(&T) -> K](move self, f: F)
@@ -1237,9 +1339,8 @@ pub trait Iterator[T]
         var it = self
         while Some(x) := it.next(): f(x)
     count(move self) -> Int
-        var it = self
         var n = 0
-        while Some(_) := it.next(): n += 1
+        .for_each(_ => n += 1)
         n
     any[F: Fn(T) -> Bool](move self, f: F) -> Bool
         var it = self
@@ -1277,11 +1378,23 @@ pub trait Iterator[T]
 pub type Mapped[I, F](it: I, f: F)
 [T, U, I: Iterator[T], F: Fn(T) -> U] Mapped[I, F]: Iterator[U]
     next(~self) -> U? = when .it.next(): Some(x) -> Some((.f)(x)), None -> None
+    for_each[G: Fn(U)](move self, g: G)
+        Mapped(it:, f:) := self
+        it.for_each(x => g(f(x)))
 pub type Filtered[I, F](it: I, f: F)
 [T, I: Iterator[T], F: Fn(&T) -> Bool] Filtered[I, F]: Iterator[T]
     next(~self) -> T?
         while Some(x) := .it.next(): if (.f)(&x): return Some(x)
         None
+    for_each[G: Fn(T)](move self, g: G)
+        Filtered(it:, f:) := self
+        it.for_each(x => if f(&x): g(x))
+    /// Koşulun sonucu dallanma yerine toplanır.
+    count(move self) -> Int
+        Filtered(it:, f:) := self
+        var n = 0
+        it.for_each(x => n += f(&x) as Int)
+        n
 pub type FlatMapped[I, J, F](it: I, cur: J?, f: F)
 [T, U, I: Iterator[T], J: Iterator[U], F: Fn(T) -> J] FlatMapped[I, J, F]: Iterator[U]
     next(~self) -> U?
@@ -1424,6 +1537,10 @@ RangeInclusive: Iterator[Int]
         x := .start
         if x == .end: .done = true else .start = x + 1
         Some(x)
+    for_each[G: Fn(Int)](move self, g: G)
+        if .done or .start > .end: return
+        for x in self.start..self.end: g(x)
+        g(.end)
 pub type RangeRev(start, end: Int)
 RangeRev: Iterator[Int]
     next(~self) -> Int?

@@ -58,7 +58,14 @@ total 42 s
 
 ## Quick start
 
-You need **Rust** to build the compiler and **clang** to compile programs.
+On **Termux (aarch64)** a prebuilt package is ready; only **clang** is needed:
+
+```sh
+pkg install clang
+curl -fsSL https://raw.githubusercontent.com/azemyusufyildiz-crypto/NeT/main/get.sh | sh
+```
+
+Elsewhere, build from source. This needs **Rust** for the compiler and **clang** for your programs.
 
 ```sh
 # Termux:          pkg install rust clang git
@@ -327,14 +334,14 @@ NeT and Rust programs doing the same work, median of 21 runs with the fastest an
 
 | Workload | NeT | Rust | NeT / Rust |
 |---|---:|---:|---:|
-| nbody (floating point) | 204 (179–398) | 241 (181–392) | 0.85 |
-| map (hash table) | 212 (163–248) | 210 (147–230) | 1.01 |
-| string (table with string keys) | 53 (53–56) | 68 (63–70) | 0.78 |
-| matmul (matrix multiplication) | 25 (18–26) | 22 (15–22) | 1.14 |
-| sieve (prime sieve) | 138 (123–153) | 91 (83–104) | 1.52 |
-| sort (1 million numbers) | 84 (79–89) | 35 (29–37) | 2.40 |
+| nbody (floating point) | 197 (158–260) | 240 (168–265) | 0.82 |
+| map (hash table) | 176 (114–205) | 211 (180–308) | 0.83 |
+| string (table with string keys) | 53 (53–71) | 64 (63–84) | 0.83 |
+| matmul (matrix multiplication) | 20 (19–26) | 15 (15–23) | 1.33 |
+| sieve (prime sieve) | 93 (81–138) | 88 (82–141) | 1.06 |
+| sort (1 million numbers) | 35 (33–45) | 35 (29–40) | 1.00 |
 
-Measured on a phone (aarch64, Termux), with Rust compiled at `-C opt-level=2`. One uncounted warm-up round comes first, and the language that runs first alternates every round. The phone was not idle, so small differences mean little: in two shorter measurements on the same day the `map` ratio came out as 0.98 and 0.75. The difference in the table workloads may come from the choice of hash function; Rust's default is more resistant to attacks. To repeat this measurement: `./bench/calistir.sh 21` (7 rounds if no number is given)
+Measured on a phone (aarch64, Termux), with Rust compiled at `-C opt-level=2`. One uncounted warm-up round comes first, and the language that runs first alternates every round. The phone was not idle, so small differences mean little: another 21-round measurement the same hour, with the phone busier, gave 0.77 for `map`, 0.96 for `sieve` and 1.17 for `sort`. The difference in the table workloads may come from the choice of hash function; Rust's default is more resistant to attacks. To repeat this measurement: `./bench/calistir.sh 21` (7 rounds if no number is given)
 
 ## Safety
 

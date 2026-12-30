@@ -77,7 +77,14 @@ toplam 42 sn
 
 ## Hızlı başlangıç
 
-Derleyiciyi kurmak için **Rust**, program derlemek için **clang** gerekir.
+**Termux'ta (aarch64)** hazır paket vardır, yalnızca **clang** gerekir:
+
+```sh
+pkg install clang
+curl -fsSL https://raw.githubusercontent.com/azemyusufyildiz-crypto/NeT/main/get.sh | sh
+```
+
+Diğer sistemlerde kaynaktan derleyin. Derleyici için **Rust**, programlarınız için **clang** gerekir.
 
 ```sh
 # Termux:          pkg install rust clang git
@@ -394,14 +401,14 @@ Aynı işi yapan NeT ve Rust programları, 21 koşunun ortancası (parantezde en
 
 | Yük | NeT | Rust | NeT / Rust |
 |---|---:|---:|---:|
-| nbody (kayan nokta) | 204 (179–398) | 241 (181–392) | 0,85 |
-| map (karma tablo) | 212 (163–248) | 210 (147–230) | 1,01 |
-| string (metin anahtarlı tablo) | 53 (53–56) | 68 (63–70) | 0,78 |
-| matmul (matris çarpımı) | 25 (18–26) | 22 (15–22) | 1,14 |
-| sieve (asal eleği) | 138 (123–153) | 91 (83–104) | 1,52 |
-| sort (1 milyon sayı) | 84 (79–89) | 35 (29–37) | 2,40 |
+| nbody (kayan nokta) | 197 (158–260) | 240 (168–265) | 0,82 |
+| map (karma tablo) | 176 (114–205) | 211 (180–308) | 0,83 |
+| string (metin anahtarlı tablo) | 53 (53–71) | 64 (63–84) | 0,83 |
+| matmul (matris çarpımı) | 20 (19–26) | 15 (15–23) | 1,33 |
+| sieve (asal eleği) | 93 (81–138) | 88 (82–141) | 1,06 |
+| sort (1 milyon sayı) | 35 (33–45) | 35 (29–40) | 1,00 |
 
-Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Önce sonucu sayılmayan bir ısınma turu yapılır, her turda önce çalışan dil değişir. Telefon ölçüm sırasında boşta değildi, bu yüzden küçük farklar anlamlı değildir: aynı gün yapılan iki kısa ölçümde `map` oranı 0,98 ve 0,75 çıktı. Tablo işlerindeki fark karma fonksiyonu seçiminden de gelebilir; Rust'ın varsayılanı saldırılara karşı daha dayanıklıdır. Aynı ölçümü yapmak için: `./bench/calistir.sh 21` (sayı verilmezse 7 tur)
+Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Önce sonucu sayılmayan bir ısınma turu yapılır, her turda önce çalışan dil değişir. Telefon ölçüm sırasında boşta değildi, bu yüzden küçük farklar anlamlı sayılmaz: aynı saatte, telefon daha meşgulken yapılan 21 turluk başka bir ölçümde oran `map` için 0,77, `sieve` için 0,96, `sort` için 1,17 çıktı. Tablo işlerindeki fark karma fonksiyonu seçiminden de gelebilir; Rust'ın varsayılanı saldırılara karşı daha dayanıklıdır. Aynı ölçümü yapmak için: `./bench/calistir.sh 21` (sayı verilmezse 7 tur)
 
 ## Güvenlik
 

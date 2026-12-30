@@ -101,13 +101,15 @@ NeT sürümünün komutları `check`, `ir` ve `build`dir. Paket bağımlılıkla
 
 | Yük | NeT / Rust |
 |---|---:|
-| n-body | 0,85 |
-| matris çarpımı | 1,14 |
-| asal eleme | 1,52 |
-| harita (2 milyon güncelleme) | 1,01 |
-| metin üretme + harita | 0,78 |
-| 1 milyon tamsayı sıralama | 2,40 |
+| n-body | 0,82 |
+| matris çarpımı | 1,33 |
+| asal eleme | 1,06 |
+| harita (2 milyon güncelleme) | 0,83 |
+| metin üretme + harita | 0,83 |
+| 1 milyon tamsayı sıralama | 1,00 |
 
-Farkların bir kısmı LLVM ayarlarından ve karma fonksiyonlarından gelir; tablo "NeT Rust'tan hızlıdır" demek değildir. Çoğu yükte süreler birbirine yakındır, asal eleme ve sıralamada Rust belirgin biçimde hızlıdır.
+Farkların bir kısmı LLVM ayarlarından ve karma fonksiyonlarından gelir; tablo "NeT Rust'tan hızlıdır" demek değildir. Çoğu yükte süreler birbirine yakındır.
+
+Sıralama kararlı bir hızlı sıralamadır: bölme adımında elemanlar birbirini beklemez, 32 elemandan kısa parçalar iki uçtan birleştirilir, bölmeler kötü giderse tümüyle birleştirmeye dönülür (en kötü durum n·log n). Tutarsız bir karşılaştırma sırayı bozar ama belleği bozmaz.
 
 Bulunan ve giderilen bir darboğaz: indeks hatasının ileti hazırlığı, liste başlığının adresini sızdırıp vektörleştirmeyi engelliyordu. Soğuk bir fonksiyona alınınca matris çarpımı 163 ms'den 20 ms'ye indi.

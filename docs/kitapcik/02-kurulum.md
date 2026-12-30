@@ -1,6 +1,17 @@
 # 2. Kurulum
 
-## Gerekenler
+## Hazır paket (Termux, aarch64)
+
+Rust gerekmez, clang yeterlidir:
+
+```sh
+pkg install clang
+curl -fsSL https://raw.githubusercontent.com/azemyusufyildiz-crypto/NeT/main/get.sh | sh
+```
+
+Betik paketi indirir, sha256 özetini doğrular ve `$PREFIX` içine kurar. Başka klasör için `NET_PREFIX`, belirli bir sürüm için `NET_VERSION=v0.2.0` verin.
+
+## Kaynaktan derlemek için gerekenler
 
 - **Rust** (yalnızca NeT derleyicisinin kendisini derlemek için)
 - **clang** (makine kodu üretimi ve bağlama için)
@@ -34,7 +45,9 @@ cargo build --release
 
 ## Editör desteği
 
-`net lsp` standart bir dil sunucusudur: hataları gösterir, tip bilgisi verir, tanıma gider, tamamlar ve biçimlendirir. LSP destekleyen her editörde "komut: `net`, argüman: `lsp`" olarak tanıtılabilir. Neovim için:
+**VS Code:** `editors/vscode` klasöründeki eklenti renklendirme, hata gösterme, tip bilgisi, tanıma gitme, tamamlama, biçimlendirme ve çalıştırma düğmesi ekler. Klasörün içindeki README kurulumunu anlatır; sürüm sayfasındaki hazır `.vsix` dosyası da kurulabilir: `code --install-extension net-lang-0.1.0.vsix`.
+
+**Diğerleri:** `net lsp` standart bir dil sunucusudur: hataları gösterir, tip bilgisi verir, tanıma gider, tamamlar ve biçimlendirir. LSP destekleyen her editörde "komut: `net`, argüman: `lsp`" olarak tanıtılabilir. Neovim için:
 
 ```lua
 vim.filetype.add({ extension = { nt = "net" } })

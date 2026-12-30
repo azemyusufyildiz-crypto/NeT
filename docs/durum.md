@@ -48,7 +48,7 @@ Bu bir ilk sürümdür: uçtan uca çalışır ve sınanmıştır, ama üretim i
 - Merkezî paket kaydı ve sürüm aralığı çözümü yok.
 - `gdb/lldb` için özel gösterim (pretty-printer) yok: `List` ve `String` iç alanlarıyla görünür. Release derlemesinde DWARF üretilmez.
 - Artımlı derleme yok; her derleme standart kütüphaneyi de yeniden denetler (~0,1–0,2 sn).
-- Formatter uzun satırları bölmez. Dil sunucusunda "tüm kullanımları bul" ve "yeniden adlandır" yok; editörlerde elle denenmedi, protokol düzeyinde sınandı.
+- Formatter uzun satırları bölmez. Dil sunucusunda "tüm kullanımları bul" ve "yeniden adlandır" yok; VS Code eklentisi gerçek VS Code içinde denenmedi; renklendirme ve sunucu bağlantısı ayrı ayrı sınandı.
 
 **Dil desteği**
 - Kitapçık, API referansı ve kütüphane açıklamaları (`///`) yalnızca Türkçedir. Kütüphane isimleri tek dildedir (İngilizce).

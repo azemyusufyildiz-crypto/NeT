@@ -1,0 +1,38 @@
+// Sıralama: her boy ve biçimde kararlı; tutarsız karşılaştırma belleği bozmaz.
+use std.random.Random
+type P(k, i: Int): Clone, Show
+ok(l: List[P]) -> Bool = l.windows(2).all(w => w[0].k < w[1].k or w[0].k == w[1].k and w[0].i < w[1].i)
+r = Random.seeded(5)
+bad = 0
+sizes = (0..70).chain([127, 128, 129, 1000, 4097, 20000].into_iter()).collect()
+for n in sizes
+    for kind in 0..8
+        keys = (0..n).map(i => when kind
+            0 -> r.int(0, 1000000)
+            1 -> r.int(0, 4)
+            2 -> 7
+            3 -> i
+            4 -> n - i
+            5 -> i % 17
+            6 -> if i + 1 == n: -1 else i
+            _ -> (i * 2 - n).abs()).collect()
+        l = keys.iter().enumerate().map(((i, k)) => P(*k, i)).collect()
+        l.sort_by((a, b) => a.k.cmp(&b.k))
+        sum = l.iter().map(p => p.i).sum()
+        if not ok(l) or sum != n * (n - 1) / 2: bad += 1
+print(sizes.len() * 8, bad)
+// Rastgele karşılaştırma: sıra anlamsız ama her eleman tam bir kez kalır.
+for n in [5, 33, 500, 5000]
+    s = (0..n).map(i => "öğe {i}").collect()
+    c = Random.seeded(n)
+    s.sort_by((_, _) => c.int(-1, 2))
+    s.sort()
+    e = (0..n).map(i => "öğe {i}").collect()
+    e.sort()
+    print(s == e, s.len())
+x = [3.5, -1.0, 2.0]
+x.sort_by((a, b) => b.cmp(a))
+print(x, "kalem".chars().collect().len())
+words = ["b", "a", "ç", "c", "aa", ""]
+words.sort_by_key(w => w.char_count())
+print(words)
