@@ -146,6 +146,26 @@ fn copies_are_listed_and_builds_are_cached() {
 }
 
 #[test]
+fn saved_copies_do_not_escape_closures() {
+    // Normal kip: çakışma için saklanan kopya kapanışın içindedir, referansı dışarı çıkamaz.
+    let d = dir("kacak");
+    for (i, body) in [
+        "f := (i: Int) =>\n        k := i\n        &k\n    print(f(1))",
+        "f := (i: Int) =>\n        k := i\n        r: &Int = &k\n        r\n    print(f(1))",
+        "l: List[&Int] = (0..3).map(i =>\n        k := i\n        r: &Int = &k\n        r).collect()\n    print(l)",
+        "f := (i: Int) =>\n        k := (i, 2.5)\n        r: &(Int, Float) = &k\n        r\n    print(f(1))",
+        "f := (i: Int) =>\n        s := \"m{i}\"\n        r: &String = &s\n        r\n    print(f(1))",
+    ]
+    .iter()
+    .enumerate()
+    {
+        std::fs::write(d.join("a.nt"), format!("main()\n    {body}\n")).unwrap();
+        let (c, o) = net(&d, &["check", "a.nt"]);
+        assert!(c == 1 && o.contains("E0404"), "{i}: {o}");
+    }
+}
+
+#[test]
 fn double_boxing_warns() {
     let d = dir("kutu");
     let src = "trait Ses\n    ses(self) -> Int\nKedi: Ses\n    ses(self) -> Int = 1\ntype Kedi\na(l: &List[Box[dyn Ses]]) -> Int = l.len()\nb(l: &List[dyn Ses]) -> Int = l.len()\nmain() = print(a(&[]) + b(&[]))\n";

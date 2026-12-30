@@ -946,6 +946,7 @@ pub list_push[T](l: ~List[T], x: T) = l.push(x)
 
 pub type ListIter[T](list: &List[T], pos, end: Int)
 [T] ListIter[T]: Iterator[&T]
+    size_hint(self) -> Int = .end - .pos
     next(~self) -> Option[&T]
         if .pos >= .end: return None
         .pos += 1
@@ -955,12 +956,14 @@ pub type ListIter[T](list: &List[T], pos, end: Int)
     pub rev(move self) -> ListRev[T] = ListRev(it: self)
 pub type ListRev[T](it: ListIter[T])
 [T] ListRev[T]: Iterator[&T]
+    size_hint(self) -> Int = .it.size_hint()
     next(~self) -> Option[&T]
         if .it.pos >= .it.end: return None
         .it.end -= 1
         Some(unsafe: &*ptr_offset(.it.list.ptr, .it.end))
 pub type ListIterMut[T](list: ~List[T], pos, end: Int)
 [T] ListIterMut[T]: Iterator[~T]
+    size_hint(self) -> Int = .end - .pos
     next(~self) -> Option[~T]
         if .pos >= .end: return None
         .pos += 1
@@ -969,6 +972,7 @@ pub type ListIterMut[T](list: ~List[T], pos, end: Int)
 pub type ListInto[T](ptr: *T, pos, end, cap: Int)
 unsafe [T: Send] ListInto[T]: Send
 [T] ListInto[T]: Iterator[T]
+    size_hint(self) -> Int = .end - .pos
     next(~self) -> T?
         if .pos >= .end: return None
         .pos += 1
@@ -1273,6 +1277,7 @@ quick_sort[T, F: Fn(&T, &T) -> Int](v, t: *T, var n, var depth: Int, f: ~F) = un
 
 pub type SliceIter[T](rest: &[T])
 [T] SliceIter[T]: Iterator[&T]
+    size_hint(self) -> Int = .rest.len
     next(~self) -> Option[&T]
         s := .rest
         if s.len == 0: return None
@@ -1283,6 +1288,7 @@ pub type SliceIter[T](rest: &[T])
     pub rev(move self) -> SliceRev[T] = SliceRev(rest: .rest)
 pub type SliceRev[T](rest: &[T])
 [T] SliceRev[T]: Iterator[&T]
+    size_hint(self) -> Int = .rest.len
     next(~self) -> Option[&T]
         s := .rest
         if s.len == 0: return None
@@ -1290,6 +1296,7 @@ pub type SliceRev[T](rest: &[T])
         Some(unsafe: &*ptr_offset(ptr_of(s.first), s.len - 1))
 pub type SliceIterMut[T](first: ~T, pos, end: Int)
 [T] SliceIterMut[T]: Iterator[~T]
+    size_hint(self) -> Int = .end - .pos
     next(~self) -> Option[~T]
         if .pos >= .end: return None
         .pos += 1
@@ -1316,6 +1323,8 @@ pub type SliceWindows[T](rest: &[T], n: Int)
 pub trait Iterator[T]
     /// Sıradaki eleman; bitince None.
     next(~self) -> T?
+    /// Kaç eleman beklendiği; bilinmiyorsa 0. Yalnızca yer ayırmak için kullanılır, yanlış olması sonucu bozmaz.
+    size_hint(self) -> Int = 0
     map[U, F: Fn(T) -> U](move self, f: F) -> Mapped[Self, F] = Mapped(it: self, f:)
     filter[F: Fn(&T) -> Bool](move self, f: F) -> Filtered[Self, F] = Filtered(it: self, f:)
     /// Her elemanı yineleyiciye çevirip art arda ekler.
@@ -1369,14 +1378,21 @@ pub trait Iterator[T]
     /// Tüm elemanları listeye toplar.
     collect(move self) -> List[T]
         var it = self
-        var l = List.new()
+        var l = List.with_capacity(it.size_hint())
+        // Ayrılan yer dolana kadar her elemanda büyütme denetimi yapılmaz.
+        while l.len < l.cap
+            x := it.next() else return l
+            unsafe: ptr_write(ptr_offset(l.ptr, l.len), x)
+            l.len += 1
         while Some(x) := it.next(): l.push(x)
         l
 [T, I: Iterator[T]] ~ I: Iterator[T]
+    size_hint(self) -> Int = (**self).size_hint()
     next(~self) -> T? = (**self).next()
 
 pub type Mapped[I, F](it: I, f: F)
 [T, U, I: Iterator[T], F: Fn(T) -> U] Mapped[I, F]: Iterator[U]
+    size_hint(self) -> Int = .it.size_hint()
     next(~self) -> U? = when .it.next(): Some(x) -> Some((.f)(x)), None -> None
     for_each[G: Fn(U)](move self, g: G)
         Mapped(it:, f:) := self
@@ -1405,30 +1421,35 @@ pub type FlatMapped[I, J, F](it: I, cur: J?, f: F)
                 None -> return None
 pub type Enumerated[I](it: I, i: Int)
 [T, I: Iterator[T]] Enumerated[I]: Iterator[(Int, T)]
+    size_hint(self) -> Int = .it.size_hint()
     next(~self) -> (Int, T)?
         x := .it.next()?
         .i += 1
         Some((.i - 1, x))
 pub type Zipped[I, J](a: I, b: J)
 [T, U, I: Iterator[T], J: Iterator[U]] Zipped[I, J]: Iterator[(T, U)]
+    size_hint(self) -> Int = .a.size_hint().min(.b.size_hint())
     next(~self) -> (T, U)?
         x := .a.next()?
         y := .b.next()?
         Some((x, y))
 pub type Chained[I, J](a: I?, b: J)
 [T, I: Iterator[T], J: Iterator[T]] Chained[I, J]: Iterator[T]
+    size_hint(self) -> Int = (when &.a: Some(a) -> a.size_hint(), None -> 0) + .b.size_hint()
     next(~self) -> T?
         if Some(a) := ~.a: if Some(x) := a.next(): return Some(x)
         .a = None
         .b.next()
 pub type Taken[I](it: I, n: Int)
 [T, I: Iterator[T]] Taken[I]: Iterator[T]
+    size_hint(self) -> Int = .it.size_hint().min(.n).max(0)
     next(~self) -> T?
         if .n <= 0: return None
         .n -= 1
         .it.next()
 pub type Skipped[I](it: I, n: Int)
 [T, I: Iterator[T]] Skipped[I]: Iterator[T]
+    size_hint(self) -> Int = (.it.size_hint() - .n).max(0)
     next(~self) -> T?
         while .n > 0
             .n -= 1
@@ -1444,6 +1465,7 @@ pub type TakenWhile[I, F](it: I, f: F, done: Bool)
         None
 pub type Stepped[I](it: I, n: Int, first: Bool)
 [T, I: Iterator[T]] Stepped[I]: Iterator[T]
+    size_hint(self) -> Int = when .it.size_hint(): h if h > 0 and .n > 1 -> (h - 1) / .n + 1, h -> h
     next(~self) -> T?
         if .first
             .first = false
@@ -1522,6 +1544,7 @@ pub type Range(pub start: Int, pub end: Int): Copy, Clone, Eq
     pub contains(self, x: Int) -> Bool = x >= .start and x < .end
     pub rev(move self) -> RangeRev = RangeRev(start: .start, end: .end)
 Range: Iterator[Int]
+    size_hint(self) -> Int = wrapping_sub(.end, .start).max(0)
     next(~self) -> Int?
         if .start >= .end: return None
         x := .start
@@ -1532,6 +1555,7 @@ pub type RangeInclusive(pub start: Int, pub end: Int, done: Bool): Clone
     pub contains(self, x: Int) -> Bool = x >= .start and x <= .end
     pub rev(move self) -> RangeRev = RangeRev(start: .start, end: .end + 1)
 RangeInclusive: Iterator[Int]
+    size_hint(self) -> Int = if .done: 0 else wrapping_sub(.end, .start).max(-1) + 1
     next(~self) -> Int?
         if .done or .start > .end: return None
         x := .start
@@ -1543,6 +1567,7 @@ RangeInclusive: Iterator[Int]
         g(.end)
 pub type RangeRev(start, end: Int)
 RangeRev: Iterator[Int]
+    size_hint(self) -> Int = wrapping_sub(.end, .start).max(0)
     next(~self) -> Int?
         if .start >= .end: return None
         .end -= 1
@@ -1681,18 +1706,23 @@ map_seed() -> U64 = (unsafe: y_entropy()) as U64
         ~.entries[e].value
 pub type MapIterator[K, V](it: ListIter[MapEntry[K, V]])
 [K, V] MapIterator[K, V]: Iterator[(&K, &V)]
+    size_hint(self) -> Int = .it.size_hint()
     next(~self) -> (&K, &V)? = when .it.next(): Some(e) -> Some((&e.key, &e.value)), None -> None
 pub type MapIterMut[K, V](it: ListIterMut[MapEntry[K, V]])
 [K, V] MapIterMut[K, V]: Iterator[(&K, ~V)]
+    size_hint(self) -> Int = .it.size_hint()
     next(~self) -> (&K, ~V)? = when .it.next(): Some(e) -> Some((&e.key, ~e.value)), None -> None
 pub type MapInto[K, V](it: ListInto[MapEntry[K, V]])
 [K, V] MapInto[K, V]: Iterator[(K, V)]
+    size_hint(self) -> Int = .it.size_hint()
     next(~self) -> (K, V)? = when .it.next(): Some(e) -> Some((e.key, e.value)), None -> None
 pub type MapKeys[K, V](it: ListIter[MapEntry[K, V]])
 [K, V] MapKeys[K, V]: Iterator[&K]
+    size_hint(self) -> Int = .it.size_hint()
     next(~self) -> Option[&K] = when .it.next(): Some(e) -> Some(&e.key), None -> None
 pub type MapValues[K, V](it: ListIter[MapEntry[K, V]])
 [K, V] MapValues[K, V]: Iterator[&V]
+    size_hint(self) -> Int = .it.size_hint()
     next(~self) -> Option[&V] = when .it.next(): Some(e) -> Some(&e.value), None -> None
 
 /// Yinelenmeyen değerler kümesi.

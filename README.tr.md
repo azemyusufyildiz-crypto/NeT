@@ -401,24 +401,24 @@ Aynı işi yapan NeT ve Rust programları, 11 koşunun ortancası (parantezde en
 
 | Yük | NeT | Rust | NeT / Rust |
 |---|---:|---:|---:|
-| text (metin kurma ve bölme) | 29 (25–42) | 46 (32–57) | 0,63 |
-| bfs (ızgarada arama) | 42 (38–102) | 65 (39–92) | 0,65 |
-| nbody (kayan nokta) | 214 (177–251) | 272 (193–315) | 0,79 |
-| string (metin anahtarlı tablo) | 56 (51–75) | 71 (60–98) | 0,79 |
-| dyn (trait nesnesi üzerinden çağrı) | 81 (74–137) | 100 (73–156) | 0,81 |
-| map (karma tablo) | 193 (136–300) | 219 (168–355) | 0,88 |
-| queens (bitlerle geri izleme) | 7 (6–9) | 8 (6–10) | 0,88 |
-| mandel (fraktal, kayan nokta) | 53 (49–71) | 58 (49–79) | 0,91 |
-| hash (bit işlemleri) | 109 (100–143) | 118 (100–143) | 0,92 |
-| tree (çok sayıda küçük bellek ayırma) | 299 (270–493) | 317 (230–433) | 0,94 |
-| sieve (asal eleği) | 100 (84–219) | 100 (81–253) | 1,00 |
-| collatz (tamsayı döngüsü) | 147 (129–177) | 146 (130–197) | 1,01 |
-| fib (özyineleme) | 197 (107–228) | 186 (118–253) | 1,06 |
-| edit (metin farkı) | 15 (13–18) | 13 (12–16) | 1,15 |
-| matmul (matris çarpımı) | 27 (18–33) | 23 (14–29) | 1,17 |
-| sort (1 milyon sayı) | 45 (31–63) | 37 (27–55) | 1,22 |
+| map (karma tablo) | 101 (94–120) | 137 (122–148) | 0,74 |
+| text (metin kurma ve bölme) | 26 (25–28) | 33 (30–36) | 0,79 |
+| string (metin anahtarlı tablo) | 52 (50–61) | 62 (58–68) | 0,84 |
+| nbody (kayan nokta) | 159 (152–173) | 179 (163–194) | 0,89 |
+| fib (özyineleme) | 109 (99–122) | 114 (100–126) | 0,96 |
+| tree (çok sayıda küçük bellek ayırma) | 230 (217–260) | 239 (218–256) | 0,96 |
+| mandel (fraktal, kayan nokta) | 49 (47–56) | 50 (47–56) | 0,98 |
+| collatz (tamsayı döngüsü) | 129 (125–147) | 130 (125–147) | 0,99 |
+| dyn (trait nesnesi üzerinden çağrı) | 72 (69–80) | 73 (70–81) | 0,99 |
+| bfs (ızgarada arama) | 39 (37–43) | 39 (37–42) | 1,00 |
+| edit (metin farkı) | 12 (12–14) | 12 (11–13) | 1,00 |
+| hash (bit işlemleri) | 101 (96–114) | 101 (97–114) | 1,00 |
+| queens (bitlerle geri izleme) | 6 (6–7) | 6 (6–7) | 1,00 |
+| sieve (asal eleği) | 80 (77–83) | 79 (75–82) | 1,01 |
+| matmul (matris çarpımı) | 15 (14–17) | 14 (14–19) | 1,07 |
+| sort (1 milyon sayı) | 32 (30–35) | 27 (26–30) | 1,19 |
 
-Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Önce sonucu sayılmayan bir ısınma turu yapılır, her turda önce çalışan dil değişir. Telefon ölçüm sırasında boşta değildi, bu yüzden küçük farklar anlamlı sayılmaz; milisaniyeye değil orana bakın. En oynak iş `fib`: dört ayrı ölçümde oran 0,73 ile 1,43 arasında çıktı. Tablo işlerindeki fark karma fonksiyonu seçiminden de gelebilir; Rust'ın varsayılanı saldırılara karşı daha dayanıklıdır. Aynı ölçümü yapmak için: `./bench/calistir.sh 11` (sayı verilmezse 7 tur)
+Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Önce sonucu sayılmayan bir ısınma turu yapılır, her turda önce çalışan dil değişir. Telefon ölçüm sırasında boşta değildi, bu yüzden küçük farklar anlamlı sayılmaz; milisaniyeye değil orana bakın. En oynak iş `fib`: beş ayrı ölçümde oran 0,73 ile 1,43 arasında çıktı. Tablo işlerindeki fark karma fonksiyonu seçiminden de gelebilir; Rust'ın varsayılanı saldırılara karşı daha dayanıklıdır. Aynı ölçümü yapmak için: `./bench/calistir.sh 11` (sayı verilmezse 7 tur)
 
 ## Güvenlik
 

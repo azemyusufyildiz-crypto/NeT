@@ -348,6 +348,7 @@ Uyguladığı trait'ler: Iterator
 ### trait `Iterator[T]`
 
 - `next(~self) -> T?` — Sıradaki eleman; bitince None.
+- `size_hint(self) -> Int` — Kaç eleman beklendiği; bilinmiyorsa 0. Yalnızca yer ayırmak için kullanılır, yanlış olması sonucu bozmaz.
 - `map[U, F: Fn(T) -> U](move self, f: F) -> Mapped[Self, F]`
 - `filter[F: Fn(&T) -> Bool](move self, f: F) -> Filtered[Self, F]`
 - `flat_map[U, J: Iterator[U], F: Fn(T) -> J](move self, f: F) -> FlatMapped[Self, J, F]` — Her elemanı yineleyiciye çevirip art arda ekler.

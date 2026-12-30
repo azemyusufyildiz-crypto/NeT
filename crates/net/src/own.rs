@@ -537,7 +537,7 @@ fn whole(p: &Program, b: &Body, pl: &Place) -> Option<(Place, Vec<Proj>)> {
 pub fn snapshot(p: &Program, env: &[(Ty, Bound)], b: &mut Body, at: &std::collections::BTreeSet<(Bb, usize)>) -> bool {
     let clone = p.traits[p.lang.traits["Clone"]].methods[0];
     let mut done = false;
-    let mut opts = vec![];
+    let (mut opts, mut plains) = (vec![], vec![]);
     for (bi, si) in at.iter().rev() {
         let s = b.blocks[*bi].stmts[*si].clone();
         let StmtK::Assign(d, Rvalue::Ref(false, pl)) = s.k else { continue };
@@ -556,6 +556,7 @@ pub fn snapshot(p: &Program, env: &[(Ty, Bound)], b: &mut Body, at: &std::collec
         };
         let new = if plain || !p.needs_drop(&t, env) {
             let c = Place::local(local(t.clone()));
+            plains.push(c.local);
             vec![mk(StmtK::Assign(c.clone(), Rvalue::Use(Operand::Copy(pl)))), mk(StmtK::Assign(d, Rvalue::Ref(false, join(c, rest))))]
         } else {
             let o = Place::local(local(p.adt("Option", vec![t.clone()])));
@@ -576,6 +577,12 @@ pub fn snapshot(p: &Program, env: &[(Ty, Bound)], b: &mut Body, at: &std::collec
         }
     }
     let sp = b.span;
+    // Saklanan kopya da fonksiyonla birlikte ölür: ona referans dışarı çıkamaz.
+    for x in &mut b.blocks {
+        if let Term::Return = x.term {
+            x.stmts.extend(plains.iter().map(|l| Stmt { k: StmtK::StorageDead(*l), span: sp }));
+        }
+    }
     for o in opts {
         b.blocks[0].stmts.insert(0, Stmt { k: StmtK::Assign(o.clone(), Rvalue::Agg(Agg::Adt(0), vec![])), span: sp });
         for x in &mut b.blocks {

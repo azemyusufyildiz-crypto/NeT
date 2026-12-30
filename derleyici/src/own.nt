@@ -410,6 +410,7 @@ pub snapshot(p: &Program, env: &[(Ty, Bound)], b: ~Body, at: List[(Int, Int)]) -
     clone := p.traits[p.lang.traits["Clone"]].methods[0]
     var done = false
     var opts: List[Place] = []
+    var plains: List[Int] = []
     var at = at
     at.sort()
     at.reverse()
@@ -427,6 +428,7 @@ pub snapshot(p: &Program, env: &[(Ty, Bound)], b: ~Body, at: List[(Int, Int)]) -
         heap := p.needs_drop(&t, env)
         var new: List[Stmt] = []
         if plain or not heap
+            plains.push(n)
             b.locals.push(LocalDecl(ty: t.clone(), name: None, span: sp))
             new.push(mk(StmtK.Assign(Place.local(n), Rvalue.Use(Operand.Copy(pl)))))
             new.push(mk(StmtK.Assign(d, Rvalue.Ref(false, ekle(Place.local(n), &rest)))))
@@ -447,6 +449,10 @@ pub snapshot(p: &Program, env: &[(Ty, Bound)], b: ~Body, at: List[(Int, Int)]) -
         b.blocks[bi].stmts.append(son)
         if heap: note(p, b, bi, sp, &t)
     sp := b.span
+    // Saklanan kopya da fonksiyonla birlikte ölür: ona referans dışarı çıkamaz.
+    for x in b.blocks.iter_mut()
+        if x.term is Term.Return
+            for l in &plains: x.stmts.push(Stmt(k: StmtK.StorageDead(*l), span: sp))
     for o in opts
         b.blocks[0].stmts.insert(0, Stmt(k: StmtK.Assign(o.clone(), Rvalue.Agg(Agg.Adt(0), [])), span: sp))
         for x in b.blocks.iter_mut()
