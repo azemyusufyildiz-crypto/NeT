@@ -401,24 +401,24 @@ Aynı işi yapan NeT ve Rust programları, 11 koşunun ortancası (parantezde en
 
 | Yük | NeT | Rust | NeT / Rust |
 |---|---:|---:|---:|
-| map (karma tablo) | 263 (236–303) | 391 (329–471) | 0,67 |
-| nbody (kayan nokta) | 239 (207–283) | 340 (234–367) | 0,70 |
-| text (metin kurma ve bölme) | 39 (33–49) | 48 (33–53) | 0,81 |
-| string (metin anahtarlı tablo) | 72 (70–82) | 88 (84–95) | 0,82 |
-| queens (bitlerle geri izleme) | 9 (6–10) | 9 (9–10) | 1,00 |
-| bfs (ızgarada arama) | 66 (49–100) | 65 (64–75) | 1,02 |
-| collatz (tamsayı döngüsü) | 191 (120–208) | 186 (180–203) | 1,03 |
-| mandel (fraktal, kayan nokta) | 72 (45–79) | 69 (68–77) | 1,04 |
-| hash (bit işlemleri) | 147 (98–160) | 140 (139–158) | 1,05 |
-| sieve (asal eleği) | 207 (168–262) | 191 (166–252) | 1,08 |
-| sort (1 milyon sayı) | 52 (49–58) | 48 (46–57) | 1,08 |
-| fib (özyineleme) | 180 (108–262) | 164 (134–229) | 1,10 |
-| tree (çok sayıda küçük bellek ayırma) | 464 (346–493) | 384 (375–434) | 1,21 |
-| matmul (matris çarpımı) | 30 (26–40) | 23 (21–34) | 1,30 |
-| edit (metin farkı) | 27 (19–31) | 16 (16–18) | 1,69 |
-| dyn (trait nesnesi üzerinden çağrı) | 225 (170–260) | 126 (99–148) | 1,79 |
+| map (karma tablo) | 255 (207–356) | 334 (212–424) | 0,76 |
+| text (metin kurma ve bölme) | 47 (43–54) | 56 (52–61) | 0,84 |
+| string (metin anahtarlı tablo) | 86 (81–87) | 101 (95–111) | 0,85 |
+| sieve (asal eleği) | 150 (133–304) | 171 (138–263) | 0,88 |
+| queens (bitlerle geri izleme) | 10 (10–12) | 11 (10–12) | 0,91 |
+| nbody (kayan nokta) | 260 (243–306) | 281 (272–393) | 0,93 |
+| bfs (ızgarada arama) | 79 (63–109) | 80 (62–114) | 0,99 |
+| hash (bit işlemleri) | 168 (168–181) | 168 (157–181) | 1,00 |
+| mandel (fraktal, kayan nokta) | 82 (81–90) | 82 (77–95) | 1,00 |
+| collatz (tamsayı döngüsü) | 219 (203–229) | 217 (203–226) | 1,01 |
+| dyn (trait nesnesi üzerinden çağrı) | 155 (121–193) | 146 (124–170) | 1,06 |
+| tree (çok sayıda küçük bellek ayırma) | 522 (478–581) | 452 (417–509) | 1,15 |
+| sort (1 milyon sayı) | 66 (54–71) | 55 (45–70) | 1,20 |
+| matmul (matris çarpımı) | 32 (29–42) | 25 (23–36) | 1,28 |
+| fib (özyineleme) | 270 (163–286) | 189 (159–264) | 1,43 |
+| edit (metin farkı) | 31 (30–35) | 19 (18–20) | 1,63 |
 
-Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Önce sonucu sayılmayan bir ısınma turu yapılır, her turda önce çalışan dil değişir. Telefon ölçüm sırasında boşta değildi, bu yüzden küçük farklar anlamlı sayılmaz; milisaniyeye değil orana bakın. Tablo işlerindeki fark karma fonksiyonu seçiminden de gelebilir; Rust'ın varsayılanı saldırılara karşı daha dayanıklıdır. Aynı ölçümü yapmak için: `./bench/calistir.sh 11` (sayı verilmezse 7 tur)
+Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Önce sonucu sayılmayan bir ısınma turu yapılır, her turda önce çalışan dil değişir. Telefon ölçüm sırasında boşta değildi, bu yüzden küçük farklar anlamlı sayılmaz; milisaniyeye değil orana bakın. En oynak iş `fib`: üç ayrı ölçümde 0,73, 1,10 ve 1,43 çıktı. Tablo işlerindeki fark karma fonksiyonu seçiminden de gelebilir; Rust'ın varsayılanı saldırılara karşı daha dayanıklıdır. Aynı ölçümü yapmak için: `./bench/calistir.sh 11` (sayı verilmezse 7 tur)
 
 ## Güvenlik
 

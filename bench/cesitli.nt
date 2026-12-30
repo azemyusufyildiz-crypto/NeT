@@ -106,12 +106,12 @@ Rect: Shape
 Tri: Shape
     area(self) -> Int = .a * .b / 2
 shapes(n: Int) -> Int
-    var l: List[Box[dyn Shape]] = []
+    var l: List[dyn Shape] = []
     for i in 0..n
         when i * 7 % 3
-            0 -> l.push(Box.new(Square(i % 10)))
-            1 -> l.push(Box.new(Rect(i % 10, 3)))
-            _ -> l.push(Box.new(Tri(i % 10, 4)))
+            0 -> l.push(Square(i % 10))
+            1 -> l.push(Rect(i % 10, 3))
+            _ -> l.push(Tri(i % 10, 4))
     var sum = 0
     for _ in 0..20: for s in &l: sum += s.area()
     sum

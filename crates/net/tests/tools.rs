@@ -146,6 +146,15 @@ fn copies_are_listed_and_builds_are_cached() {
 }
 
 #[test]
+fn double_boxing_warns() {
+    let d = dir("kutu");
+    let src = "trait Ses\n    ses(self) -> Int\nKedi: Ses\n    ses(self) -> Int = 1\ntype Kedi\na(l: &List[Box[dyn Ses]]) -> Int = l.len()\nb(l: &List[dyn Ses]) -> Int = l.len()\nmain() = print(a(&[]) + b(&[]))\n";
+    std::fs::write(d.join("a.nt"), src).unwrap();
+    let (c, o) = net(&d, &["check", "a.nt"]);
+    assert!(c == 0 && o.matches("U0006").count() == 1 && o.contains("a.nt:6:12"), "{o}");
+}
+
+#[test]
 fn fmt_shows_mutation_and_loops_warn() {
     let d = dir("degisim");
     let src = "ekle(l: ~List[Int]) = l.push(1)\nmain()\n    var a = [1]\n    ekle(a)\n    for _ in 0..2\n        b := a\n        print(b.len() + a.len())\n";

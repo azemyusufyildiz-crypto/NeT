@@ -327,7 +327,17 @@ Program
             when .lookup_path(sc.module, path, t.span)
                 Some(Def.Adt(id)) ->
                     want := .adt_arity(id)
-                    if args.len() == want: return Ty.Adt(id, args)
+                    if args.len() == want
+                        d := when args.first()
+                            Some(Ty.Dyn(_, _)) -> "dyn"
+                            Some(Ty.DynFn(_, _)) -> "Fn"
+                            _ -> ""
+                        if d != "" and .adts[id].name == "Box"
+                            .err(
+                                Diag.warning("U0006", t.span, "'{d}' değeri zaten kutuludur; `Box` ikinci bir bellek ayırır")
+                                    .help("`Box` yazmadan doğrudan kullanın"),
+                            )
+                        return Ty.Adt(id, args)
                     if args.is_empty()
                         v: Option[List[Ty]] = hepsi((0..want).map(_ => infer()))
                         if Some(v) := v: return Ty.Adt(id, v)

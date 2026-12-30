@@ -108,3 +108,5 @@ for h in ciftlik: print(h.tanit())
 bu hayvan miyav der
 Sarıkız: möö
 ```
+
+`dyn Hayvan` zaten kutuludur, `Box[dyn Hayvan]` yazmayın: bellek iki kez ayrılır. Derleyici bunu `U0006` ile söyler.

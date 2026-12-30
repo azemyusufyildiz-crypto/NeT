@@ -445,6 +445,13 @@ impl Program {
                     Some(Def::Adt(id)) => {
                         let want = self.adt_arity(id);
                         if args.len() == want {
+                            if let ("Box", [x @ (Ty::Dyn(..) | Ty::DynFn(..))]) = (&*self.adts[id].name, &args[..]) {
+                                let d = if matches!(x, Ty::Dyn(..)) { "dyn" } else { "Fn" };
+                                self.err(
+                                    Diag::warning("U0006", t.span, format!("'{d}' değeri zaten kutuludur; `Box` ikinci bir bellek ayırır"))
+                                        .help("`Box` yazmadan doğrudan kullanın"),
+                                );
+                            }
                             return Ty::Adt(id, args);
                         }
                         if args.is_empty() {
