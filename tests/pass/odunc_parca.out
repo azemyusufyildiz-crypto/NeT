@@ -1,0 +1,10 @@
+19 19 true true 76
+19 19 true true 76
+19 19 true true 76
+6 6 0
+p+ortak q+ortak q p+ortak
+Two(Item(name: "bb", tags: ["bb", "ortak"]), Item(name: "a", tags: ["a", "ortak"])) false true true true
+("p", ["p", "ortak"]) ("p", ["p", "ortak"]) p yok p
+4 4 p
+true Two(Item(name: "a", tags: ["a", "ortak"]), Item(name: "bb", tags: ["bb", "ortak"])) Item(name: "p", tags: ["p", "ortak"]) Item(name: "q", tags: ["q", "ortak"]) 4 Some(Item(name: "bir", tags: ["bir", "ortak"]))
+--- çıkış 0

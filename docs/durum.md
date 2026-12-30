@@ -26,7 +26,6 @@ Bu bir ilk sürümdür: uçtan uca çalışır ve sınanmıştır, ama üretim i
 **Dil**
 - Const generic, `where`, etiketli `break`, tip takma adı yok.
 - Bir trait bir tipe yalnızca bir kez uygulanır (`Add` farklı sağ tarafla kullanılamaz).
-- Dilim aralığının iki ucu da yazılmalıdır (`l[2..]` yok).
 - `StringView` değerleri `when` içinde doğrudan metinle eşleşmez, `when *v` yazılır.
 - `scope` içinde açılan iş parçacığı aynı kapsamda yenisini açamaz (kendi `scope`unu açabilir). Kullanıcı generic fonksiyonunda `s.spawn(f)` için `F: Send` gerekir.
 - Async yürütücü tek iş parçacıklıdır ve her uyanışta bütün görevleri yoklar; aynı anda on binlerce bağlantı için uygun değildir. Bağlanma ve ad çözümleme arka planda iş parçacığı açar.

@@ -41,6 +41,10 @@ pub fn analyze(root: &Path, packages: Vec<Package>, overlay: HashMap<PathBuf, St
     }
     // Sahiplik geçişi. Standart kütüphane kopyalarını açıkça yazar, ona uygulanmaz.
     let ro = crate::own::read_only(&p, &fns);
+    let mut graph: HashMap<FnId, Vec<FnId>> = HashMap::new();
+    for ((id, b), cl) in fns.iter().zip(&inner) {
+        graph.insert(*id, cl.iter().map(|c| &c.1).chain([b]).flat_map(crate::own::calls).collect());
+    }
     let mut lends = crate::own::Lends::new(&p);
     for ((id, b), cl) in fns.iter_mut().zip(&mut inner) {
         let f = &p.fns[*id];
@@ -59,27 +63,34 @@ pub fn analyze(root: &Path, packages: Vec<Package>, overlay: HashMap<PathBuf, St
         for (cid, mut cb) in cl {
             ds.extend(crate::borrowck::check_or_snapshot(&p, id, env, &mut cb, &mut reqs));
             copies.extend(cb.notes.iter().cloned());
-            heavy.extend(cb.heavy.iter().cloned());
+            heavy.extend(cb.heavy.iter().map(|h| (id, h.clone())));
             mirs.closures.borrow_mut().insert(cid, Rc::new(cb));
         }
         ds.extend(crate::borrowck::check_or_snapshot(&p, id, env, &mut b, &mut reqs));
         copies.extend(b.notes.iter().cloned());
-        heavy.extend(b.heavy.iter().cloned());
+        heavy.extend(b.heavy.iter().map(|h| (id, h.clone())));
         mirs.fns.borrow_mut().insert(id, Rc::new(b));
     }
-    for (s, t) in heavy {
-        let d = Diag::warning("U0005", s, format!("döngünün her turunda '{t}' kopyalanıyor"));
-        ds.push(d.help("`&` ile ödünç alın ya da kopyayı döngüden önce yapın; bilerek ise `.clone()` yazın"));
+    for (id, (s, t, looped)) in heavy {
+        if looped {
+            let d = Diag::warning("U0005", s, format!("döngünün her turunda '{t}' kopyalanıyor"));
+            ds.push(d.help("`&` ile ödünç alın ya da kopyayı döngüden önce yapın; bilerek ise `.clone()` yazın"));
+        } else if crate::own::recursive(&graph, id) {
+            let n = &p.fns[id].name;
+            let d = Diag::warning("U0005", s, format!("kendini çağıran '{n}' her çağrıda '{t}' kopyalıyor"));
+            ds.push(d.help("`&` ile ödünç alın ya da `Shared` kullanın; bilerek ise `.clone()` yazın"));
+        }
     }
     p.diags.extend(ds);
     finish_diags(&mut p);
+    let ok = !p.has_errors();
+    if ok {
+        lends.build(&mut p, &mut mirs.fns.borrow_mut(), &ro);
+    }
+    copies.append(&mut p.copies);
     copies.sort_by_key(|c| (c.0.file, c.0.lo));
     copies.dedup();
     p.copies = copies;
-    let ok = !p.has_errors();
-    if ok {
-        lends.build(&mut p, &mut mirs.fns.borrow_mut());
-    }
     (p, ok.then_some(mirs))
 }
 

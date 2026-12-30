@@ -322,22 +322,22 @@ error[E0207]: 'counter' cannot be modified
 
 ## Performance
 
-NeT and Rust programs doing the same work, median of 7 runs, in milliseconds (lower is better):
+NeT and Rust programs doing the same work, median of 21 runs with the fastest and slowest run in parentheses, in milliseconds (lower is better):
 
 | Workload | NeT | Rust | NeT / Rust |
 |---|---:|---:|---:|
-| nbody (floating point) | 176 | 190 | 0.93 |
-| map (hash table) | 146 | 168 | 0.87 |
-| string (table with string keys) | 48 | 62 | 0.77 |
-| matmul (matrix multiplication) | 18 | 13 | 1.38 |
-| sieve (prime sieve) | 124 | 86 | 1.44 |
-| sort (1 million numbers) | 72 | 29 | 2.48 |
+| nbody (floating point) | 204 (179–398) | 241 (181–392) | 0.85 |
+| map (hash table) | 212 (163–248) | 210 (147–230) | 1.01 |
+| string (table with string keys) | 53 (53–56) | 68 (63–70) | 0.78 |
+| matmul (matrix multiplication) | 25 (18–26) | 22 (15–22) | 1.14 |
+| sieve (prime sieve) | 138 (123–153) | 91 (83–104) | 1.52 |
+| sort (1 million numbers) | 84 (79–89) | 35 (29–37) | 2.40 |
 
-Measured on a phone (aarch64, Termux), with Rust compiled at `-C opt-level=2`. Results varied by up to 30% between runs. The difference in the table workloads may come from the choice of hash function; Rust's default is more resistant to attacks. To try it yourself: `./bench/calistir.sh`
+Measured on a phone (aarch64, Termux), with Rust compiled at `-C opt-level=2`. One uncounted warm-up round comes first, and the language that runs first alternates every round. The phone was not idle, so small differences mean little: in two shorter measurements on the same day the `map` ratio came out as 0.98 and 0.75. The difference in the table workloads may come from the choice of hash function; Rust's default is more resistant to attacks. To repeat this measurement: `./bench/calistir.sh 21` (7 rounds if no number is given)
 
 ## Safety
 
-- **192 invalid programs** are tested one by one in the checker's strict mode (`NET_KATI=1`) and must all be rejected; 116 of them try to get around the ownership rules. In normal mode the compiler accepts 38 of those by making a copy, and those are run under AddressSanitizer.
+- **199 invalid programs** are tested one by one in the checker's strict mode (`NET_KATI=1`) and must all be rejected; 119 of them try to get around the ownership rules. In normal mode the compiler accepts 38 of those by making a copy, and those are run under AddressSanitizer.
 - Valid programs are also run under **AddressSanitizer**.
 - The guarantee has **not been formally proven**, and NeT has not been tested with ThreadSanitizer yet.
 

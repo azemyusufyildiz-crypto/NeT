@@ -8,7 +8,7 @@ Bu güvence **biçimsel olarak kanıtlanmamıştır**. Dayandığı güvenilir p
 
 ## Nasıl sınandı?
 
-- `tests/fail/`: katı kipte (`NET_KATI=1`) reddedilmesi gereken 192 program (116 tanesi sahiplik; `swap` ile ömür kaçırma, trait/fonksiyon öğesi üzerinden sızdırma, kapanıştan kaçış gibi denetleyiciyi atlatma denemeleri dahil).
+- `tests/fail/`: katı kipte (`NET_KATI=1`) reddedilmesi gereken 199 program (119 tanesi sahiplik; `swap` ile ömür kaçırma, trait/fonksiyon öğesi üzerinden sızdırma, kapanıştan kaçış gibi denetleyiciyi atlatma denemeleri dahil).
 - `crates/net/tests/anlik.rs`: aynı sahiplik programları normal kipte derlenir; derleyicinin kopyayla çözüp kabul ettikleri (şu an 38) AddressSanitizer altında çalıştırılır.
 - `tests/pass/` hata ayıklama, release ve **AddressSanitizer** altında çalışır.
 - Ön yüz bulandırması: 2800 bozulmuş programda çökme yok (`NET_FUZZ`, `NET_SEED` ile sürdürülebilir).

@@ -25,6 +25,10 @@ impl Lends {
     fn split(&self, f: FnId) -> (FnId, u64) {
         self.origin.get(&f).copied().unwrap_or((f, 0))
     }
+    /// `f`, `i`. argümanını yalnızca okuyor mu?
+    fn reads(&self, ro: &HashMap<FnId, u64>, f: FnId, i: usize) -> bool {
+        i < 62 && ro.get(&self.split(f).0).is_some_and(|r| r >> i & 1 == 1)
+    }
     fn get(&mut self, f: FnId, mask: u64) -> FnId {
         let (f, m) = self.split(f);
         let k = (f, m | mask);
@@ -59,40 +63,61 @@ impl Lends {
         }
     }
     /// Eşlerin gövdelerini, denetlenmiş asıl gövdelerden üretir.
-    pub fn build(&mut self, p: &mut Program, fns: &mut HashMap<FnId, Rc<Body>>) {
+    pub fn build(&mut self, p: &mut Program, fns: &mut HashMap<FnId, Rc<Body>>, ro: &HashMap<FnId, u64>) {
+        let clone = p.traits[p.lang.traits["Clone"]].methods[0];
         let mut k = 0;
         while k < self.list.len() {
             let id = self.list[k];
             let (f, mask) = self.origin[&id];
             let mut b = (*fns[&f]).clone();
-            let lent = |l: Local| l >= 1 && l <= 62 && mask >> (l - 1) & 1 == 1;
+            let env = p.fns[f].generics.bounds.clone();
+            let own = owners(&b);
+            let lent = |l: Local| own.get(l).is_some_and(|o| o.0 & mask != 0);
+            let n = b.notes.len();
             for (bi, si) in points(&b) {
                 if let StmtK::Assign(_, Rvalue::Use(Operand::Move(pl))) = &b.blocks[bi].stmts[si].k {
                     if let (true, Some((ci, ai))) = (lent(pl.local), forwarded(&b, bi, si)) {
-                        self.forward(&mut b, bi, si, ci, ai);
+                        if matches!(&b.blocks[bi].stmts[ci].k, StmtK::Call { f, .. } if self.reads(ro, *f, ai)) {
+                            self.forward(&mut b, bi, si, ci, ai);
+                        }
                     }
                 }
             }
-            for s in b.blocks.iter_mut().flat_map(|b| &mut b.stmts) {
-                match &mut s.k {
-                    StmtK::Drop(pl) if lent(pl.local) => s.k = StmtK::Nop,
-                    StmtK::Call { f, args, .. } => {
-                        let mut m = 0;
-                        for (i, a) in args.iter_mut().enumerate() {
-                            if let Operand::Move(pl) = a {
-                                if lent(pl.local) {
-                                    *a = Operand::Copy(pl.clone());
-                                    m |= 1 << i;
-                                }
-                            }
+            for bi in 0..b.blocks.len() {
+                let old = std::mem::take(&mut b.blocks[bi].stmts);
+                let mut new = Vec::with_capacity(old.len());
+                for mut s in old {
+                    if matches!(&s.k, StmtK::Drop(pl) | StmtK::Consumed(pl) if lent(pl.local)) {
+                        s.k = StmtK::Nop;
+                    }
+                    let callee = if let StmtK::Call { f, .. } = &s.k { Some(*f) } else { None };
+                    let alias = matches!(&s.k, StmtK::Assign(d, Rvalue::Use(_)) if d.proj.is_empty() && lent(d.local));
+                    let (sp, mut mask) = (s.span, 0);
+                    for (i, o) in operands_mut(&mut s.k).into_iter().enumerate() {
+                        let Operand::Move(pl) = &*o else { continue };
+                        if !lent(pl.local) {
+                            continue;
                         }
-                        if m != 0 {
-                            *f = self.get(*f, m);
+                        let pl = pl.clone();
+                        let t = place_ty(p, &b.locals, &pl);
+                        if callee.is_some_and(|f| self.reads(ro, f, i)) {
+                            mask |= 1 << i;
+                            *o = Operand::Copy(pl);
+                        } else if alias || !p.needs_drop(&t, &env) {
+                            *o = Operand::Copy(pl);
+                        } else {
+                            *o = cloned(&mut b.locals, &mut new, clone, pl, &t, sp);
+                            b.notes.push((sp, p.show(&t)));
                         }
                     }
-                    _ => {}
+                    if let (StmtK::Call { f, .. }, true) = (&mut s.k, mask != 0) {
+                        *f = self.get(*f, mask);
+                    }
+                    new.push(s);
                 }
+                b.blocks[bi].stmts = new;
             }
+            p.copies.extend(b.notes.drain(n..));
             fns.insert(id, Rc::new(b));
             k += 1;
         }
@@ -137,7 +162,131 @@ fn forwarded(b: &Body, bi: Bb, si: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// Her fonksiyonun, yalnızca okuduğu (taşımadığı, değiştirmediği) parametreleri.
+/// `c = x.clone()` ekler, `move c` döndürür.
+fn cloned(locals: &mut Vec<LocalDecl>, out: &mut Vec<Stmt>, clone: FnId, pl: Place, t: &Ty, sp: Span) -> Operand {
+    locals.push(LocalDecl { ty: Ty::rf(false, t.clone()), name: None, span: sp });
+    locals.push(LocalDecl { ty: t.clone(), name: None, span: sp });
+    let (r, c) = (locals.len() - 2, locals.len() - 1);
+    out.push(Stmt { k: StmtK::Assign(Place::local(r), Rvalue::Ref(false, pl)), span: sp });
+    let args = vec![Operand::Copy(Place::local(r))];
+    out.push(Stmt { k: StmtK::Call { f: clone, substs: vec![t.clone()], args, dest: Place::local(c) }, span: sp });
+    Operand::Move(Place::local(c))
+}
+
+/// Her yerel için (parametre biti, bütünü mü): değeri yalnızca o parametreden ya da onun
+/// parçalarından taşınarak gelen ve hiç değiştirilmeyen yereller parametrenin takma adıdır.
+fn owners(b: &Body) -> Vec<(u64, bool)> {
+    let mut own = vec![(0, false); b.locals.len()];
+    for l in 1..=b.nargs.min(62) {
+        own[l] = (1 << (l - 1), true);
+    }
+    let mut from: Vec<Vec<Place>> = vec![vec![]; b.locals.len()];
+    let mut bad = vec![false; b.locals.len()];
+    for s in b.blocks.iter().flat_map(|b| &b.stmts) {
+        match &s.k {
+            StmtK::Assign(d, r) => {
+                match r {
+                    Rvalue::Use(Operand::Move(pl)) if d.proj.is_empty() => from[d.local].push(pl.clone()),
+                    _ => bad[d.local] = true,
+                }
+                if let Rvalue::Ref(true, pl) = r {
+                    bad[pl.local] = true;
+                }
+            }
+            StmtK::Call { dest, .. } => bad[dest.local] = true,
+            StmtK::CallValue { f, dest, .. } => (bad[f.local], bad[dest.local]) = (true, true),
+            StmtK::Poll { fut, dest } | StmtK::Take { fut, dest } => (bad[fut.local], bad[dest.local]) = (true, true),
+            _ => {}
+        }
+    }
+    loop {
+        let mut changed = false;
+        for l in b.nargs + 1..b.locals.len() {
+            if own[l].0 != 0 || bad[l] || from[l].is_empty() {
+                continue;
+            }
+            let bit = own[from[l][0].local].0;
+            if bit != 0 && from[l].iter().all(|x| own[x.local].0 == bit) {
+                own[l] = (bit, from[l].iter().any(|x| own[x.local].1 && x.proj.is_empty()));
+                changed = true;
+            }
+        }
+        if !changed {
+            return own;
+        }
+    }
+}
+
+/// Dallardan gelip tek çağrıya verilen geçici: `f(if k: a else b)`. Bütün kaynaklar ödünç
+/// arkasındaysa ve çağrılan yalnızca okuyorsa değer yerine referans taşınır.
+fn lend_joined(b: &mut Body, bi: Bb, si: usize, ro: &HashMap<FnId, u64>, lends: &mut Lends) -> bool {
+    let StmtK::Assign(t, _) = &b.blocks[bi].stmts[si].k else { return false };
+    let t = t.local;
+    if t <= b.nargs || b.locals[t].name.is_some() {
+        return false;
+    }
+    let (mut defs, mut call) = (vec![], None);
+    for (x, i) in points(b) {
+        let k = &b.blocks[x].stmts[i].k;
+        match k {
+            StmtK::Assign(d, Rvalue::Use(Operand::Move(pl))) if d.local == t => {
+                if !d.proj.is_empty() || !matches!(pl.proj.first(), Some(Proj::Deref)) {
+                    return false;
+                }
+                defs.push((x, i, pl.clone()));
+                continue;
+            }
+            StmtK::Drop(q) if q.local == t && q.proj.is_empty() => continue,
+            StmtK::StorageDead(q) if *q == t => continue,
+            StmtK::Call { f, args, dest, .. } if dest.local != t => {
+                let used: Vec<usize> = (0..args.len()).filter(|i| operand_places(&args[*i]).is_some_and(|q| q.0.local == t)).collect();
+                match used[..] {
+                    [] => {}
+                    [a] if call.is_none() && lends.reads(ro, *f, a) && matches!(&args[a], Operand::Move(q) if q.proj.is_empty()) => call = Some((x, i, a)),
+                    _ => return false,
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if touches(k, t) {
+            return false;
+        }
+    }
+    let Some((x, i, a)) = call else { return false };
+    b.locals.push(LocalDecl { ty: Ty::rf(false, b.locals[t].ty.clone()), name: None, span: b.locals[t].span });
+    let r = b.locals.len() - 1;
+    for (x, i, pl) in defs {
+        b.blocks[x].stmts[i].k = StmtK::Assign(Place::local(r), Rvalue::Ref(false, pl));
+    }
+    if let StmtK::Call { f, args, .. } = &mut b.blocks[x].stmts[i].k {
+        args[a] = Operand::Copy(Place::local(r).with(Proj::Deref));
+        *f = lends.get(*f, 1 << a);
+    }
+    for s in b.blocks.iter_mut().flat_map(|b| &mut b.stmts) {
+        if matches!(&s.k, StmtK::Drop(q) if q.local == t) {
+            s.k = StmtK::Nop;
+        }
+    }
+    true
+}
+
+/// Deyim `t` yereline dokunuyor mu?
+fn touches(k: &StmtK, t: Local) -> bool {
+    stmt_operands(k).iter().any(|o| operand_places(o).is_some_and(|q| q.0.local == t))
+        || match k {
+            StmtK::Assign(d, r) => d.local == t || matches!(r, Rvalue::Ref(_, q) | Rvalue::Discr(q) if q.local == t),
+            StmtK::Call { dest, .. } => dest.local == t,
+            StmtK::CallValue { f, dest, .. } => f.local == t || dest.local == t,
+            StmtK::Drop(q) | StmtK::Consumed(q) => q.local == t,
+            StmtK::StorageDead(q) | StmtK::Bounds(q, _) => *q == t,
+            StmtK::Poll { fut, dest } | StmtK::Take { fut, dest } => fut.local == t || dest.local == t,
+            StmtK::Nop => false,
+        }
+}
+
+/// Her fonksiyonun, yalnızca okuduğu (değiştirmediği, bütünüyle taşımadığı) parametreleri.
+/// Parçası başka yere taşınıyorsa ödünç alan eşte yalnızca o parça kopyalanır.
 pub fn read_only(p: &Program, bodies: &[(FnId, Body)]) -> HashMap<FnId, u64> {
     let mut ro: HashMap<FnId, u64> = HashMap::new();
     for (id, b) in bodies {
@@ -150,10 +299,12 @@ pub fn read_only(p: &Program, bodies: &[(FnId, Body)]) -> HashMap<FnId, u64> {
             ro.insert(*id, m);
         }
     }
+    let owns: Vec<Vec<(u64, bool)>> = bodies.iter().map(|x| owners(&x.1)).collect();
     // En büyük sabit nokta: iyimser başlanır, çürütülen parametreler çıkarılır.
     loop {
         let mut changed = false;
-        for (id, b) in bodies {
+        for ((id, b), own) in bodies.iter().zip(&owns) {
+            let env = &p.fns[*id].generics.bounds;
             let Some(old) = ro.get(id).copied() else { continue };
             let mut m = old;
             let bit = |l: Local| if (1..=62).contains(&l) { 1u64 << (l - 1) } else { 0 };
@@ -163,13 +314,16 @@ pub fn read_only(p: &Program, bodies: &[(FnId, Body)]) -> HashMap<FnId, u64> {
                 let ops = stmt_operands(&s.k);
                 for (i, o) in ops.iter().enumerate() {
                     if let Operand::Move(pl) = o {
-                        if bit(pl.local) & m == 0 {
+                        let (o, all) = own[pl.local];
+                        if o & m == 0 {
                             continue;
                         }
                         let ok = matches!(&s.k, StmtK::Call { f, .. } if takes(f, i))
-                            || forwarded(b, bi, si).is_some_and(|(c, a)| matches!(&b.blocks[bi].stmts[c].k, StmtK::Call { f, .. } if takes(f, a)));
+                            || forwarded(b, bi, si).is_some_and(|(c, a)| matches!(&b.blocks[bi].stmts[c].k, StmtK::Call { f, .. } if takes(f, a)))
+                            || matches!(&s.k, StmtK::Assign(d, Rvalue::Use(_)) if d.proj.is_empty() && own[d.local].0 == o)
+                            || (!all || !pl.proj.is_empty()) && p.cloneable(&place_ty(p, &b.locals, pl), env, &[]);
                         if !ok {
-                            m &= !bit(pl.local);
+                            m &= !o;
                         }
                     }
                 }
@@ -182,8 +336,6 @@ pub fn read_only(p: &Program, bodies: &[(FnId, Body)]) -> HashMap<FnId, u64> {
                     }
                     StmtK::Call { dest, .. } => m &= !bit(dest.local),
                     StmtK::CallValue { f, dest, .. } => m &= !(bit(f.local) | bit(dest.local)),
-                    StmtK::Consumed(pl) => m &= !bit(pl.local),
-                    StmtK::Drop(pl) if !pl.proj.is_empty() => m &= !bit(pl.local),
                     StmtK::Poll { fut, dest } | StmtK::Take { fut, dest } => m &= !(bit(fut.local) | bit(dest.local)),
                     _ => {}
                 }
@@ -233,6 +385,10 @@ pub fn resolve(p: &Program, env: &[(Ty, Bound)], b: &mut Body, ro: &HashMap<FnId
                         lends.forward(b, bi, si, ci, ai);
                         continue;
                     }
+                }
+                let direct = matches!(&b.blocks[bi].stmts[si].k, StmtK::Assign(_, Rvalue::Use(Operand::Move(q))) if *q == pl);
+                if direct && lend_joined(b, bi, si, ro, lends) {
+                    continue;
                 }
                 conv.insert((bi, si, pl));
             }
@@ -291,13 +447,7 @@ pub fn resolve(p: &Program, env: &[(Ty, Bound)], b: &mut Body, ro: &HashMap<FnId
                     *o = Operand::Copy(pl); // yalnız bitlerden oluşan değer
                 } else {
                     noted.push((bi, sp, t.clone()));
-                    b.locals.push(LocalDecl { ty: Ty::rf(false, t.clone()), name: None, span: sp });
-                    b.locals.push(LocalDecl { ty: t.clone(), name: None, span: sp });
-                    let (r, c) = (b.locals.len() - 2, b.locals.len() - 1);
-                    new.push(Stmt { k: StmtK::Assign(Place::local(r), Rvalue::Ref(false, pl)), span: sp });
-                    let args = vec![Operand::Copy(Place::local(r))];
-                    new.push(Stmt { k: StmtK::Call { f: clone, substs: vec![t], args, dest: Place::local(c) }, span: sp });
-                    *o = Operand::Move(Place::local(c));
+                    *o = cloned(&mut b.locals, &mut new, clone, pl, &t, sp);
                 }
             }
             if let (StmtK::Call { f, .. }, true) = (&mut s.k, mask != 0) {
@@ -310,7 +460,27 @@ pub fn resolve(p: &Program, env: &[(Ty, Bound)], b: &mut Body, ro: &HashMap<FnId
     noted.into_iter().for_each(|(bi, s, t)| note(p, b, bi, s, &t));
 }
 
-/// Kopyayı kaydeder; döngüdeki koleksiyon kopyaları ayrıca uyarı olur.
+/// Kendini (dolaylı da olsa) çağıran fonksiyonlar.
+pub fn recursive(fns: &HashMap<FnId, Vec<FnId>>, id: FnId) -> bool {
+    let (mut seen, mut work) = (HashSet::new(), vec![id]);
+    while let Some(f) = work.pop() {
+        for g in fns.get(&f).into_iter().flatten() {
+            if *g == id {
+                return true;
+            }
+            if seen.insert(*g) {
+                work.push(*g);
+            }
+        }
+    }
+    false
+}
+/// Gövdenin doğrudan çağırdığı fonksiyonlar.
+pub fn calls(b: &Body) -> impl Iterator<Item = FnId> + '_ {
+    b.blocks.iter().flat_map(|b| &b.stmts).filter_map(|s| if let StmtK::Call { f, .. } = &s.k { Some(*f) } else { None })
+}
+
+/// Kopyayı kaydeder; döngüdeki ve özyinelemedeki koleksiyon kopyaları ayrıca uyarı olur.
 fn note(p: &Program, b: &mut Body, bi: Bb, s: Span, t: &Ty) {
     let n = p.show(t);
     let big = t.any(&mut |t| matches!(t, Ty::Adt(i, _) if ["List", "Map", "Set"].iter().any(|n| p.is_lang(*i, n))));
@@ -321,16 +491,14 @@ fn note(p: &Program, b: &mut Body, bi: Bb, s: Span, t: &Ty) {
                 work.extend(b.blocks[x].term.succ());
             }
         }
-        if seen[bi] {
-            b.heavy.push((s, n.clone()));
-        }
+        b.heavy.push((s, n.clone(), seen[bi]));
     }
     b.notes.push((s, n));
 }
 
 /// `&` elemanlardan sahipli değer üreten dönüşümler (`List[&T]` -> `List[T]`) de kopyadır.
 fn note_copied(p: &Program, b: &mut Body) {
-    let fs = ["list_copied", "option_copied"].map(|n| p.lang.fns.get(n).copied());
+    let fs = ["list_copied", "option_copied", "view_copied"].map(|n| p.lang.fns.get(n).copied());
     for (bi, si) in points(b) {
         let s = &b.blocks[bi].stmts[si];
         if let StmtK::Call { f, dest, .. } = &s.k {

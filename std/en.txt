@@ -362,3 +362,8 @@ sözlükte her öğe `anahtar: değer` olmalı ⇒ every entry of a map must be 
 alanlar: {} ⇒ fields: {}
 `main` varken fonksiyon dışında kod olamaz ⇒ there cannot be code outside functions when `main` is defined
 kodu `main` içine taşıyın ya da `main`i kaldırın ⇒ move the code into `main` or remove `main`
+kendini çağıran '{}' her çağrıda '{}' kopyalıyor ⇒ recursive '{}' copies '{}' on every call
+`&` ile ödünç alın ya da `Shared` kullanın; bilerek ise `.clone()` yazın ⇒ borrow it with `&` or use `Shared`; if intended, write `.clone()`
+varsayılan değer vermek için `.unwrap_or(değer)` kullanın ⇒ to give a default value, use `.unwrap_or(value)`
+'else' bir `T?` ya da `T!` değerinden sonra gelmeli, '{}' bulundu ⇒ 'else' must follow a `T?` or `T!` value, found '{}'
+ucu açık aralık yalnızca dilim alırken yazılabilir: `l[1..]` ⇒ an open-ended range is only allowed when slicing: `l[1..]`

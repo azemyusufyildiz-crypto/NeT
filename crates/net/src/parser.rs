@@ -62,6 +62,14 @@ fn mentions(ts: &[Token], s: &str) -> bool {
         _ => false,
     })
 }
+/// Her değere uyan desen mi?
+fn plain(p: &Pat) -> bool {
+    match &p.kind {
+        PatK::Wild | PatK::Bind(..) => true,
+        PatK::Tuple(v) => v.iter().all(plain),
+        _ => false,
+    }
+}
 /// `()!`
 fn unit_result(span: Span) -> TypeExpr {
     let e = TypeExpr { kind: TyK::Path(vec!["Error".into()], vec![]), span };
@@ -999,9 +1007,22 @@ impl Parser {
             let els = if self.cont() && self.eat("else") { Some(self.body_expr("")?) } else { None };
             // `x: Int = 5`, `x = 5` gibi sonradan değişebilir.
             let mutable = mutable || ty.is_some();
+            // `x := f() else return`: desen her değere uyuyorsa `else`, olmayan değer içindir.
+            let (init, els) = match els {
+                Some(b) if plain(&pat) => (Expr { span: init.span, kind: ExprK::OrElse(Box::new(init), Box::new(b)) }, None),
+                els => (init, els),
+            };
             return Ok(Stmt::Let { pat, mutable, ty, init, els, span: lo.to(self.prev()) });
         }
-        Ok(Stmt::Expr(self.expr()?))
+        let mut e = self.expr()?;
+        if let ExprK::Assign(None, _, r) = &mut e.kind {
+            if !self.no_else && self.cont() && self.eat("else") {
+                let b = self.body_expr("")?;
+                **r = Expr { span: r.span, kind: ExprK::OrElse(r.clone(), Box::new(b)) };
+                e.span = lo.to(self.prev());
+            }
+        }
+        Ok(Stmt::Expr(e))
     }
 
     // ---------------------------------------------------------------- ifadeler
@@ -1055,7 +1076,8 @@ impl Parser {
         if self.cont() && (self.is("..") || self.is("..=")) {
             let inc = self.is("..=");
             self.i += 1;
-            let r = self.binary(0)?;
+            // `s[1..]`
+            let r = if !inc && self.is("]") { self.mk(lo, ExprK::End) } else { self.binary(0)? };
             return Ok(self.mk(lo, ExprK::Range(Box::new(l), Box::new(r), inc)));
         }
         Ok(l)
@@ -1198,7 +1220,17 @@ impl Parser {
                 e = self.mk(lo, ExprK::Call(Box::new(e), args));
             } else if self.is("[") {
                 self.i += 1;
-                let mut v = self.list("]", |p| p.expr())?;
+                let mut v = self.list("]", |p| {
+                    if !p.is("..") && !p.is("..=") {
+                        return p.expr();
+                    }
+                    // `s[..n]`
+                    let (lo, inc) = (p.span(), p.is("..="));
+                    p.i += 1;
+                    let zero = Expr { kind: ExprK::Int(0), span: lo };
+                    let r = if !inc && p.is("]") { p.mk(lo, ExprK::End) } else { p.binary(0)? };
+                    Ok(p.mk(lo, ExprK::Range(Box::new(zero), Box::new(r), inc)))
+                })?;
                 if v.len() != 1 {
                     self.errors.push(Diag::error("E0002", lo.to(self.prev()), "indeks tek bir ifade olmalı"));
                     return Err(());

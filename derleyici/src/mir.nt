@@ -110,7 +110,7 @@ pub type Body: Clone
     /// Derleyicinin eklediği kopyalar: yer ve tip.
     pub notes: List[(Span, String)]
     /// Bunlardan döngü içinde koleksiyon kopyalayanlar.
-    pub heavy: List[(Span, String)]
+    pub heavy: List[(Span, String, Bool)]
 
 /// Yerin tipi. `tys` yerel tiplerini verir.
 pub place_ty(p: &Program, locals: &[LocalDecl], pl: &Place) -> Ty

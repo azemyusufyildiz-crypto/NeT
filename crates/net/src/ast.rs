@@ -115,6 +115,10 @@ pub enum ExprK {
     Deref(Box<Expr>),
     Cast(Box<Expr>, TypeExpr),
     Range(Box<Expr>, Box<Expr>, bool),
+    /// `s[1..]` aralığının yazılmamış sonu.
+    End,
+    /// `x = f() else return`: `Some`/`Ok` içindeki değer, yoksa `else` gövdesi.
+    OrElse(Box<Expr>, Box<Expr>),
     Try(Box<Expr>),
     Await(Box<Expr>),
     Tuple(Vec<Expr>),

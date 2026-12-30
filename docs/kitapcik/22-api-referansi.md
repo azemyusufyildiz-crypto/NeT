@@ -625,6 +625,7 @@ Uyguladığı trait'ler: Clone, Eq, Hash, Ord, Show
 - `local_text(m: String) -> String` — Kütüphane iletisini kullanıcının diline çevirir (NET_LANG ya da sistem dili).
 - `option_copied[T: Clone](o: &T?) -> T?` — Ödünç içeriğin kopyası; derleyici `Option[&T]` yerine `T?` beklenince kendisi çağırır.
 - `fail[T](message: &String) -> Result[T, Error]` — `Err(Error.new(..))` kısaltması.
+- `view_copied(s: StringView) -> String` — Derleyici, `String` beklenen yerde metin parçası bulunca kendisi çağırır.
 
 ## Modül `std.mem`
 

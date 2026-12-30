@@ -396,6 +396,10 @@ impl<'a> Check<'a> {
                 let view = self.is_lang_adt(&t, "StringView").is_some();
                 let sl = if view { cur } else { self.rf(false, cur) };
                 let lo = self.expect(range.0, &INT);
+                if matches!(range.1.kind, ExprK::End) {
+                    let f = self.lang_fn(if view { "string_view_part_from" } else { "string_view_from" });
+                    return ex(EK::Call(f, vec![], vec![sl, lo]), self.p.adt("StringView", vec![]), s);
+                }
                 let mut hi = self.expect(range.1, &INT);
                 if range.2 {
                     let hs = hi.span;
@@ -421,6 +425,10 @@ impl<'a> Check<'a> {
             return self.bad(s);
         };
         let lo = self.expect(range.0, &INT);
+        if matches!(range.1.kind, ExprK::End) {
+            let (ty, x) = (sl.ty.clone(), self.p.slice_of(&sl.ty).unwrap().1.clone());
+            return ex(EK::Call(self.lang_fn(if m { "slice_view_mut_from" } else { "slice_view_from" }), vec![x], vec![sl, lo]), ty, s);
+        }
         let mut hi = self.expect(range.1, &INT);
         if range.2 {
             let hs = hi.span;
@@ -443,6 +451,44 @@ impl<'a> Check<'a> {
         }
     }
 
+    /// `StringView` ya da ona referans mı?
+    fn is_view(&self, t: &Ty) -> bool {
+        match self.inf.sh(t) {
+            Ty::Ref(_, x) => self.is_view(&x),
+            t => self.is_lang_adt(&t, "StringView").is_some(),
+        }
+    }
+
+    /// `x = f() else return`
+    fn or_else(&mut self, e: &ast::Expr, els: &ast::Expr, s: Span) -> Expr {
+        let h = self.expr(e, None);
+        self.solve();
+        let t = self.inf.sh(&h.ty);
+        let b = self.expr(els, Some(&Ty::Never));
+        if !matches!(self.inf.sh(&b.ty), Ty::Never | Ty::Error) {
+            self.p.err(
+                Diag::error("E0208", els.span, "'else' gövdesi return, break, continue ya da panic ile bitmeli")
+                    .help("varsayılan değer vermek için `.unwrap_or(değer)` kullanın"),
+            );
+            return self.bad(s);
+        }
+        let (v, x) = match (self.is_lang_adt(&t, "Option"), self.is_lang_adt(&t, "Result")) {
+            (Some(a), _) => (1, a[0].clone()),
+            (_, Some(a)) => (0, a[0].clone()),
+            _ => {
+                if t != Ty::Error {
+                    let n = self.show(&t);
+                    self.err("E0201", e.span, format!("'else' bir `T?` ya da `T!` değerinden sonra gelmeli, '{n}' bulundu"));
+                }
+                return self.bad(s);
+            }
+        };
+        let l = self.temp(x.clone(), e.span);
+        let some = Pat { k: PK::Variant(v, vec![Pat { k: PK::Bind(l, BindMode::Value), ty: x.clone(), span: e.span }]), ty: t, span: e.span };
+        let r = self.lref(l, e.span);
+        ex(EK::Block(vec![Stmt::Let(some, h, Some(b))], Some(Box::new(r))), x, s)
+    }
+
     fn coerce(&mut self, e: Expr, want: &Ty) -> Expr {
         let w = self.inf.sh(want);
         // `&T` beklenirken tipi belirsiz bir değer: referans mı değer mi olduğu önce netleşmeli.
@@ -460,6 +506,11 @@ impl<'a> Check<'a> {
                 }
             };
         }
+        // Metin parçası (`s[1..5]`) `String` beklenen yerde kopyalanır.
+        if self.is_lang_adt(&w, "String").is_some() && self.is_view(&g) {
+            let v = self.strip(e);
+            return ex(EK::Call(self.lang_fn("view_copied"), vec![], vec![v]), w, s);
+        }
         // `T?` ve `T!` beklenirken düz değer: `Some(..)` / `Ok(..)` kendiliğinden eklenir.
         for (n, v) in [("Option", 1), ("Result", 0)] {
             let Some(a) = self.is_lang_adt(&w, n) else { continue };
@@ -469,7 +520,7 @@ impl<'a> Check<'a> {
             }
             let same = matches!((&x, &w), (Ty::Adt(i, _), Ty::Adt(j, _)) if i == j);
             let other = self.is_lang_adt(&x, "Result").is_some() || self.is_lang_adt(&x, "Future").is_some();
-            let unit = self.inf.sh(&a[0]).is_unit();
+            let unit = self.inf.sh(&a[0]).is_unit() || self.is_view(&x) && self.inf.sh(&a[0]) == self.p.adt("String", vec![]);
             if same || other || matches!(x, Ty::Infer(_)) && !self.inf.is_int_lit(&x) || !unit && !self.inf.can_unify(&a[0], &x) && !self.inf.can_unify(&a[0], &g) {
                 continue;
             }
@@ -976,6 +1027,11 @@ impl<'a> Check<'a> {
                 d
             }
             ExprK::Cast(x, t) => self.cast(x, t, s),
+            ExprK::End => {
+                self.p.err(Diag::error("E0002", s, "ucu açık aralık yalnızca dilim alırken yazılabilir: `l[1..]`"));
+                self.bad(s)
+            }
+            ExprK::OrElse(e, els) => self.or_else(e, els, s),
             ExprK::Range(a, b, inc) => {
                 let a = self.expect(a, &INT);
                 let b = self.expect(b, &INT);

@@ -82,7 +82,7 @@ satir = "ad = Ayşe ; yaş = 30"
 for parca in satir.split_views(";"): print("[{parca.trim_view()}]")
 print(satir[0..2])
 print(uzunluk(satir[5..10]))  // &String beklenen yere verilebilir
-ad = satir[5..10].to_string()  // sahipli kopya
+ad: String = satir[5..10]  // String beklenen yerde kopyalanır
 print(ad)
 ```
 ```çıktı

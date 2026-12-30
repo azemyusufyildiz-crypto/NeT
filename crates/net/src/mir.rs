@@ -143,8 +143,8 @@ pub struct Body {
     pub span: Span,
     /// Derleyicinin eklediği kopyalar: yer ve tip.
     pub notes: Vec<(Span, String)>,
-    /// Bunlardan döngü içinde koleksiyon kopyalayanlar.
-    pub heavy: Vec<(Span, String)>,
+    /// Bunlardan koleksiyon kopyalayanlar; bool: döngü içinde mi?
+    pub heavy: Vec<(Span, String, bool)>,
 }
 
 /// Yerin tipi. `tys` yerel tiplerini verir.

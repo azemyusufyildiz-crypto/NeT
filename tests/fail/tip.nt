@@ -313,3 +313,17 @@ print(g())
 //# Option Ok ile karışmaz E0201
 f(l: List[Int]) -> Int! = l.first()
 print(f([1]))
+//# else ile açılan değer Option olmalı E0201
+f(s: String) -> Int
+    x = s.len() else return 0
+    x
+print(f("a"))
+//# else gövdesi çıkmalı E0208
+x = "5".to_int() else 0
+print(x)
+//# ucu açık aralık dilim dışında E0002
+l = [1..]
+print(l.len())
+//# metin parçası Int yerine geçmez E0201
+f(n: Int) = print(n)
+f("abc"[1..])

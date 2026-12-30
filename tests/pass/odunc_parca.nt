@@ -1,0 +1,85 @@
+// Parametresini parçalayan fonksiyonlara ödünç verme: her çağrıdan sonra asıl değer sağlam kalmalı.
+type Item(name: String, tags: List[String]): Show, Eq
+type Node: Show, Eq
+    One(Item)
+    Two(Item, Item)
+    Group(String, List[Node])
+    Empty
+
+/// Parça değiştirilir: asıl değere dokunmamalı.
+changed(n: Node) -> Int = when n
+    One(var i) ->
+        i.tags.push("yeni")
+        i.name += "!"
+        i.tags.len() + i.name.len()
+    Two(a, b) ->
+        var c = a
+        c.tags.clear()
+        c = b
+        c.tags.push("x")
+        c.tags.len()
+    Group(s, l) ->
+        t = 0
+        for x in l: t += changed(x)
+        t + s.len()
+    Empty -> 0
+
+/// Parça bir yolda taşınır, ötekinde yalnızca okunur.
+maybe(n: Node, keep: ~List[Item], yes: Bool) -> Bool
+    when n
+        One(i) ->
+            if yes: keep.push(i)
+            return i.name.len() > 1
+        Two(a, b) ->
+            c = if yes: a else b
+            keep.push(c)
+            false
+        Group(_, l) ->
+            for x in l: if maybe(x, keep, yes): return true
+            false
+        Empty -> false
+
+/// Parçayı yakalayan kapanış.
+lazy(n: Node) -> Int = when n
+    Two(a, b) ->
+        f = move () => a.name.len() + b.tags.len()
+        f() + f()
+    _ -> 0
+
+/// İki parametre, karışan takma adlar.
+mixed(a: Item, b: Item, k: Int) -> String
+    x = if k == 0: a else b
+    y = x
+    if k == 2: return y.name
+    y.tags.join("+")
+
+/// Tüm değer geri verilir.
+same(n: Node) -> Node = n
+swap2(n: Node) -> Node = when n
+    Two(a, b) -> Node.Two(b, a)
+    One(i) -> Node.Group(i.name, [])
+    other -> other
+
+deep(n: Node, d: Int) -> Int = if d == 0: changed(n) else deep(n, d - 1) + deep(n, d - 1)
+
+fields(i: Item) -> (String, List[String]) = (i.name, i.tags)
+opt(o: Item?) -> String = when o: Some(i) -> i.name, None -> "yok"
+pairs(p: (Item, Node)) -> Int
+    (i, n) = p
+    i.name.len() + changed(n)
+
+item(s: String) -> Item = Item(s, [s, "ortak"])
+tree = Node.Group("g", [Node.One(item("bir")), Node.Two(item("iki"), item("üç")), Node.Empty, Node.Group("iç", [Node.One(item("d"))])])
+first = tree.clone()
+keep: List[Item] = []
+for i in 0..3
+    print(changed(tree), changed(tree), maybe(tree, ~keep, i == 0), maybe(tree, ~keep, true), deep(tree, 2))
+two = Node.Two(item("a"), item("bb"))
+print(lazy(two), lazy(two), lazy(tree))
+(p, q) = (item("p"), item("q"))
+print(mixed(p, q, 0), mixed(p, q, 1), mixed(p, q, 2), mixed(p, p, 0))
+print(swap2(two), swap2(two) == two, swap2(swap2(two)) == two, same(tree) == tree, swap2(tree) == tree)
+print(fields(p), fields(p), opt(Some(p)), opt(None), opt(Some(p)))
+pr = (p, two)
+print(pairs(pr), pairs(pr), pr.0.name)
+print(tree == first, two, p, q, keep.len(), keep.last())

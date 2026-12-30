@@ -97,16 +97,17 @@ NeT sürümünün komutları `check`, `ir` ve `build`dir. Paket bağımlılıkla
 
 ## Başarım
 
-`bench/calistir.sh`, telefonda (aarch64, Termux), Rust `-O` ile. Süreler ısınmaya göre oynar; oranlar anlamlıdır:
+`bench/calistir.sh 21`, telefonda (aarch64, Termux), Rust `-C opt-level=2` ile. Oranlar 21 turun medyanlarındandır; ısınma turu sayılmaz, her turda önce çalışan dil değişir. Süreler README'dedir.
 
 | Yük | NeT / Rust |
-|---|---|
-| n-body, matris çarpımı | 0,65–0,85 |
-| asal eleme | 1,0–1,3 |
-| harita (2 milyon güncelleme) | 0,95–1,15 |
-| metin üretme + harita | ~0,8 |
-| 1 milyon tamsayı sıralama | **2,1–2,3** (Rust'ın sıralaması daha gelişmiş) |
+|---|---:|
+| n-body | 0,85 |
+| matris çarpımı | 1,14 |
+| asal eleme | 1,52 |
+| harita (2 milyon güncelleme) | 1,01 |
+| metin üretme + harita | 0,78 |
+| 1 milyon tamsayı sıralama | 2,40 |
 
-Farkların bir kısmı LLVM ayarlarından ve karma fonksiyonlarından gelir; tablo "NeT Rust'tan hızlıdır" demek değildir. Aynı düzeyde olduğunu gösterir.
+Farkların bir kısmı LLVM ayarlarından ve karma fonksiyonlarından gelir; tablo "NeT Rust'tan hızlıdır" demek değildir. Çoğu yükte süreler birbirine yakındır, asal eleme ve sıralamada Rust belirgin biçimde hızlıdır.
 
 Bulunan ve giderilen bir darboğaz: indeks hatasının ileti hazırlığı, liste başlığının adresini sızdırıp vektörleştirmeyi engelliyordu. Soğuk bir fonksiyona alınınca matris çarpımı 163 ms'den 20 ms'ye indi.

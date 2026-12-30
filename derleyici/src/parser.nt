@@ -36,6 +36,12 @@ mentions(ts: &[Token], s: &String) -> Bool = ts.iter().any(t => when &t.t
     T.Str(ps) -> ps.iter().any(p => (when p: StrPart.Expr(e, _) -> mentions(e, s), _ -> false))
     _ -> false)
 
+/// Her değere uyan desen mi?
+plain(p: &Pat) -> Bool = when &p.kind
+    PatK.Wild | PatK.Bind(..) -> true
+    PatK.Tuple(v) -> v.iter().all(x => plain(x))
+    _ -> false
+
 /// `()!`
 unit_result(span: Span) -> TypeExpr
     e := TypeExpr(kind: TyK.Path(["Error"], []), span:)
@@ -788,8 +794,18 @@ Parser
             els := if .cont() and .eat("else"): Some(.body_expr("")?) else None
             // `x: Int = 5`, `x = 5` gibi sonradan değişebilir.
             mutable := mutable or ty.is_some()
+            // `x := f() else return`: desen her değere uyuyorsa `else`, olmayan değer içindir.
+            if els.is_some() and plain(&pat)
+                span := init.span
+                init := Expr(kind: ExprK.OrElse(Box.new(init), Box.new(els.unwrap())), span:)
+                return Ok(Stmt.Let(pat, mutable, ty, init, None, lo.to(.prev())))
             return Ok(Stmt.Let(pat, mutable, ty, init, els, lo.to(.prev())))
-        Ok(Stmt.Expr(.expr()?))
+        e := .expr()?
+        if not e.kind is ExprK.Assign(None, _, _) or .no_else or not .cont() or not .eat("else"): return Ok(Stmt.Expr(e))
+        b := .body_expr("")?
+        ExprK.Assign(op, l, r) := e.kind else return Err(())
+        r := Expr(span: r.span, kind: ExprK.OrElse(r, Box.new(b)))
+        Ok(Stmt.Expr(Expr(kind: ExprK.Assign(op, l, Box.new(r)), span: lo.to(.prev()))))
 
     // ---------------------------------------------------------------- ifadeler
 
@@ -834,7 +850,8 @@ Parser
         if .cont() and (.is("..") or .is("..="))
             inc := .is("..=")
             .i += 1
-            r := .binary(0)?
+            // `s[1..]`
+            r := if not inc and .is("]"): .mk(lo, ExprK.End) else .binary(0)?
             return Ok(.mk(lo, ExprK.Range(Box.new(l), Box.new(r), inc)))
         Ok(l)
 
@@ -961,7 +978,14 @@ Parser
                 e = .mk(lo, ExprK.Call(Box.new(e), args))
             else if .is("[")
                 .i += 1
-                var v = .list("]", p => p.expr())?
+                var v = .list("]", p =>
+                    if not p.is("..") and not p.is("..="): return p.expr()
+                    // `s[..n]`
+                    (lo, inc) := (p.span(), p.is("..="))
+                    p.i += 1
+                    zero := Expr(kind: ExprK.Int(Buyuk.of(0)), span: lo)
+                    r := if not inc and p.is("]"): p.mk(lo, ExprK.End) else p.binary(0)?
+                    Ok(p.mk(lo, ExprK.Range(Box.new(zero), Box.new(r), inc))))?
                 if v.len() != 1
                     .errors.push(Diag.error("E0002", lo.to(.prev()), "indeks tek bir ifade olmalı"))
                     return Err(())

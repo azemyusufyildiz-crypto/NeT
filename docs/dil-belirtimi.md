@@ -45,7 +45,8 @@ T         = ( yol ["[" targ {"," targ} "]"] | "Self" ["." AD] | ("&" | "~") "[" 
 targ      = T | AD "=" T ;
 
 deyim     = desen ":=" ifade [DEĞİLSE] | "var" desen [":" T] "=" ifade [DEĞİLSE] | desen ":" T "=" ifade [DEĞİLSE] | ifade ;
-            (* `x = ifade`: x tanımsızsa değiştirilebilir yeni bir yerel, değilse atama. `(a, b) = ...` için de geçerlidir. *)
+            (* `x = ifade`: x tanımsızsa değiştirilebilir yeni bir yerel, değilse atama. `(a, b) = ...` için de geçerlidir.
+               `x = ifade DEĞİLSE`: ifade `T?`/`T!` ise x içindeki değerdir, yoksa DEĞİLSE çalışır; her değere uyan desenlerde de böyledir. *)
 DEĞİLSE   = "else" GÖVDE("") ;
 ifade     = "if" başlık GÖVDE(":") ["else" (if | GÖVDE(""))] | "while" başlık GÖVDE(":")
           | "for" desen "in" ifade GÖVDE(":") | "loop" GÖVDE(":") | "do" GÖVDE(":") | "unsafe" GÖVDE(":")
@@ -77,16 +78,17 @@ Fonksiyon imzaları açık yazılır, gövde içi birleştirme (unification) ile
 4. `T` → `dyn Trait`, kapanış → `Fn(..)`
 5. `List[T]`, `[T; N]`, `~[T]` ve bunlara referanslar → `&[T]`; `~List[T]`, `~[T; N]` → `~[T]`
 6. `T` → `T?` (`Some`) ve `T` → `T!` (`Ok`), `T` kendisi `Result` ya da `Future` değilse; `()!` beklenirken değer atılır ve `Ok(())` olur
+7. `StringView` → `String` (kopyalanır)
 
 `print` ve `eprint` birden çok değeri aralarına boşluk koyarak yazar. `m[k] = v`, `m` bir `Map` ise `m.insert(k, v)` demektir.
 
 **Üst düzey kod.** Ana dosyada fonksiyon dışındaki deyimler sırayla `main`in gövdesi olur; `main` ayrıca tanımlanamaz. İçlerinde `?` geçiyorsa `main`, `()!` döndürür; `await` geçiyorsa `async` olur. Dönüş tipi yazılmamış ve içinde `?` geçen `main()` de `()!` döndürür. `f(x)` çağrıdır; ardından `=`, `->` ya da girintili gövde gelirse veya parametrelerinde tip varsa fonksiyon tanımıdır.
 
-`l[a..b]` ve `l[a..=b]` dilim (`&[T]`), `~l[a..b]` değiştirilebilir dilim üretir. `String` ve `StringView` için `s[a..b]`, bayt aralığını gösteren `StringView` verir. Aralık indeks yerinde doğrudan yazılmalıdır; bir değişkende tutulan `Range` ile dilim alınamaz.
+`l[a..b]` ve `l[a..=b]` dilim (`&[T]`), `~l[a..b]` değiştirilebilir dilim üretir. Uçlar atlanabilir: `l[a..]`, `l[..b]`, `l[..]`. `String` ve `StringView` için `s[a..b]`, bayt aralığını gösteren `StringView` verir. Aralık indeks yerinde doğrudan yazılmalıdır; bir değişkende tutulan `Range` ile dilim alınamaz.
 
 ## Sahiplik kuralları
 
-1. `Copy` olmayan değer atama, argüman ve dönüşle taşınır. Taşınan yer sonra kullanılıyorsa ya da ödünç arkasındaysa ve tipi `Clone` ise taşıma yerine: hedef, parametresini yalnızca okuyan bir fonksiyonsa çağrı boyunca ödünç verilir; değilse `clone` çağrılır. `Clone`, `Drop` uygulamayan ve bütün alanları `Clone` olan tiplere kendiliğinden eklenir. Yerelin alanları ayrı ayrı taşınabilir; `Drop` uygulayan tipten alan taşınamaz.
+1. `Copy` olmayan değer atama, argüman ve dönüşle taşınır. Taşınan yer sonra kullanılıyorsa ya da ödünç arkasındaysa ve tipi `Clone` ise taşıma yerine: hedef, parametresini yalnızca okuyan bir fonksiyonsa çağrı boyunca ödünç verilir (parametreyi desenle parçalamak da okumaktır; dışarı taşınan parça varsa yalnızca o kopyalanır); değilse `clone` çağrılır. `Clone`, `Drop` uygulamayan ve bütün alanları `Clone` olan tiplere kendiliğinden eklenir. Yerelin alanları ayrı ayrı taşınabilir; `Drop` uygulayan tipten alan taşınamaz.
 2. `&` arkasındaki hiçbir yer değiştirilemez ya da `~` ödünç alınamaz; araya giren bir `~` alan bunu değiştirmez. Bir yer, canlı bir `~` varken başka yolla kullanılamaz; canlı bir `&` varken değiştirilemez. Ödünç son kullanımda biter (akışa duyarlı).
 3. Değer yok edilirken ödünçte olamaz.
    2 ve 3, `&` ödünç için çiğneniyorsa ve ödünç alınan yer kopyalanabiliyorsa ödünç, yerin o anki bir kopyasından alınmış sayılır. `NET_KATI=1` bunu kapatır.

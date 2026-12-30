@@ -389,22 +389,22 @@ Python ya da Go kadar kolay değildir, çünkü kaynaklarda ve referanslarda sah
 
 ## Başarım
 
-Aynı işi yapan NeT ve Rust programları, 7 koşunun ortancası, milisaniye (küçük olan iyi):
+Aynı işi yapan NeT ve Rust programları, 21 koşunun ortancası (parantezde en hızlı ve en yavaş koşu), milisaniye (küçük olan iyi):
 
 | Yük | NeT | Rust | NeT / Rust |
 |---|---:|---:|---:|
-| nbody (kayan nokta) | 176 | 190 | 0,93 |
-| map (karma tablo) | 146 | 168 | 0,87 |
-| string (metin anahtarlı tablo) | 48 | 62 | 0,77 |
-| matmul (matris çarpımı) | 18 | 13 | 1,38 |
-| sieve (asal eleği) | 124 | 86 | 1,44 |
-| sort (1 milyon sayı) | 72 | 29 | 2,48 |
+| nbody (kayan nokta) | 204 (179–398) | 241 (181–392) | 0,85 |
+| map (karma tablo) | 212 (163–248) | 210 (147–230) | 1,01 |
+| string (metin anahtarlı tablo) | 53 (53–56) | 68 (63–70) | 0,78 |
+| matmul (matris çarpımı) | 25 (18–26) | 22 (15–22) | 1,14 |
+| sieve (asal eleği) | 138 (123–153) | 91 (83–104) | 1,52 |
+| sort (1 milyon sayı) | 84 (79–89) | 35 (29–37) | 2,40 |
 
-Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Ölçümler koşudan koşuya %30'a kadar oynadı. Tablo işlerindeki fark karma fonksiyonu seçiminden de gelebilir; Rust'ın varsayılanı saldırılara karşı daha dayanıklıdır. Kendi makinenizde denemek için: `./bench/calistir.sh`
+Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Önce sonucu sayılmayan bir ısınma turu yapılır, her turda önce çalışan dil değişir. Telefon ölçüm sırasında boşta değildi, bu yüzden küçük farklar anlamlı değildir: aynı gün yapılan iki kısa ölçümde `map` oranı 0,98 ve 0,75 çıktı. Tablo işlerindeki fark karma fonksiyonu seçiminden de gelebilir; Rust'ın varsayılanı saldırılara karşı daha dayanıklıdır. Aynı ölçümü yapmak için: `./bench/calistir.sh 21` (sayı verilmezse 7 tur)
 
 ## Güvenlik
 
-- Hatalı **192 program** denetleyicinin katı kipinde (`NET_KATI=1`) tek tek denenir, hepsi reddedilmelidir. Bunların 116 tanesi sahiplik kurallarını atlatmaya çalışır. Normal kipte bunlardan 38 tanesini derleyici kopyayla çözüp kabul eder; onlar da AddressSanitizer altında çalıştırılır.
+- Hatalı **199 program** denetleyicinin katı kipinde (`NET_KATI=1`) tek tek denenir, hepsi reddedilmelidir. Bunların 119 tanesi sahiplik kurallarını atlatmaya çalışır. Normal kipte bunlardan 38 tanesini derleyici kopyayla çözüp kabul eder; onlar da AddressSanitizer altında çalıştırılır.
 - Geçerli programlar ayrıca **AddressSanitizer** altında çalıştırılır.
 - Derleyicinin ön yüzü bozulmuş programlarla sınanır.
 - Güvence biçimsel olarak **kanıtlanmamıştır** ve ThreadSanitizer ile henüz sınanmamıştır.

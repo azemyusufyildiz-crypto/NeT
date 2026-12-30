@@ -19,6 +19,8 @@ pub type Lends
 
     pub new(p: &Program) -> Lends = Lends(ids: Map.new(), origin: Map.new(), list: [], next: p.fns.len())
     split(self, f: Int) -> (Int, Int) = .origin.get(&f).map(x => *x).unwrap_or((f, 0))
+    /// `f`, `i`. argümanını yalnızca okuyor mu?
+    reads(self, ro: &Map[Int, Int], f, i: Int) -> Bool = i < 62 and ro.get(&.split(f).0).is_some_and(r => *r >> i & 1 == 1)
     al(~self, f, mask: Int) -> Int
         (f, m) := .split(f)
         k := (f, m | mask)
@@ -46,31 +48,47 @@ pub type Lends
                 bu := (when &s.k: StmtK.Drop(q) if q.local == t.local -> true, _ -> false)
                 if bu: s.k = StmtK.Nop
     /// Eşlerin gövdelerini, denetlenmiş asıl gövdelerden üretir.
-    pub build(~self, p: ~Program, fns: ~Map[Int, Shared[Body]])
+    pub build(~self, p: ~Program, fns: ~Map[Int, Shared[Body]], ro: &Map[Int, Int])
+        clone := p.traits[p.lang.traits["Clone"]].methods[0]
         var k = 0
         while k < .list.len()
             id := .list[k]
             (f, mask) := .origin[&id]
             var b: Body = (*fns[&f]).clone()
-            lent := (l: Int) => l >= 1 and l <= 62 and mask >> (l - 1) & 1 == 1
+            env := p.fns[f].generics.bounds.clone()
+            own := owners(&b)
+            lent := (l: Int) => own.get(l).is_some_and(o => o.0 & mask != 0)
             for (bi, si) in points(&b)
                 verilen := (when &b.blocks[bi].stmts[si].k: StmtK.Assign(_, Rvalue.Use(Operand.Move(pl))) -> lent(pl.local), _ -> false)
-                if verilen
-                    if Some((ci, ai)) := forwarded(&b, bi, si): .forward(~b, bi, si, ci, ai)
-            for bl in b.blocks.iter_mut()
-                for s in bl.stmts.iter_mut()
-                    bos := (when &s.k: StmtK.Drop(pl) if lent(pl.local) -> true, _ -> false)
+                if not verilen: continue
+                Some((ci, ai)) := forwarded(&b, bi, si) else continue
+                okur := (when &b.blocks[bi].stmts[ci].k: StmtK.Call(f, _, _, _) -> .reads(ro, *f, ai), _ -> false)
+                if okur: .forward(~b, bi, si, ci, ai)
+            for bi in 0..b.blocks.len()
+                old := mem.take(~b.blocks[bi].stmts)
+                var new = []
+                for var s in old.into_iter()
+                    bos := (when &s.k: StmtK.Drop(pl) | StmtK.Consumed(pl) -> lent(pl.local), _ -> false)
                     if bos: s.k = StmtK.Nop
-                    if StmtK.Call(f, _, args, _) := ~s.k
-                        var m = 0
-                        for i in 0..args.len()
-                            yeni := when &args[i]
-                                Operand.Move(pl) if lent(pl.local) -> Some(Operand.Copy(pl.clone()))
-                                _ -> None
-                            if Some(o) := yeni
-                                args[i] = o
-                                m |= 1 << i
-                        if m != 0: *f = .al(*f, m)
+                    callee := (when &s.k: StmtK.Call(f, _, _, _) -> *f, _ -> -1)
+                    alias := (when &s.k: StmtK.Assign(d, Rvalue.Use(_)) -> d.proj.is_empty() and lent(d.local), _ -> false)
+                    sp := s.span
+                    var mask = 0
+                    for (i, o) in operands_mut(~s.k).into_iter().enumerate()
+                        yer := (when &*o: Operand.Move(pl) if lent(pl.local) -> Some(pl.clone()), _ -> None)
+                        Some(pl) := yer else continue
+                        t := place_ty(p, &b.locals, &pl)
+                        if callee >= 0 and .reads(ro, callee, i)
+                            mask |= 1 << i
+                            *o = Operand.Copy(pl)
+                        else if alias or not p.needs_drop(&t, &env)
+                            *o = Operand.Copy(pl)
+                        else
+                            *o = kopya(~b.locals, ~new, clone, pl, &t, sp)
+                    if mask != 0
+                        if StmtK.Call(f, _, _, _) := ~s.k: *f = .al(*f, mask)
+                    new.push(s)
+                b.blocks[bi].stmts = new
             fns.insert(id, Shared.new(b))
             k += 1
         .declare(p)
@@ -107,7 +125,106 @@ forwarded(b: &Body, bi, si: Int) -> (Int, Int)?
             return if whole and i < 62 and s.k is StmtK.Call(..): Some((ci, i)) else None
     None
 
-/// Her fonksiyonun, yalnızca okuduğu (taşımadığı, değiştirmediği) parametreleri.
+/// `c = x.clone()` ekler, `move c` döndürür.
+kopya(locals: ~List[LocalDecl], out: ~List[Stmt], clone: Int, pl: Place, t: &Ty, sp: Span) -> Operand
+    locals.push(LocalDecl(ty: Ty.rf(false, t.clone()), name: None, span: sp))
+    locals.push(LocalDecl(ty: t.clone(), name: None, span: sp))
+    (r, c) := (locals.len() - 2, locals.len() - 1)
+    out.push(Stmt(k: StmtK.Assign(Place.local(r), Rvalue.Ref(false, pl)), span: sp))
+    out.push(Stmt(k: StmtK.Call(clone, [t.clone()], [Operand.Copy(Place.local(r))], Place.local(c)), span: sp))
+    Operand.Move(Place.local(c))
+
+/// Her yerel için (parametre biti, bütünü mü): değeri yalnızca o parametreden ya da onun
+/// parçalarından taşınarak gelen ve hiç değiştirilmeyen yereller parametrenin takma adıdır.
+owners(b: &Body) -> List[(Int, Bool)]
+    n := b.locals.len()
+    var own = List.filled((0, false), n)
+    for l in 1..=(if b.nargs < 62: b.nargs else 62): own[l] = (1 << (l - 1), true)
+    var from: List[List[(Int, Bool)]] = List.filled([], n)
+    var bad = List.filled(false, n)
+    for bl in &b.blocks
+        for s in &bl.stmts
+            when &s.k
+                StmtK.Assign(d, r) ->
+                    when r
+                        Rvalue.Use(Operand.Move(pl)) if d.proj.is_empty() -> from[d.local].push((pl.local, pl.proj.is_empty()))
+                        _ -> bad[d.local] = true
+                    if Rvalue.Ref(true, pl) := r: bad[pl.local] = true
+                StmtK.Call(_, _, _, dest) -> bad[dest.local] = true
+                StmtK.CallValue(f, _, _, dest, _) ->
+                    bad[f.local] = true
+                    bad[dest.local] = true
+                StmtK.Poll(fut, dest) | StmtK.Take(fut, dest) ->
+                    bad[fut.local] = true
+                    bad[dest.local] = true
+                _ -> ()
+    loop
+        var changed = false
+        for l in b.nargs + 1..n
+            if own[l].0 != 0 or bad[l] or from[l].is_empty(): continue
+            bit := own[from[l][0].0].0
+            if bit != 0 and from[l].iter().all(x => own[x.0].0 == bit)
+                own[l] = (bit, from[l].iter().any(x => own[x.0].1 and x.1))
+                changed = true
+        if not changed: return own
+
+/// Dallardan gelip tek çağrıya verilen geçici: `f(if k: a else b)`. Bütün kaynaklar ödünç
+/// arkasındaysa ve çağrılan yalnızca okuyorsa değer yerine referans taşınır.
+lend_joined(b: ~Body, bi, si: Int, ro: &Map[Int, Int], lends: ~Lends) -> Bool
+    t := when &b.blocks[bi].stmts[si].k
+        StmtK.Assign(t, _) -> t.local
+        _ -> return false
+    if t <= b.nargs or b.locals[t].name.is_some(): return false
+    var defs: List[(Int, Int, Place)] = []
+    var call: Option[(Int, Int, Int)] = None
+    for (x, i) in points(b)
+        k := &b.blocks[x].stmts[i].k
+        when k
+            StmtK.Assign(d, Rvalue.Use(Operand.Move(pl))) if d.local == t ->
+                if not d.proj.is_empty() or not pl.proj.first() is Some(Proj.Deref): return false
+                defs.push((x, i, pl.clone()))
+                continue
+            StmtK.Drop(q) if q.local == t and q.proj.is_empty() -> continue
+            StmtK.StorageDead(q) if *q == t -> continue
+            StmtK.Call(f, _, args, dest) if dest.local != t ->
+                var used: List[Int] = []
+                for a in 0..args.len()
+                    if operand_places(&args[a]).is_some_and(q => q.0.local == t): used.push(a)
+                if used.is_empty(): continue
+                a := used[0]
+                whole := (when &args[a]: Operand.Move(q) -> q.proj.is_empty(), _ -> false)
+                if used.len() != 1 or call.is_some() or not lends.reads(ro, *f, a) or not whole: return false
+                call = Some((x, i, a))
+                continue
+            _ -> ()
+        if touches(k, t): return false
+    Some((x, i, a)) := call else return false
+    b.locals.push(LocalDecl(ty: Ty.rf(false, b.locals[t].ty.clone()), name: None, span: b.locals[t].span))
+    r := b.locals.len() - 1
+    for (x, i, pl) in defs.into_iter(): b.blocks[x].stmts[i].k = StmtK.Assign(Place.local(r), Rvalue.Ref(false, pl))
+    if StmtK.Call(f, _, args, _) := ~b.blocks[x].stmts[i].k
+        args[a] = Operand.Copy(Place.local(r).with(Proj.Deref))
+        *f = lends.al(*f, 1 << a)
+    for bl in b.blocks.iter_mut()
+        for s in bl.stmts.iter_mut()
+            bu := (when &s.k: StmtK.Drop(q) if q.local == t -> true, _ -> false)
+            if bu: s.k = StmtK.Nop
+    true
+
+/// Deyim `t` yereline dokunuyor mu?
+touches(k: &StmtK, t: Int) -> Bool
+    if stmt_operands(k).iter().any(o => operand_places(*o).is_some_and(q => q.0.local == t)): return true
+    when k
+        StmtK.Assign(d, r) -> d.local == t or (when r: Rvalue.Ref(_, q) | Rvalue.Discr(q) -> q.local == t, _ -> false)
+        StmtK.Call(_, _, _, dest) -> dest.local == t
+        StmtK.CallValue(f, _, _, dest, _) -> f.local == t or dest.local == t
+        StmtK.Drop(q) | StmtK.Consumed(q) -> q.local == t
+        StmtK.StorageDead(q) | StmtK.Bounds(q, _) -> *q == t
+        StmtK.Poll(fut, dest) | StmtK.Take(fut, dest) -> fut.local == t or dest.local == t
+        StmtK.Nop -> false
+
+/// Her fonksiyonun, yalnızca okuduğu (değiştirmediği, bütünüyle taşımadığı) parametreleri.
+/// Parçası başka yere taşınıyorsa ödünç alan eşte yalnızca o parça kopyalanır.
 pub read_only(p: &Program, bodies: &List[(Int, Body)]) -> Map[Int, Int]
     var ro: Map[Int, Int] = Map.new()
     for (id, b) in bodies
@@ -117,10 +234,12 @@ pub read_only(p: &Program, bodies: &List[(Int, Body)]) -> Map[Int, Int]
         for i in 0..(if b.nargs < 62: b.nargs else 62)
             if not p.is_copy(&b.locals[i + 1].ty, &f.generics.bounds): m |= 1 << i
         if m != 0: ro.insert(*id, m)
+    owns: List[List[(Int, Bool)]] = bodies.iter().map(x => owners(&x.1)).collect()
     // En büyük sabit nokta: iyimser başlanır, çürütülen parametreler çıkarılır.
     loop
         var changed = false
-        for (id, b) in bodies
+        for ((id, b), own) in bodies.iter().zip(owns.iter())
+            env := &p.fns[*id].generics.bounds
             Some(old) := ro.get(id).map(x => *x) else continue
             var m = old
             bit := (l: Int) => if l >= 1 and l <= 62: 1 << (l - 1) else 0
@@ -129,18 +248,19 @@ pub read_only(p: &Program, bodies: &List[(Int, Body)]) -> Map[Int, Int]
                 s := &b.blocks[bi].stmts[si]
                 for (i, o) in stmt_operands(&s.k).iter().enumerate()
                     if Operand.Move(pl) := *o
-                        if bit(pl.local) & m == 0: continue
+                        (o, all) := own[pl.local]
+                        if o & m == 0: continue
                         ok := (when &s.k: StmtK.Call(f, _, _, _) -> takes(*f, i), _ -> false)
                         ok := ok or forwarded(b, bi, si).is_some_and(((c, a)) => (when &b.blocks[bi].stmts[c].k: StmtK.Call(f, _, _, _) -> takes(*f, a), _ -> false))
-                        if not ok: m &= ^bit(pl.local)
+                        ok := ok or (when &s.k: StmtK.Assign(d, Rvalue.Use(_)) -> d.proj.is_empty() and own[d.local].0 == o, _ -> false)
+                        ok := ok or ((not all or not pl.proj.is_empty()) and p.cloneable(&place_ty(p, &b.locals, pl), env, &[]))
+                        if not ok: m &= ^o
                 when &s.k
                     StmtK.Assign(d, r) ->
                         m &= ^bit(d.local)
                         if Rvalue.Ref(true, pl) := r: m &= ^bit(pl.local)
                     StmtK.Call(_, _, _, dest) -> m &= ^bit(dest.local)
                     StmtK.CallValue(f, _, _, dest, _) -> m &= ^(bit(f.local) | bit(dest.local))
-                    StmtK.Consumed(pl) -> m &= ^bit(pl.local)
-                    StmtK.Drop(pl) if not pl.proj.is_empty() -> m &= ^bit(pl.local)
                     StmtK.Poll(fut, dest) | StmtK.Take(fut, dest) -> m &= ^(bit(fut.local) | bit(dest.local))
                     _ -> ()
             if m != old
@@ -176,6 +296,8 @@ pub cozumle(p: &Program, env: &[(Ty, Bound)], b: ~Body, ro: &Map[Int, Int], lend
                     if okur
                         lends.forward(b, bi, si, ci, ai)
                         continue
+                direct := (when &b.blocks[bi].stmts[si].k: StmtK.Assign(_, Rvalue.Use(Operand.Move(q))) -> *q == pl, _ -> false)
+                if direct and lend_joined(b, bi, si, ro, lends): continue
                 conv.insert((bi, si, pl))
             continue
         var parts = []
@@ -217,19 +339,30 @@ pub cozumle(p: &Program, env: &[(Ty, Bound)], b: ~Body, ro: &Map[Int, Int], lend
                     *o = Operand.Copy(pl)  // yalnız bitlerden oluşan değer
                 else
                     noted.push((bi, sp, t.clone()))
-                    b.locals.push(LocalDecl(ty: Ty.rf(false, t.clone()), name: None, span: sp))
-                    b.locals.push(LocalDecl(ty: t.clone(), name: None, span: sp))
-                    (r, c) := (b.locals.len() - 2, b.locals.len() - 1)
-                    new.push(Stmt(k: StmtK.Assign(Place.local(r), Rvalue.Ref(false, pl)), span: sp))
-                    new.push(Stmt(k: StmtK.Call(clone, [t], [Operand.Copy(Place.local(r))], Place.local(c)), span: sp))
-                    *o = Operand.Move(Place.local(c))
+                    *o = kopya(~b.locals, ~new, clone, pl, &t, sp)
             if mask != 0
                 if StmtK.Call(f, _, _, _) := ~s.k: *f = lends.al(*f, mask)
             new.push(s)
         b.blocks[bi].stmts = new
     for (bi, s, t) in noted: note(p, b, bi, s, &t)
 
-/// Kopyayı kaydeder; döngüdeki koleksiyon kopyaları ayrıca uyarı olur.
+/// Kendini (dolaylı da olsa) çağıran fonksiyonlar.
+pub recursive(fns: &Map[Int, List[Int]], id: Int) -> Bool
+    var seen: Set[Int] = Set.new()
+    var work = [id]
+    while Some(f) := work.pop()
+        Some(l) := fns.get(&f) else continue
+        for g in l
+            if *g == id: return true
+            if seen.insert(*g): work.push(*g)
+    false
+/// Gövdenin doğrudan çağırdığı fonksiyonlar.
+pub calls(b: &Body, out: ~List[Int])
+    for bl in &b.blocks
+        for s in &bl.stmts
+            if StmtK.Call(f, _, _, _) := &s.k: out.push(*f)
+
+/// Kopyayı kaydeder; döngüdeki ve özyinelemedeki koleksiyon kopyaları ayrıca uyarı olur.
 note(p: &Program, b: ~Body, bi: Int, s: Span, t: &Ty)
     n := p.show(t)
     big := t.any(~(t => (when t: Ty.Adt(i, _) if p.is_lang(*i, "List") or p.is_lang(*i, "Map") or p.is_lang(*i, "Set") -> true, _ -> false)))
@@ -238,16 +371,16 @@ note(p: &Program, b: ~Body, bi: Int, s: Span, t: &Ty)
         var work = b.blocks[bi].term.succ()
         while Some(x) := work.pop()
             if not replace(~seen[x], true): work.append(b.blocks[x].term.succ())
-        if seen[bi]: b.heavy.push((s, n.clone()))
+        b.heavy.push((s, n.clone(), seen[bi]))
     b.notes.push((s, n))
 
 /// `&` elemanlardan sahipli değer üreten dönüşümler (`List[&T]` -> `List[T]`) de kopyadır.
 note_copied(p: &Program, b: ~Body)
-    (x, y) := (p.lang.fns["list_copied"], p.lang.fns["option_copied"])
+    (x, y, z) := (p.lang.fns["list_copied"], p.lang.fns["option_copied"], p.lang.fns["view_copied"])
     for (bi, si) in points(b)
         s := &b.blocks[bi].stmts[si]
         yer := when &s.k
-            StmtK.Call(f, _, _, dest) if *f == x or *f == y -> Some((s.span, place_ty(p, &b.locals, dest)))
+            StmtK.Call(f, _, _, dest) if *f == x or *f == y or *f == z -> Some((s.span, place_ty(p, &b.locals, dest)))
             _ -> None
         if Some((sp, t)) := yer: note(p, b, bi, sp, &t)
 

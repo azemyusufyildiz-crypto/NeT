@@ -39,6 +39,12 @@ pub analyze(root: &String, packages: List[Package]) -> (Program, Mirs?)
         inner.push(cl)
     // Sahiplik geçişi: standart kütüphane kopyalarını açıkça yazar.
     ro := own.read_only(&p, &fns)
+    var graph: Map[Int, List[Int]] = Map.new()
+    for ((id, b), cl) in fns.iter().zip(inner.iter())
+        var l = []
+        for c in cl: own.calls(&c.1, ~l)
+        own.calls(b, ~l)
+        graph.insert(*id, l)
     var lends = own.Lends.new(&p)
     for i in 0..fns.len()
         f := &p.fns[fns[i].0]
@@ -46,24 +52,28 @@ pub analyze(root: &String, packages: List[Package]) -> (Program, Mirs?)
         for c in inner[i].iter_mut(): own.cozumle(&p, &f.generics.bounds, ~c.1, &ro, ~lends)
         own.cozumle(&p, &f.generics.bounds, ~fns[i].1, &ro, ~lends)
     lends.declare(~p)
-    var heavy: List[(Span, String)] = []
+    var heavy: List[(Int, (Span, String, Bool))] = []
     for ((id, var b), cl) in fns.into_iter().zip(inner.into_iter())
         env := &p.fns[id].generics.bounds
         // Kapanışlar içten dışa denetlenir; gerekleri kurucuya aktarılır.
         for (cid, var cb) in cl.into_iter()
             ds.append(borrowck.check_or_snapshot(&p, id, env, ~cb, ~reqs))
-            heavy.append(cb.heavy.clone())
+            for h in &cb.heavy: heavy.push((id, h.clone()))
             mirs.closures.insert(cid, Shared.new(cb))
         ds.append(borrowck.check_or_snapshot(&p, id, env, ~b, ~reqs))
-        heavy.append(b.heavy.clone())
+        for h in &b.heavy: heavy.push((id, h.clone()))
         mirs.fns.insert(id, Shared.new(b))
-    for (s, t) in heavy
-        d := Diag.warning("U0005", s, "döngünün her turunda '{t}' kopyalanıyor")
-        ds.push(d.help("`&` ile ödünç alın ya da kopyayı döngüden önce yapın; bilerek ise `.clone()` yazın"))
+    for (id, (s, t, looped)) in heavy
+        if looped
+            d := Diag.warning("U0005", s, "döngünün her turunda '{t}' kopyalanıyor")
+            ds.push(d.help("`&` ile ödünç alın ya da kopyayı döngüden önce yapın; bilerek ise `.clone()` yazın"))
+        else if own.recursive(&graph, id)
+            d := Diag.warning("U0005", s, "kendini çağıran '{p.fns[id].name}' her çağrıda '{t}' kopyalıyor")
+            ds.push(d.help("`&` ile ödünç alın ya da `Shared` kullanın; bilerek ise `.clone()` yazın"))
     p.diags.append(ds)
     finish_diags(~p)
     ok := not p.has_errors()
-    if ok: lends.build(~p, ~mirs.fns)
+    if ok: lends.build(~p, ~mirs.fns, &ro)
     (p, if ok: Some(mirs) else None)
 
 finish_diags(p: ~Program)

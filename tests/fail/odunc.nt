@@ -824,3 +824,27 @@ main()
         g := "g{i}"
         v.push(&g)
     print(v)
+//# parçalayan fonksiyona ~ ile birlikte verme E0403
+type T
+    A(List[Int])
+    B(Box[T], Box[T])
+f(t: ~T, u: ~T) = ()
+var t = T.A([1])
+f(t, t)
+//# ucu açık değiştirilebilir dilim iki kez E0403
+var l = [1, 2, 3]
+a := ~l[1..]
+b := ~l[..2]
+a.reverse()
+b.reverse()
+//# kopyalanamayan parça ödünçten taşınamaz E0202
+type D(ad: String)
+D: Drop
+    drop(~self) = ()
+type T
+    A(D)
+    B(Int)
+al(t: &T) -> D = when t
+    A(d) -> d
+    B(_) -> D("x")
+print(al(T.B(1)).ad)

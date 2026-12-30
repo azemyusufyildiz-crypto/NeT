@@ -83,7 +83,7 @@ print(r)
 ab
 ```
 
-Saklanan değer de bir kopyadır, `net check --kopyalar` onu da listeler. Döngünün her turunda bir liste, harita ya da küme kopyalanıyorsa derleyici ayrıca uyarır (`U0005`).
+Saklanan değer de bir kopyadır, `net check --kopyalar` onu da listeler. Döngünün her turunda bir liste, harita ya da küme kopyalanıyorsa derleyici ayrıca uyarır (`U0005`). Kendini çağıran bir fonksiyon her çağrıda böyle bir kopya çıkarıyorsa onu da söyler.
 
 ## Kural 3: Tek yazan
 
@@ -161,7 +161,7 @@ for p in l.chunks(2): print(p)
 [5]
 ```
 
-`&[T]` bekleyen fonksiyona liste, sabit dizi ya da başka bir dilim verilebilir. Aralığın iki ucu da yazılır, sınır dışıysa program panikler. Liste sonradan değişirse dilim eski halini gösterir.
+`&[T]` bekleyen fonksiyona liste, sabit dizi ya da başka bir dilim verilebilir. Uçlar yazılmayabilir: `l[1..]`, `l[..3]`, `l[..]`. Aralık sınır dışıysa program panikler. Liste sonradan değişirse dilim eski halini gösterir.
 
 Aynı listenin iki parçasını birlikte değiştirmek için `split_at_mut` kullanılır:
 
@@ -176,7 +176,7 @@ print(l)
 [4, 2, 9, 4]
 ```
 
-Sahipli kopya gerekiyorsa `l[1..3].to_list()` ya da `l.slice(1, 3)` yazın. Metinlerde dilim yoktur, `s.slice(a, b)` kopyalar.
+Sahipli kopya gerekiyorsa `l[1..3].to_list()` ya da `l.slice(1, 3)` yazın. Metinlerde `s[1..3]` bir `StringView` verir; `String` beklenen yere yazılırsa kendiliğinden kopyalanır.
 
 ## Tip içinde referans
 

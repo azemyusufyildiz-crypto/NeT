@@ -90,7 +90,7 @@ Yalnızca bir desenle ilgileniyorsanız:
 
 ```net
 ilk_sayi(s: &String) -> Int
-    Some(ilk) := s.words().into_iter().next() else return -1
+    ilk = s.words().into_iter().next() else return -1
     if Some(n) := ilk.to_int(): n else 0
 
 print("{ilk_sayi("12 elma")} {ilk_sayi("elma")} {ilk_sayi("")}")
@@ -99,4 +99,4 @@ print("{ilk_sayi("12 elma")} {ilk_sayi("elma")} {ilk_sayi("")}")
 12 0 -1
 ```
 
-`desen := değer else` gövdesi `return`, `break`, `continue` ya da `panic` ile bitmelidir.
+`x = değer else ...`, değer `T?` ya da `T!` ise içindekini `x`e verir, yoksa `else` gövdesini çalıştırır. `Some((a, b)) := ... else return` gibi bir desen de yazılabilir. `else` gövdesi `return`, `break`, `continue` ya da `panic` ile bitmelidir.

@@ -1,0 +1,103 @@
+// Projelerde takılınan yerler: `else` ile açma, metin parçaları, ucu açık aralıklar, kopyasız ağaç gezme.
+first_int(l: List[String]) -> Int
+    for s in l
+        n = s.to_int() else continue
+        return n
+    -1
+
+parse(s: String) -> Int!
+    n = s.trim().to_int() else return fail("not a number: {s}")
+    n * 2
+
+pair(s: String) -> (String, Int)?
+    (name, rest) = s.split_once("=") else return None
+    n: Int = rest.to_int() else return None
+    (name, n)
+
+read(s: String) -> Int
+    v := parse(s) else
+        print("skip", s)
+        return 0
+    v
+
+print(first_int(["a", "b", "7", "8"]), first_int([]))
+print(parse(" 21 "), parse("x"))
+print(pair("a=5"), pair("a"), pair("a=b"))
+print(read("4"), read("q"))
+x = 1
+x = Some(9) else panic("none")
+print(x)
+if x > 3: x = 2 else x = 3
+print(x)
+
+// Metin parçaları
+tail(s: String) -> String = s[1..]
+word(s: String) -> String? = if s.len() > 3: s[..3] else None
+type Tag(name: String, body: String): Show
+text = "merhaba dünya"
+print(tail(text), text[..7], text[8..], text[..], text[..=2])
+print(word(text), word("ab"))
+print(Tag(text[..3], text[3..7]))
+rest = text
+while rest.len() > 4: rest = rest[4..]
+print(rest)
+parts: List[String] = []
+for p in text.split_views(" "): parts.push(p)
+parts.push(text[..1])
+print(parts)
+v = text[2..9]
+print(v[1..], v[..2])
+
+l = [1, 2, 3, 4, 5]
+print(l[1..].len(), l[..2].iter().sum(), l[3..], l[..=1])
+(~l[2..]).reverse()
+print(l)
+a = [7; 3]
+print(a[1..])
+
+// Parçalayarak gezilen ağaç kopyalanmaz.
+type Tree
+    Leaf(String)
+    Node(String, Box[Tree], Box[Tree])
+    Many(List[Tree])
+
+size(t: Tree) -> Int = when t
+    Leaf(s) -> s.len()
+    Node(s, a, b) -> s.len() + size(a) + size(b)
+    Many(l) -> l.iter().map(x => size(x)).sum()
+
+labels(t: Tree, out: ~List[String]) = when t
+    Leaf(s) -> out.push(s)
+    Node(s, a, b) ->
+        out.push(s)
+        labels(a, out)
+        labels(b, out)
+    Many(l) -> for x in l: labels(x, out)
+
+/// Parçası dışarı verilir: yalnız o parça kopyalanır.
+name_of(t: Tree) -> String = when t
+    Leaf(s) -> s
+    Node(s, _, _) -> s
+    Many(_) -> "many"
+
+pick(t: Tree, left: Bool) -> Tree = when t
+    Node(_, a, b) -> if left: *a else *b
+    other -> other
+
+leaf(s: String) -> Box[Tree] = Box.new(Tree.Leaf(s))
+t = Tree.Node("swap", leaf("aa"), Box.new(Tree.Many([Tree.Leaf("b"), Tree.Node("n", leaf("c"), leaf("dd"))])))
+out = []
+for _ in 0..2: labels(t, ~out)
+print(size(t), size(t), out)
+print(name_of(t), name_of(t), size(pick(t, true)), size(pick(t, false)), size(t))
+
+// Dallardan gelen argüman da ödünç verilir.
+type Rule(yes: List[Rule], no: List[Rule], id: Int)
+walk(rules: List[Rule], n: Int, out: ~List[Int])
+    for r in rules
+        out.push(r.id)
+        walk(if n > r.id: r.yes else r.no, n, out)
+rules = [Rule([Rule([], [], 2)], [Rule([], [], 3), Rule([], [], 4)], 5)]
+ids: List[Int] = []
+for n in [1, 9]: walk(rules, n, ~ids)
+print(ids)

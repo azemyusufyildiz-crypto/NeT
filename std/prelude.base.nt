@@ -665,6 +665,12 @@ pub string_view(s: &String, start, end: Int) -> StringView
 pub string_view_part(s: StringView, start, end: Int) -> StringView
     s.check_range(start, end)
     s.sub(start, end)
+@track
+pub string_view_from(s: &String, start: Int) -> StringView = string_view(s, start, s.len())
+@track
+pub string_view_part_from(s: StringView, start: Int) -> StringView = string_view_part(s, start, s.len)
+/// Derleyici, `String` beklenen yerde metin parçası bulunca kendisi çağırır.
+pub view_copied(s: StringView) -> String = s.to_string()
 StringView
     sub(move self, start, end: Int) -> StringView
         StringView(ptr: unsafe
@@ -988,6 +994,12 @@ pub slice_freeze[T](s: ~[T]) -> &[T] = s.freeze()
 pub slice_view[T](s: &[T], start, end: Int) -> &[T] = s.view(start, end)
 @track
 pub slice_view_mut[T](s: ~[T], start, end: Int) -> ~[T] = s.view_mut(start, end)
+@track
+pub slice_view_from[T](s: &[T], start: Int) -> &[T] = s.view(start, s.len())
+@track
+pub slice_view_mut_from[T](s: ~[T], start: Int) -> ~[T]
+    n := s.len()
+    s.view_mut(start, n)
 @track
 pub slice_at[T](s: &[T], i: Int) -> &T from s
     if i < 0 or i >= s.len: index_fail(i, s.len)
