@@ -593,6 +593,15 @@ Program
             i += 1
         b
 
+    /// Bu adla tanımlanan öğe. Aynı ad iki kez tanımlandıysa (E0102) yalnızca geçerli olan döner.
+    own_def(self, m: Int, n: &Ident) -> Def?
+        d := .modules[m].scope.get(&n.name)?.0
+        sp := when d
+            Def.Adt(i) -> .adts[i].span
+            Def.Trait(i) -> .traits[i].span
+            _ -> return None
+        if sp == n.span: Some(d) else None
+
     collect(~self)
         items: List[(Int, Item)] =
             .modules.iter().enumerate().flat_map(((m, x)) => x.items.iter().map(move i => (m, i.clone()))).collect()
@@ -600,10 +609,10 @@ Program
         for (m, it) in &items
             when it
                 Item.Type(t) ->
-                    if Some((Def.Adt(id), _)) := .modules[*m].scope.get(&t.name.name).cloned()
+                    if Some(Def.Adt(id)) := .own_def(*m, &t.name)
                         .adts[id].generics.names = t.generics.iter().map(g => g.name.name.clone()).collect()
                 Item.Trait(t) ->
-                    if Some((Def.Trait(id), _)) := .modules[*m].scope.get(&t.name.name).cloned()
+                    if Some(Def.Trait(id)) := .own_def(*m, &t.name)
                         var n: List[String] = ["Self"]
                         n.extend(t.generics.iter().map(g => g.name.name.clone()))
                         for (i, a) in t.assoc.iter().enumerate()
@@ -615,7 +624,7 @@ Program
         // Trait parametrelerinin varsayılanları yalnızca Self'i görür.
         for (m, it) in &items
             Item.Trait(t) := it else continue
-            Some((Def.Trait(id), _)) := .modules[*m].scope.get(&t.name.name).cloned() else continue
+            Some(Def.Trait(id)) := .own_def(*m, &t.name) else continue
             sc := Scope(module: *m, generics: ["Self"], self_ty: Some(Ty.Param(0, "Self")), assoc: [])
             var defs: List[Ty?] = []
             for d in &t.defaults
@@ -626,7 +635,7 @@ Program
         for (m, it) in &items
             when it
                 Item.Type(t) ->
-                    Some((Def.Adt(id), _)) := .modules[*m].scope.get(&t.name.name).cloned() else continue
+                    Some(Def.Adt(id)) := .own_def(*m, &t.name) else continue
                     names := .adts[id].generics.names.clone()
                     self_ty := Ty.Adt(id, .adts[id].generics.identity())
                     sc := Scope(module: *m, generics: names, self_ty: Some(self_ty), assoc: [])
@@ -653,7 +662,7 @@ Program
                         vs.push(VariantInfo(name: n.name.clone(), fields:))
                     .adts[id].variants = vs
                 Item.Trait(t) ->
-                    Some((Def.Trait(id), _)) := .modules[*m].scope.get(&t.name.name).cloned() else continue
+                    Some(Def.Trait(id)) := .own_def(*m, &t.name) else continue
                     names := .traits[id].generics.names.clone()
                     sc := .trait_scope(*m, id)
                     _ := names
@@ -670,7 +679,7 @@ Program
         // 3) trait metot imzaları
         for (m, it) in &items
             Item.Trait(t) := it else continue
-            Some((Def.Trait(id), _)) := .modules[*m].scope.get(&t.name.name).cloned() else continue
+            Some(Def.Trait(id)) := .own_def(*m, &t.name) else continue
             names := .traits[id].generics.names.clone()
             sc := .trait_scope(*m, id)
             var bounds = .bounds(&sc, &t.generics)
@@ -692,7 +701,7 @@ Program
         for (m, it) in &items
             when it
                 Item.Impl(d) -> .collect_impl(*m, d)
-                Item.Type(t) ->
+                Item.Type(t) if .own_def(*m, &t.name).is_some() ->
                     for d in &t.derives
                         if d.name != "Copy"
                             if Some(im) := derive.derive(self, t, d)
@@ -725,6 +734,7 @@ Program
             if bitti: break
         for (m, it) in items
             Item.Type(t) := it else continue
+            if .own_def(*m, &t.name).is_none(): continue
             if v.iter().any(i => .adts[*i].module == *m and .adts[*i].name == t.name.name)
                 d := Ident(name: "Clone", span: t.name.span)
                 if Some(im) := derive.derive(self, t, &d): .collect_impl(*m, &im)

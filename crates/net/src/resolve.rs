@@ -805,6 +805,17 @@ impl Program {
         b
     }
 
+    /// Bu adla tanımlanan öğe. Aynı ad iki kez tanımlandıysa (E0102) yalnızca geçerli olan döner.
+    fn own_def(&self, m: ModId, n: &Ident) -> Option<Def> {
+        let d = self.modules[m].scope.get(&n.name)?.0;
+        let sp = match d {
+            Def::Adt(i) => self.adts[i].span,
+            Def::Trait(i) => self.traits[i].span,
+            _ => return None,
+        };
+        (sp == n.span).then_some(d)
+    }
+
     fn collect(&mut self) {
         let items: Vec<(ModId, Item)> =
             self.modules.iter().enumerate().flat_map(|(m, x)| x.items.iter().map(move |i| (m, i.clone()))).collect();
@@ -812,12 +823,12 @@ impl Program {
         for (m, it) in &items {
             match it {
                 Item::Type(t) => {
-                    if let Some((Def::Adt(id), _)) = self.modules[*m].scope.get(&t.name.name).copied() {
+                    if let Some(Def::Adt(id)) = self.own_def(*m, &t.name) {
                         self.adts[id].generics.names = t.generics.iter().map(|g| g.name.name.clone()).collect();
                     }
                 }
                 Item::Trait(t) => {
-                    if let Some((Def::Trait(id), _)) = self.modules[*m].scope.get(&t.name.name).copied() {
+                    if let Some(Def::Trait(id)) = self.own_def(*m, &t.name) {
                         let mut n: Vec<Name> = vec!["Self".into()];
                         n.extend(t.generics.iter().map(|g| g.name.name.clone()));
                         for (i, a) in t.assoc.iter().enumerate() {
@@ -835,7 +846,7 @@ impl Program {
         // Trait parametrelerinin varsayılanları yalnızca Self'i görür.
         for (m, it) in &items {
             let Item::Trait(t) = it else { continue };
-            let Some((Def::Trait(id), _)) = self.modules[*m].scope.get(&t.name.name).copied() else { continue };
+            let Some(Def::Trait(id)) = self.own_def(*m, &t.name) else { continue };
             let me: Name = "Self".into();
             let sc = Scope { module: *m, generics: vec![me.clone()], self_ty: Some(Ty::Param(0, me)), assoc: vec![] };
             self.traits[id].defaults = t.defaults.iter().map(|d| d.as_ref().map(|d| self.ty(&sc, d, &mut Self::no_infer))).collect();
@@ -847,7 +858,7 @@ impl Program {
         for (m, it) in &items {
             match it {
                 Item::Type(t) => {
-                    let Some((Def::Adt(id), _)) = self.modules[*m].scope.get(&t.name.name).copied() else { continue };
+                    let Some(Def::Adt(id)) = self.own_def(*m, &t.name) else { continue };
                     let names = self.adts[id].generics.names.clone();
                     let self_ty = Ty::Adt(id, self.adts[id].generics.identity());
                     let sc = Scope { module: *m, generics: names, self_ty: Some(self_ty), assoc: vec![] };
@@ -883,7 +894,7 @@ impl Program {
                     self.adts[id].variants = vs;
                 }
                 Item::Trait(t) => {
-                    let Some((Def::Trait(id), _)) = self.modules[*m].scope.get(&t.name.name).copied() else { continue };
+                    let Some(Def::Trait(id)) = self.own_def(*m, &t.name) else { continue };
                     let names = self.traits[id].generics.names.clone();
                     let sc = self.trait_scope(*m, id);
                     let _ = names;
@@ -904,7 +915,7 @@ impl Program {
         // 3) trait metot imzaları
         for (m, it) in &items {
             let Item::Trait(t) = it else { continue };
-            let Some((Def::Trait(id), _)) = self.modules[*m].scope.get(&t.name.name).copied() else { continue };
+            let Some(Def::Trait(id)) = self.own_def(*m, &t.name) else { continue };
             let names = self.traits[id].generics.names.clone();
             let sc = self.trait_scope(*m, id);
             let mut bounds = self.bounds(&sc, &t.generics);
@@ -930,7 +941,7 @@ impl Program {
         for (m, it) in &items {
             match it {
                 Item::Impl(d) => self.collect_impl(*m, d),
-                Item::Type(t) => {
+                Item::Type(t) if self.own_def(*m, &t.name).is_some() => {
                     for d in &t.derives {
                         if &*d.name != "Copy" {
                             if let Some(im) = crate::derive::derive(self, t, d) {
@@ -972,7 +983,7 @@ impl Program {
         }
         for (m, it) in items {
             if let Item::Type(t) = it {
-                if v.iter().any(|i| self.adts[*i].module == *m && self.adts[*i].name == t.name.name) {
+                if self.own_def(*m, &t.name).is_some() && v.iter().any(|i| self.adts[*i].module == *m && self.adts[*i].name == t.name.name) {
                     let d = Ident { name: "Clone".into(), span: t.name.span };
                     if let Some(im) = crate::derive::derive(self, t, &d) {
                         self.collect_impl(*m, &im);

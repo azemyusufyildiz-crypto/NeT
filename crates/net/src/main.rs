@@ -17,6 +17,7 @@ Kullanım: net <komut> [seçenekler]
   run [dosya] [-- args]     derler ve çalıştırır
   build [dosya] [-o çıktı]  çalıştırılabilir dosya üretir (--wasm: WebAssembly)
   check [--kopyalar] [dosya] yalnızca denetler; derleyicinin eklediği kopyaları listeler
+  analyze [--json] [dosya]   kopyaları, döngüdeki bellek ayırmalarını ve sanal çağrıları gösterir
   test [dosya] [süzgeç]     test bloklarını çalıştırır
   fmt [--check] [yollar]    kodu biçimlendirir
   add <ad> --path <yol> | --git <adres> [--rev <sürüm>]
@@ -40,6 +41,7 @@ Usage: net <command> [options]
   run [file] [-- args]      compiles and runs
   build [file] [-o output]  produces an executable (--wasm: WebAssembly)
   check [--copies] [file]   only checks; lists the copies the compiler inserted
+  analyze [--json] [file]   shows copies, allocations in loops and virtual calls
   test [file] [filter]      runs test blocks
   fmt [--check] [paths]     formats code
   add <name> --path <path> | --git <url> [--rev <version>]
@@ -88,7 +90,7 @@ fn parse_args(a: &[String]) -> Result<Args, String> {
                 break;
             }
             "--release" => r.release = true,
-            "--lib" | "--check" | "--std" | "--wasm" | "--kopyalar" => drop(r.flags.insert(x.clone(), String::new())),
+            "--json" | "--lib" | "--check" | "--std" | "--wasm" | "--kopyalar" => drop(r.flags.insert(x.clone(), String::new())),
             "--copies" => drop(r.flags.insert("--kopyalar".into(), String::new())),
             "-o" | "--path" | "--git" | "--rev" => {
                 let v = it.next().ok_or(format!("'{x}' bir değer bekliyor"))?;
@@ -123,6 +125,7 @@ fn run(args: Vec<String>) -> Result<u8, String> {
                 println!("{} {}", p.copies.len(), if english() { "copies" } else { "kopya" });
             }
         }
+        "analyze" => return insight(&a),
         "ir" | "build" | "run" => {
             let t = target(a.pos.first())?;
             let Some((mut p, m)) = t.check() else { return Ok(1) };
@@ -224,6 +227,37 @@ impl Target {
         };
         Options { release: a.release, wasm: a.flags.contains_key("--wasm"), out, emit_ir: false, mode: Mode::Program, link: self.link.clone(), cache: !a.flags.contains_key("-o") }
     }
+}
+
+fn insight(a: &Args) -> Result<u8, String> {
+    use std::io::IsTerminal;
+    let t = target(a.pos.first())?;
+    let (mut p, m) = analyze(&t.file, t.packages.clone(), HashMap::new(), false);
+    let json = a.flags.contains_key("--json");
+    let Some(m) = m else {
+        if json {
+            let r = net::insight::Report { findings: std::mem::take(&mut p.diags), fns: vec![] };
+            println!("{}", net::insight::json(&p, &r));
+        } else {
+            report(&p);
+        }
+        return Ok(1);
+    };
+    let r = net::insight::analyze(&p, &m);
+    if json {
+        println!("{}", net::insight::json(&p, &r));
+        return Ok(0);
+    }
+    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    r.findings.iter().for_each(|d| println!("{}", p.sm.render(d, color)));
+    let w = r.findings.iter().filter(|d| d.level == net::diag::Level::Warning).count();
+    println!("{}", tr(&format!("{w} uyarı, {} bilgi", r.findings.len() - w)));
+    let free: Vec<&str> = r.fns.iter().filter(|f| f.alloc == Some(net::insight::Alloc::No)).map(|f| f.name.as_str()).collect();
+    if !free.is_empty() {
+        let more = if free.len() > 20 { ", ..." } else { "" };
+        println!("{}", tr(&format!("bellek ayırmayan fonksiyonlar ({}/{}): {}{more}", free.len(), r.fns.len(), free[..free.len().min(20)].join(", "))));
+    }
+    Ok(0)
 }
 
 fn test(a: &Args) -> Result<u8, String> {

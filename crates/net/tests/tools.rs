@@ -146,6 +146,36 @@ fn copies_are_listed_and_builds_are_cached() {
 }
 
 #[test]
+fn analyze_finds_loop_costs() {
+    let f = root().join("tests/analiz.nt");
+    let src = std::fs::read_to_string(&f).unwrap();
+    let want: Vec<String> = src
+        .lines()
+        .enumerate()
+        .flat_map(|(i, l)| {
+            let w: Vec<&str> = l.split_once("  //! ").map_or(vec![], |x| x.1.split(' ').collect());
+            w.chunks(2).map(|c| format!("{} {} {}", i + 1, c[0], if c[1] == "uyarı" { "warning" } else { "note" })).collect::<Vec<_>>()
+        })
+        .collect();
+    let (c, o) = net(&root(), &["analyze", "--json", f.to_str().unwrap()]);
+    assert_eq!(c, 0, "{o}");
+    let j = net::json::parse(&o).unwrap();
+    let arr = |k: &str| if let net::json::J::Arr(v) = j.get(k) { v.clone() } else { panic!("{k}") };
+    let mut got: Vec<String> = arr("findings").iter().map(|x| format!("{} {} {}", x.get("line").num(), x.get("code").str(), x.get("level").str())).collect();
+    got.sort_by_key(|x| (x.split(' ').next().unwrap().parse::<usize>().unwrap(), x.clone()));
+    assert_eq!(got, want);
+    let fns: Vec<String> = arr("functions").iter().map(|x| format!("{} {}", x.get("name").str(), x.get("allocates").str())).collect();
+    for x in ["Kedi.ses no", "topla no", "okuma no", "harfler no", "panikler no", "al no", "sessiz may", "deger unknown", "genel generic", "isimler may"] {
+        assert!(fns.iter().any(|f| f == x), "{x}: {fns:?}");
+    }
+    // Hatalı program: bulgular yerine hatalar, çıkış kodu 1.
+    let d = dir("analiz");
+    std::fs::write(d.join("h.nt"), "x: Int = \"a\"\n").unwrap();
+    let (c, o) = net(&d, &["analyze", "--json", "h.nt"]);
+    assert!(c == 1 && o.contains("\"level\":\"error\""), "{o}");
+}
+
+#[test]
 fn small_allocator_does_not_grow() {
     // Biten iş parçacıklarının belleği yeniden kullanılır; bir yerde üretilip başka yerde bırakılan da.
     let d = dir("ayirici");

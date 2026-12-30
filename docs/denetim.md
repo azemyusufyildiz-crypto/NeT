@@ -27,11 +27,11 @@ Durum: **hazır**, **kısmi**, **yok**.
 |---|---|---|---|
 | Lexer, parser, AST | hazır | elle yazılmış özyinelemeli iniş, hatadan toparlanma, 200 (ayarlanabilir) bozuk programla bulandırma testi | |
 | Tip sistemi | hazır | generic, trait, ilişkili tip, `dyn`, dilim | const generic, `where` |
-| Sahiplik ve ödünç | hazır | MIR üzerinde bölge çıkarımı, çakışmayı kopyayla çözme, katı kipte 204 ret testi | biçimsel kanıt; `unsafe` std kodu güvenilen taban |
+| Sahiplik ve ödünç | hazır | MIR üzerinde bölge çıkarımı, çakışmayı kopyayla çözme, katı kipte 225 ret testi | biçimsel kanıt; `unsafe` std kodu güvenilen taban |
 | IR ve LLVM | hazır | kendi MIR'i, metin LLVM IR, clang `-O2`; `noalias` var | `readonly`, `nonnull`, `dereferenceable` nitelikleri; artımlı derleme |
 | Runtime | hazır | işletim sistemi çağrıları (Rust), sistem `malloc`u | bellek sayacı (özel ayırıcı sonradan eklendi, bölüm 7) |
 | Kendi kendine derleme | hazır | iki derleyici bayt bayt aynı IR | araçlar yalnızca Rust sürümünde |
-| Net Insight (`analyze`) | yok | temeli var: `check --kopyalar`, W-kopya uyarıları, U0006 | komut, JSON çıktısı, ayırma ve döngü çözümlemesi |
+| Net Insight (`analyze`) | hazır | `crates/net/src/insight.rs`, `tests/analiz.nt` | kapanışın eleman başına çalıştığını bilmek, editörde gösterim |
 | Öngörülebilir bellek | yok | öznitelik sözdizimi var (`cold`, `track`) | ayırma yasağı, sabit kapasiteli kap |
 | Bellek profili | yok | | sayaçlar, tepe değer, fonksiyon başına dağılım |
 | CPU profili, alev grafiği | yok | DWARF (yalnızca debug) | hepsi |
@@ -93,7 +93,7 @@ Sıra değer/riske göredir. Her adım ayrı commit, iki derleyicide aynı deği
 | 2 | B2 ve B3: JSON doğruluğu, ucuz boş `Map` | 5 | | düşük |
 | 3 | Benchmark'a JSON, dosya, ayırma, paralel iş; Java, Python, JS, C karşılaştırması; RAM sütunu | 10 | 2 | düşük |
 | 4 | B4: küçük işte sıralı çalışma | 3 | 3 | düşük |
-| 5 | `net analyze` ve `--json`: kopyalar, döngüde ayırma, `dyn` çağrısı | 1 | | orta |
+| 5 | `net analyze` ve `--json`: kopyalar, döngüde ayırma, `dyn` çağrısı (yapıldı) | 1 | | orta |
 | 6 | `net profile --memory`, sonra `--cpu` ve alev grafiği | 2, 4 | | orta |
 | 7 | Dil sunucusu: kullanımlar, yeniden adlandırma, imza yardımı, anlamsal renk; `analyze` bulguları editörde | 7 | 5 | orta |
 | 8 | Ayırma yapmayan fonksiyon özniteliği, ihlali derlemede yakalama | 2 | 5 | orta |

@@ -377,3 +377,20 @@ birden çok ad için `use modül.(a, b)` yazın ⇒ write `use module.(a, b)` fo
 bu ikili için `{}: {}[{}]` uygulayın ⇒ implement `{}: {}[{}]` for this pair
 '{}' parametresi belirlenemiyor: '{}' aynı tip için birden çok kez uygulanmış ⇒ the parameter '{}' cannot be determined: '{}' is implemented more than once for the same type
 '{}' uygulanan tipte ya da trait argümanlarında geçmeli ⇒ '{}' must appear in the implementing type or in the trait arguments
+bilgi ⇒ note
+{} uyarı, {} bilgi ⇒ {} warnings, {} notes
+bellek ayırmayan fonksiyonlar ({}/{}): {} ⇒ functions that never allocate ({}/{}): {}
+döngünün her turunda yeni '{}' için bellek ayrılıyor ⇒ memory for a new '{}' is allocated on every iteration
+döngüde, bazı turlarda yeni '{}' için bellek ayrılıyor ⇒ memory for a new '{}' is allocated on some iterations of the loop
+değer aynı turda yok ediliyor; döngüden önce bir kez oluşturup yeniden kullanmayı düşünün ⇒ the value is dropped in the same iteration; consider creating it once before the loop and reusing it
+döngünün her turunda '{}' `.clone()` ile kopyalanıyor ⇒ '{}' is copied with `.clone()` on every iteration
+döngüde, bazı turlarda '{}' `.clone()` ile kopyalanıyor ⇒ '{}' is copied with `.clone()` on some iterations of the loop
+kopya döngüden önce bir kez alınabilir mi, ödünç (`&`) yeter mi bakın ⇒ see whether one copy before the loop, or a borrow (`&`), is enough
+döngüde, bazı turlarda '{}' kopyalanıyor ⇒ '{}' is copied on some iterations of the loop
+derleyici burada '{}' kopyalıyor ⇒ the compiler copies '{}' here
+ödünç almak (`&`) yetiyorsa kopya gerekmez; bilerek ise `.clone()` yazın ⇒ no copy is needed if a borrow (`&`) is enough; write `.clone()` if it is intended
+'{}' döngüde büyüyor; büyüdükçe belleği yeniden ayrılır ⇒ '{}' grows in a loop; its memory is reallocated as it grows
+eleman sayısı önceden belliyse `List.with_capacity(n)` ile başlatın ⇒ start with `List.with_capacity(n)` if the number of elements is known
+döngüde sanal çağrı: '{}' çalışırken seçiliyor, satır içine alınamaz ⇒ virtual call in a loop: '{}' is chosen at run time and cannot be inlined
+parametre ise `[F: Fn(..)]` yazmak çağrıyı doğrudan yapar ⇒ if it is a parameter, writing `[F: Fn(..)]` makes the call direct
+tek bir tip kullanılıyorsa `dyn` yerine generic (`[T: Trait]`) yazın ⇒ if only one type is used, write a generic (`[T: Trait]`) instead of `dyn`

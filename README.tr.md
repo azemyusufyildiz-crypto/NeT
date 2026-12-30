@@ -351,6 +351,7 @@ Tamamı: [API referansı](docs/kitapcik/22-api-referansi.md)
 | `net build --release` | en iyileştirilmiş çalıştırılabilir dosya üretir |
 | `net build --wasm` | WebAssembly modülü üretir |
 | `net check` | yalnızca denetler |
+| `net analyze` | kopyaları, döngüdeki bellek ayırmalarını ve sanal çağrıları satır satır gösterir, hiç bellek ayırmayan fonksiyonları listeler (araçlar için `--json`) |
 | `net test [süzgeç]` | `test "..."` bloklarını çalıştırır |
 | `net fmt` | kodu biçimlendirir |
 | `net new`, `add`, `remove`, `update` | paket ve bağımlılık yönetimi (yol ya da git) |
@@ -434,7 +435,7 @@ Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Ön
 
 ## Güvenlik
 
-- Hatalı **204 program** denetleyicinin katı kipinde (`NET_KATI=1`) tek tek denenir, hepsi reddedilmelidir. Bunların 119 tanesi sahiplik kurallarını atlatmaya çalışır. Normal kipte bunlardan 35 tanesini derleyici kopyayla çözüp kabul eder; onlar da AddressSanitizer altında çalıştırılır.
+- Hatalı **225 program** denetleyicinin katı kipinde (`NET_KATI=1`) tek tek denenir, hepsi reddedilmelidir. Bunların 120 tanesi sahiplik kurallarını atlatmaya çalışır. Normal kipte bunlardan 36 tanesini derleyici kopyayla çözüp kabul eder; onlar da AddressSanitizer altında çalıştırılır.
 - Geçerli programlar ayrıca **AddressSanitizer** altında çalıştırılır.
 - Derleyicinin ön yüzü bozulmuş programlarla sınanır.
 - Güvence biçimsel olarak **kanıtlanmamıştır** ve ThreadSanitizer ile henüz sınanmamıştır.
@@ -505,7 +506,7 @@ NeT, Anthropic'in kodlama yardımcısı [Claude Code](https://claude.com/claude-
 Projeyi kimin yazdığına göre değil, kendiniz denetleyebildiklerinize göre değerlendirin:
 
 - Derleyici kendini derler. Rust sürümü ile NeT sürümü bayt bayt aynı LLVM IR'yi üretmek zorundadır.
-- 204 hatalı program reddedilmek zorundadır; geçerli programlar AddressSanitizer altında da çalıştırılır.
+- 225 hatalı program reddedilmek zorundadır; geçerli programlar AddressSanitizer altında da çalıştırılır.
 - Benchmark'lar depodadır ve tekrarlanabilir. NeT'in Rust'tan yavaş kaldığı sonuçlar da yayımlanır, örneğin [sıralama raporunda](docs/siralama.md).
 - Bulunan hatalar, bellek güvenliği açıkları dahil, [sürüm notlarına](https://github.com/azemyusufyildiz-crypto/NeT/releases) ve [güvenlik notlarına](docs/guvenlik.md) yazılır.
 

@@ -15,6 +15,7 @@ pub mod exhaust;
 pub mod fmt;
 pub mod hir;
 pub mod infer;
+pub mod insight;
 pub mod json;
 pub mod lexer;
 pub mod lower;

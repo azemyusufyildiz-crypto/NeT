@@ -1,0 +1,64 @@
+// `net analyze` testi: satır sonundaki `//! KOD düzey` beklenen bulgudur, başka bulgu çıkmamalıdır.
+trait Ses
+    ses(self) -> Int
+type Kedi(k: Int): Clone
+Kedi: Ses
+    ses(self) -> Int = .k
+type Gurultu(n: Int)
+Gurultu: Drop
+    drop(~self) = print("x{.n}")
+
+topla(l: &[Int]) -> Int = l.iter().map(x => x * 2).filter(x => x % 3 != 0).sum()
+okuma(l: &List[Int], n: Int) -> Int
+    var t = 0
+    for i in 0..n: t += l[i % l.len()]
+    t
+harfler(s: &String) -> Int
+    var t = 0
+    for c in s.chars(): if c.is_letter(): t += 1
+    t
+panikler(n: Int) -> Int
+    if n < 0: panic("eksi: {n}")
+    n * 2
+sessiz(n: Int) -> Int
+    _g := Gurultu(n)
+    n
+deger(f: Fn(Int) -> Int, n: Int) -> Int
+    var t = 0
+    for i in 0..n: t += f(i)  //! A0005 bilgi
+    t
+genel[T: Show](_x: T) -> Int = 1
+
+al(l: List[Int]) -> List[Int] = l
+isimler(n: Int) -> List[String]
+    var l = []
+    for i in 0..n
+        l.push("ad {i}")  //! A0003 uyarı A0004 bilgi
+    l
+kapasiteli(n: Int) -> List[Int]
+    var l = List.with_capacity(n)
+    for i in 0..n: l.push(i)
+    l
+dongu(l: &List[Int], n: Int) -> Int
+    var t = 0
+    for i in 0..n
+        s := "{i}"  //! A0003 uyarı
+        c := l.clone()  //! A0002 uyarı
+        bos: List[Int] = []
+        t += s.len() + c.len() + bos.len()
+        print("tur {i}")
+        if i % 7 == 3
+            t += "a{i}".len()  //! A0003 bilgi
+        if i == 5: continue
+        for j in 0..i
+            t += "{j}".len()  //! A0003 uyarı
+        t += "z{i}".len()  //! A0003 bilgi
+    t
+
+v := [3, 1, 2]
+w := al(v)  //! A0001 bilgi
+print(topla(v), w, okuma(&v, 5), harfler("a1"), panikler(1), sessiz(1), deger(x => x, 2), genel(1))
+print(isimler(2), kapasiteli(3), dongu(&v, 9))
+hayvanlar: List[dyn Ses] = [Kedi(1), Kedi(2)]
+for h in &hayvanlar
+    print(h.ses())  //! A0005 bilgi

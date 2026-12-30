@@ -22,6 +22,8 @@ impl Span {
 pub enum Level {
     Error,
     Warning,
+    /// Yalnızca `net analyze` bulgularında.
+    Note,
 }
 
 #[derive(Clone, Debug)]
@@ -92,9 +94,9 @@ impl SourceMap {
 
     pub fn render(&self, d: &Diag, color: bool) -> String {
         let c = |code: &str| if color { format!("\x1b[{code}m") } else { String::new() };
-        let (red, blue, bold, reset) = (c(if d.level == Level::Error { "1;31" } else { "1;33" }), c("1;34"), c("1"), c("0"));
+        let (red, blue, bold, reset) = (c(match d.level { Level::Error => "1;31", Level::Warning => "1;33", Level::Note => "1;36" }), c("1;34"), c("1"), c("0"));
         let mut o = String::new();
-        let kind = if d.level == Level::Error { tr("hata") } else { tr("uyarı") };
+        let kind = tr(match d.level { Level::Error => "hata", Level::Warning => "uyarı", Level::Note => "bilgi" });
         let _ = writeln!(o, "{red}{kind}[{}]{reset}{bold}: {}{reset}", d.code, tr(&d.msg));
         let _ = writeln!(o, "  {blue}-->{reset} {}", self.loc(d.span));
         self.snippet(&mut o, d.span, "", '^', &red, &blue, &reset);

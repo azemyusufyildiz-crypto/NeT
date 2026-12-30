@@ -443,3 +443,16 @@ print(1)
 trait Q[A, B = A]
     q(self) -> B
 print(1)
+//# aynı adlı iki trait E0102
+trait A[T: Show]
+    a(self) -> T
+trait A
+    type B
+    b(self) -> Int
+Int: A
+    b(self) -> Int = 1
+print(1)
+//# aynı adlı iki tip E0102
+type A[T: Show](x: T)
+type A(x, y: Int)
+print(A(1, 2).x)

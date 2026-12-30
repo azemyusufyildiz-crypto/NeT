@@ -77,3 +77,32 @@ print("{k.bosalt()} {k.bekleyen} {k.son.take()} {k.son}")
 ```çıktı
 [1, 2] [] Some(3) None
 ```
+
+## Belleği kim harcıyor? `net analyze`
+
+Program yavaşsa ya da çok bellek ayırıyorsa önce buna bakın:
+
+```text
+$ net analyze
+uyarı[A0003]: döngünün her turunda yeni 'String' için bellek ayrılıyor
+  --> src/main.nt:4:14
+   4 |         s := "{i}"
+     |              ^^^^^
+  = yardım: değer aynı turda yok ediliyor; döngüden önce bir kez oluşturup yeniden kullanmayı düşünün
+```
+
+| Kod | Ne bulur |
+|---|---|
+| `A0001` | derleyicinin kendiliğinden eklediği kopya |
+| `A0002` | döngüde `.clone()` |
+| `A0003` | döngüde yeni metin, liste, kutu |
+| `A0004` | döngüde büyüyen, kapasitesiz başlatılmış liste |
+| `A0005` | döngüde `dyn` ya da `Fn` çağrısı |
+
+"Uyarı" her turda kesin olan, "bilgi" bazı turlarda olan ya da döngü dışındaki yerdir. Her bulgu hata değildir: sonucu saklayacaksanız belleği ayırmanız gerekir. Aynı yeri değiştirmeden önce ve sonra ölçün.
+
+Sonda hiç bellek ayırmayan fonksiyonlar yazar. Bu, çağrılan bütün fonksiyonlar izlenerek bulunur; panik iletisi için ayrılan bellek sayılmaz.
+
+`net analyze --json` aynı bilgiyi araçlar için verir. Fonksiyonlardaki `allocates` alanı `no` (ayırmaz), `may` (ayırabilir), `unknown` (`dyn`, `Fn` ya da dış fonksiyon çağırıyor) veya `generic` (tipe bağlı) olur.
+
+Göremediği şeyler: `map(x => ...)` içindeki kapanışın her eleman için çalıştığını bilmez ve generic bir tipin (`T`) kopyasının pahalı olup olmadığını söyleyemez.

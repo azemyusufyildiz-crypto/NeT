@@ -322,6 +322,7 @@ error[E0207]: 'counter' cannot be modified
 | `net build --release` | produces an optimized executable |
 | `net build --wasm` | produces a WebAssembly module |
 | `net check` | only checks |
+| `net analyze` | shows copies, allocations in loops and virtual calls line by line, and lists functions that never allocate (`--json` for tools) |
 | `net test [filter]` | runs `test "..."` blocks |
 | `net fmt` | formats code |
 | `net new`, `add`, `remove`, `update` | packages and dependencies (path or git) |
@@ -367,7 +368,7 @@ Measured on a phone (aarch64, Termux), with Rust compiled at `-C opt-level=2`. O
 
 ## Safety
 
-- **204 invalid programs** are tested one by one in the checker's strict mode (`NET_KATI=1`) and must all be rejected; 119 of them try to get around the ownership rules. In normal mode the compiler accepts 35 of those by making a copy, and those are run under AddressSanitizer.
+- **225 invalid programs** are tested one by one in the checker's strict mode (`NET_KATI=1`) and must all be rejected; 120 of them try to get around the ownership rules. In normal mode the compiler accepts 36 of those by making a copy, and those are run under AddressSanitizer.
 - Valid programs are also run under **AddressSanitizer**.
 - The guarantee has **not been formally proven**, and NeT has not been tested with ThreadSanitizer yet.
 
@@ -415,7 +416,7 @@ NeT is developed with [Claude Code](https://claude.com/claude-code), Anthropic's
 Please judge it by what you can check, not by who typed it:
 
 - The compiler compiles itself. The Rust version and the NeT version must produce byte-for-byte identical LLVM IR.
-- 204 invalid programs must be rejected, and valid ones also run under AddressSanitizer.
+- 225 invalid programs must be rejected, and valid ones also run under AddressSanitizer.
 - Benchmarks are in the repository and can be repeated. Results where NeT is slower than Rust are published too, for example in the [sorting report](docs/siralama.md) (Turkish).
 - Bugs we find, including memory-safety ones, are written down in the [release notes](https://github.com/azemyusufyildiz-crypto/NeT/releases) and the [safety notes](docs/guvenlik.md) (Turkish).
 
