@@ -1,0 +1,14 @@
+16
+true true
+d2 true
+silindi d2
+silindi d1
+silindi yeni
+boyutsuz kutu var
+8
+kapalı
+3 true true
+true true
+[Some(3), None, Some(1)] Some(Some(1)) 2
+silindi d3
+--- çıkış 0

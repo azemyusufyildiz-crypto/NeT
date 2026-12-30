@@ -43,7 +43,7 @@ type Gen
 
 /// Enum'un bellek gösterimi.
 type Repr
-    /// Option[&T] gibi: boş varyant = null.
+    /// Option[&T], Option[Box[T]] gibi: boş varyant = null.
     Niche(null: Int)
     /// (etiket bit sayısı, yük ofseti)
     Tagged(Int, Int)
@@ -214,12 +214,19 @@ Gen
         _ -> []
     variant_fields(self, i: Int, s: &[Ty], v: Int) -> List[Ty]
         .p.adts[i].variants[v].fields.iter().map(f => f.ty.subst(s)).collect()
+    /// Tek işaretçiden oluşan ve hiç null olmayan tip. `Box` ile `Shared` yalnızca `alloc_array` sonucuyla kurulur.
+    never_null(self, t: &Ty) -> Bool = when t
+        Ty.Ref(..) -> true
+        Ty.Adt(i, _) ->
+            a := &.p.adts[*i]
+            (a.name == "Box" or a.name == "Shared") and .p.modules[a.module].is_std
+        _ -> false
     repr(~self, i: Int, s: &[Ty]) -> Repr
         n := .p.adts[i].variants.len()
         if n == 2
             for (e, f) in [(0, 1), (1, 0)]
                 vf := .variant_fields(i, s, f)
-                if .p.adts[i].variants[e].fields.is_empty() and vf.len() == 1 and vf[0] is Ty.Ref(..)
+                if .p.adts[i].variants[e].fields.is_empty() and vf.len() == 1 and .never_null(&vf[0])
                     return Repr.Niche(e)
         bits := if n <= 256: 8 else 32
         var al = 1
@@ -308,7 +315,9 @@ Gen
                     f := .variant_fields(*a, sub, 1 - null)
                     when &f[0]
                         Ty.Ref(_, x) -> .di_pointer(x)
-                        _ -> panic("ulaşılamaz")
+                        x ->
+                            b := .di_type(x)?
+                            "!DIDerivedType(tag: DW_TAG_typedef, name: {name}, baseType: !{b})"
                 Repr.Tagged(b, off) ->
                     vs: List[(String, List[String])] = .p.adts[*a]
                         .variants
@@ -516,6 +525,11 @@ Gen
                 if not .p.adts[*i].is_enum
                     fs := .fields(t)
                     .drop_fields(~o, &fs, 0, ~n)
+                else if Repr.Niche(null) := .repr(*i, s)
+                    o += "  %t = load ptr, ptr %p\n  %z = icmp eq ptr %t, null\n  br i1 %z, label %end, label %dolu\ndolu:\n"
+                    fs := .variant_fields(*i, s, 1 - null)
+                    .drop_fields(~o, &fs, 0, ~n)
+                    o += "  br label %end\nend:\n"
                 else if Repr.Tagged(bits, off) := .repr(*i, s)
                     k := .p.adts[*i].variants.len()
                     var cases = ""
@@ -1373,8 +1387,8 @@ type FnGen
             "ptr_offset" ->
                 p := .val(&args[0])
                 i := .val(&args[1])
-                m := .def("mul i64 {i}, {size}")
-                r := .def("getelementptr i8, ptr {p}, i64 {m}")
+                // Çarpım ayrı yazılırsa LLVM `l[j]` ile `l[j + 1]`i döngü turları arasında eşleştiremez.
+                r := .def("getelementptr [{size} x i8], ptr {p}, i64 {i}")
                 .put(dest, "ptr", &r)
             "ptr_cast" | "ptr_of" ->
                 p := .val(&args[0])

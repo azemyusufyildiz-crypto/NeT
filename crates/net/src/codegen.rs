@@ -65,7 +65,7 @@ struct Gen<'a> {
 
 /// Enum'un bellek gösterimi.
 enum Repr {
-    /// Option[&T] gibi: boş varyant = null.
+    /// Option[&T], Option[Box[T]] gibi: boş varyant = null.
     Niche { null: usize },
     /// (etiket bit sayısı, yük ofseti)
     Tagged(u64, u64),
@@ -262,12 +262,20 @@ impl<'a> Gen<'a> {
     fn variant_fields(&self, i: AdtId, s: &[Ty], v: usize) -> Vec<Ty> {
         self.p.adts[i].variants[v].fields.iter().map(|f| f.ty.subst(s)).collect()
     }
+    /// Tek işaretçiden oluşan ve hiç null olmayan tip. `Box` ile `Shared` yalnızca `alloc_array` sonucuyla kurulur.
+    fn never_null(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Ref(..) => true,
+            Ty::Adt(i, _) => matches!(&*self.p.adts[*i].name, "Box" | "Shared") && self.p.modules[self.p.adts[*i].module].is_std,
+            _ => false,
+        }
+    }
     fn repr(&mut self, i: AdtId, s: &[Ty]) -> Repr {
         let n = self.p.adts[i].variants.len();
         if n == 2 {
             for (e, f) in [(0, 1), (1, 0)] {
                 let vf = self.variant_fields(i, s, f);
-                if self.p.adts[i].variants[e].fields.is_empty() && matches!(vf.as_slice(), [Ty::Ref(..)]) {
+                if self.p.adts[i].variants[e].fields.is_empty() && matches!(vf.as_slice(), [t] if self.never_null(t)) {
                     return Repr::Niche { null: e };
                 }
             }
@@ -388,7 +396,10 @@ impl<'a> Gen<'a> {
                     let f = self.variant_fields(*a, sub, 1 - null);
                     match &f[0] {
                         Ty::Ref(_, x) => self.di_pointer(x),
-                        _ => unreachable!(),
+                        x => {
+                            let b = self.di_type(x)?;
+                            format!("!DIDerivedType(tag: DW_TAG_typedef, name: {name}, baseType: !{b})")
+                        }
                     }
                 }
                 Repr::Tagged(b, off) => {
@@ -681,6 +692,11 @@ impl<'a> Gen<'a> {
                 if !self.p.adts[*i].is_enum {
                     let fs = self.fields(t);
                     fields(self, &mut o, &fs, 0, &mut n);
+                } else if let Repr::Niche { null } = self.repr(*i, s) {
+                    o += "  %t = load ptr, ptr %p\n  %z = icmp eq ptr %t, null\n  br i1 %z, label %end, label %dolu\ndolu:\n";
+                    let fs = self.variant_fields(*i, s, 1 - null);
+                    fields(self, &mut o, &fs, 0, &mut n);
+                    o += "  br label %end\nend:\n";
                 } else if let Repr::Tagged(bits, off) = self.repr(*i, s) {
                     let k = self.p.adts[*i].variants.len();
                     let mut cases = String::new();
@@ -1744,8 +1760,8 @@ impl<'g, 'a> FnGen<'g, 'a> {
             "ptr_offset" => {
                 let p = self.val(&args[0]);
                 let i = self.val(&args[1]);
-                let m = self.def(format!("mul i64 {i}, {size}"));
-                let r = self.def(format!("getelementptr i8, ptr {p}, i64 {m}"));
+                // Çarpım ayrı yazılırsa LLVM `l[j]` ile `l[j + 1]`i döngü turları arasında eşleştiremez.
+                let r = self.def(format!("getelementptr [{size} x i8], ptr {p}, i64 {i}"));
                 self.put(dest, "ptr", &r);
             }
             "ptr_cast" | "ptr_of" => {

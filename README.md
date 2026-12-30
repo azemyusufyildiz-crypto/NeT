@@ -334,24 +334,24 @@ NeT and Rust programs doing the same work, median of 11 runs with the fastest an
 
 | Workload | NeT | Rust | NeT / Rust |
 |---|---:|---:|---:|
-| map (hash table) | 255 (207–356) | 334 (212–424) | 0.76 |
-| text (building and splitting text) | 47 (43–54) | 56 (52–61) | 0.84 |
-| string (table with string keys) | 86 (81–87) | 101 (95–111) | 0.85 |
-| sieve (prime sieve) | 150 (133–304) | 171 (138–263) | 0.88 |
-| queens (backtracking with bits) | 10 (10–12) | 11 (10–12) | 0.91 |
-| nbody (floating point) | 260 (243–306) | 281 (272–393) | 0.93 |
-| bfs (grid search) | 79 (63–109) | 80 (62–114) | 0.99 |
-| hash (bit operations) | 168 (168–181) | 168 (157–181) | 1.00 |
-| mandel (fractal, floating point) | 82 (81–90) | 82 (77–95) | 1.00 |
-| collatz (integer loop) | 219 (203–229) | 217 (203–226) | 1.01 |
-| dyn (calls through a trait object) | 155 (121–193) | 146 (124–170) | 1.06 |
-| tree (many small allocations) | 522 (478–581) | 452 (417–509) | 1.15 |
-| sort (1 million numbers) | 66 (54–71) | 55 (45–70) | 1.20 |
-| matmul (matrix multiplication) | 32 (29–42) | 25 (23–36) | 1.28 |
-| fib (recursion) | 270 (163–286) | 189 (159–264) | 1.43 |
-| edit (text difference) | 31 (30–35) | 19 (18–20) | 1.63 |
+| text (building and splitting text) | 29 (25–42) | 46 (32–57) | 0.63 |
+| bfs (grid search) | 42 (38–102) | 65 (39–92) | 0.65 |
+| nbody (floating point) | 214 (177–251) | 272 (193–315) | 0.79 |
+| string (table with string keys) | 56 (51–75) | 71 (60–98) | 0.79 |
+| dyn (calls through a trait object) | 81 (74–137) | 100 (73–156) | 0.81 |
+| map (hash table) | 193 (136–300) | 219 (168–355) | 0.88 |
+| queens (backtracking with bits) | 7 (6–9) | 8 (6–10) | 0.88 |
+| mandel (fractal, floating point) | 53 (49–71) | 58 (49–79) | 0.91 |
+| hash (bit operations) | 109 (100–143) | 118 (100–143) | 0.92 |
+| tree (many small allocations) | 299 (270–493) | 317 (230–433) | 0.94 |
+| sieve (prime sieve) | 100 (84–219) | 100 (81–253) | 1.00 |
+| collatz (integer loop) | 147 (129–177) | 146 (130–197) | 1.01 |
+| fib (recursion) | 197 (107–228) | 186 (118–253) | 1.06 |
+| edit (text difference) | 15 (13–18) | 13 (12–16) | 1.15 |
+| matmul (matrix multiplication) | 27 (18–33) | 23 (14–29) | 1.17 |
+| sort (1 million numbers) | 45 (31–63) | 37 (27–55) | 1.22 |
 
-Measured on a phone (aarch64, Termux), with Rust compiled at `-C opt-level=2`. One uncounted warm-up round comes first, and the language that runs first alternates every round. The phone was not idle, so small differences mean little; look at the ratio rather than the milliseconds. `fib` is the least steady: three measurements gave 0.73, 1.10 and 1.43. The difference in the table workloads may come from the choice of hash function; Rust's default is more resistant to attacks. To repeat this measurement: `./bench/calistir.sh 11` (7 rounds if no number is given)
+Measured on a phone (aarch64, Termux), with Rust compiled at `-C opt-level=2`. One uncounted warm-up round comes first, and the language that runs first alternates every round. The phone was not idle, so small differences mean little; look at the ratio rather than the milliseconds. `fib` is the least steady: four measurements gave ratios from 0.73 to 1.43. The difference in the table workloads may come from the choice of hash function; Rust's default is more resistant to attacks. To repeat this measurement: `./bench/calistir.sh 11` (7 rounds if no number is given)
 
 ## Safety
 

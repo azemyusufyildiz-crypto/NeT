@@ -881,11 +881,17 @@ impl<'a, 'f> Gen<'_, 'a, 'f> {
             }
             "getelementptr" => {
                 let r = r.trim_start_matches("inbounds ");
-                let (t, r) = take_ty(r)?;
-                let size = match t {
-                    T::I(k) => k as i64 / 8,
-                    T::F32 => 4,
-                    _ => 8,
+                let (size, r) = match r.strip_prefix('[').and_then(|r| r.split_once(" x i8]")) {
+                    Some((n, r)) => (n.parse::<i64>().map_err(|_| "gep")?, r),
+                    None => {
+                        let (t, r) = take_ty(r)?;
+                        let size = match t {
+                            T::I(k) => k as i64 / 8,
+                            T::F32 => 4,
+                            _ => 8,
+                        };
+                        (size, r)
+                    }
                 };
                 let (p, i) = r.trim_start_matches([',', ' ']).trim_start_matches("ptr ").split_once(", i64 ").ok_or("gep")?;
                 if let Some(k) = i.parse::<i64>().ok().and_then(|k| u32::try_from(k * size).ok()).filter(|k| *k < 1 << 30) {

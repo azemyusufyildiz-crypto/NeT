@@ -1,0 +1,34 @@
+// Option[Box[T]] ve Option[Shared[T]] tek işaretçidir; "yok" null ile gösterilir.
+type Dugum(ad: String, sonraki: Box[Dugum]?)
+Dugum: Drop
+    drop(~self) = print("silindi {.ad}")
+type Bos
+type Yol = Dolu(Box[Int]) | Kapali
+
+zincir(n: Int) -> Dugum? = if n == 0: None else Some(Dugum("d{n}", zincir(n - 1).map(d => Box.new(d))))
+
+type Agac(sol, sag: Box[Agac]?)
+type Ikili(a, b: Shared[String]?)
+
+print(unsafe: size_of(ptr_of(&Agac(None, None))))
+d = zincir(3).unwrap()
+al := d.sonraki.take()
+print(d.sonraki.is_none(), al.is_some())
+if Some(x) := al: print(x.ad, x.sonraki.is_some())
+d.sonraki = Some(Box.new(Dugum("yeni", None)))
+d.sonraki = None
+when Some(Box.new(Bos()))
+    Some(_) -> print("boyutsuz kutu var")
+    None -> print("yanlış")
+for y in [Yol.Dolu(Box.new(7)), Yol.Kapali]
+    when y
+        Dolu(n) -> print(**n + 1)
+        Kapali -> print("kapalı")
+s := Shared.new("ortak")
+i := Ikili(Some(s.clone()), None)
+j := i.a.clone()
+print(s.count(), j == Some(s.clone()), i.b.is_none())
+ic: Option[Option[Box[Int]]] = Some(None)
+print(ic.is_some(), ic.unwrap().is_none())
+l = [Some(Box.new(3)), None, Some(Box.new(1))]
+print(l, l.pop(), l.len())
