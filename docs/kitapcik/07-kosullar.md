@@ -1,14 +1,13 @@
 # 7. If / Else ve when
 
 ```net
-main()
-    sicaklik := 28
-    if sicaklik > 30
-        print("çok sıcak")
-    else if sicaklik > 20
-        print("güzel")
-    else
-        print("serin")
+sicaklik = 28
+if sicaklik > 30
+    print("çok sıcak")
+else if sicaklik > 20
+    print("güzel")
+else
+    print("serin")
 ```
 ```çıktı
 güzel
@@ -19,10 +18,9 @@ Koşul mutlaka `Bool` olmalıdır, `if 1` yazılamaz.
 ## `if` bir değer üretir
 
 ```net
-main()
-    n := 7
-    tur := if n % 2 == 0: "çift" else "tek"
-    print(tur)
+n = 7
+tur = if n % 2 == 0: "çift" else "tek"
+print(tur)
 ```
 ```çıktı
 tek
@@ -42,8 +40,7 @@ acikla(n: Int) -> String = when n
     x if x < 0 -> "negatif ({x})"
     _ -> "çok"
 
-main()
-    for n in [0, 2, 50, -7, 1000]: print(acikla(*n))
+for n in [0, 2, 50, -7, 1000]: print(acikla(*n))
 ```
 ```çıktı
 sıfır
@@ -58,11 +55,10 @@ Derleyici **tüm durumların** ele alındığını denetler. Unutulan bir durum 
 ```net-hata E0301
 type Isik = Kirmizi | Sari | Yesil
 
-main()
-    i := Isik.Sari
-    when i
-        Kirmizi -> print("dur")
-        Yesil -> print("geç")
+i := Isik.Sari
+when i
+    Kirmizi -> print("dur")
+    Yesil -> print("geç")
 ```
 
 ### Birkaç alan, birkaç dal
@@ -79,10 +75,9 @@ en(s: &Sekil) -> Int = when s
     Kare(a) | Kutu(a, ..) -> *a
     Nokta -> 0
 
-main()
-    k := Sekil.Kutu(4, 5, 6)
-    print("{en(&k)} {en(&Sekil.Kare(9))}")
-    if k is Kutu(..) and not k is Nokta: print("kutu")
+k = Sekil.Kutu(4, 5, 6)
+print("{en(&k)} {en(&Sekil.Kare(9))}")
+if k is Kutu(..) and not k is Nokta: print("kutu")
 ```
 ```çıktı
 4 9
@@ -98,7 +93,7 @@ ilk_sayi(s: &String) -> Int
     Some(ilk) := s.words().into_iter().next() else return -1
     if Some(n) := ilk.to_int(): n else 0
 
-main() = print("{ilk_sayi("12 elma")} {ilk_sayi("elma")} {ilk_sayi("")}")
+print("{ilk_sayi("12 elma")} {ilk_sayi("elma")} {ilk_sayi("")}")
 ```
 ```çıktı
 12 0 -1

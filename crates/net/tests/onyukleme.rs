@@ -87,10 +87,10 @@ fn diagnostics(net: &Path, a1: &Path, home: &Path, d: &Path) {
                     std::fs::write(&f, format!("// {case}")).unwrap();
                     let f = f.to_string_lossy();
                     // Katı kipte denetleyicinin iletileri, normal kipte kopyayla çözme karşılaştırılır.
-                    for strict in [true, false] {
+                    for (strict, lang) in [(true, "tr"), (false, "en")] {
                         let go = |exe: &Path| {
                             let mut c = Command::new(exe);
-                            c.args(["check", &f]).current_dir(root()).env("NET_HOME", home).env_remove("NET_KATI");
+                            c.args(["check", &f]).current_dir(root()).env("NET_HOME", home).env("NET_LANG", lang).env_remove("NET_KATI");
                             if strict {
                                 c.env("NET_KATI", "1");
                             }

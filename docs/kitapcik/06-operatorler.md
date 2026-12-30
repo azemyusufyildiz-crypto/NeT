@@ -5,7 +5,7 @@
 `+ - * / %` bilinen anlamdadır. Tamsayı bölmesi kesirli kısmı atar.
 
 ```net
-main() = print("{7 / 2} {7 % 2} {7.0 / 2.0} {2.pow(10)}")
+print("{7 / 2} {7 % 2} {7.0 / 2.0} {2.pow(10)}")
 ```
 ```çıktı
 3 1 3.5 1024
@@ -14,10 +14,9 @@ main() = print("{7 / 2} {7 % 2} {7.0 / 2.0} {2.pow(10)}")
 **Taşma:** Normal derlemede taşan işlem programı iletiyle durdurur. `--release` derlemesinde sonuç sarar. Taşmayı kendiniz ele almak için:
 
 ```net
-main()
-    print(Int.max_value().checked_add(1))
-    b: Byte = 250
-    print(b.wrapping_add(10))
+print(Int.max_value().checked_add(1))
+b: Byte = 250
+print(b.wrapping_add(10))
 ```
 ```çıktı
 None
@@ -31,10 +30,9 @@ Sıfıra bölme her iki derlemede de programı durdurur.
 `== != < <= > >=` ile `and`, `or`, `not` kullanılır:
 
 ```net
-main()
-    yas := 20
-    print(yas >= 18 and yas < 65)
-    print(not (yas == 20) or "abc" < "abd")
+yas = 20
+print(yas >= 18 and yas < 65)
+print(not (yas == 20) or "abc" < "abd")
 ```
 ```çıktı
 true
@@ -48,7 +46,7 @@ true
 `&` ve, `|` veya, `^` özel veya, başta `^` tersi (`^x`), `<<` ve `>>` kaydırma.
 
 ```net
-main() = print("{6 & 3} {6 | 3} {6 ^ 3} {1 << 4} {^0}")
+print("{6 & 3} {6 | 3} {6 ^ 3} {1 << 4} {^0}")
 ```
 ```çıktı
 2 7 5 16 -1
@@ -85,10 +83,9 @@ type Vektor(x, y: Int): Copy, Show, Eq
 Vektor: Add
     add(self, other: &Self) -> Self = Vektor(x: .x + other.x, y: .y + other.y)
 
-main()
-    a := Vektor(x: 1, y: 2)
-    print(a + a)
-    print(a == a)
+a = Vektor(x: 1, y: 2)
+print(a + a)
+print(a == a)
 ```
 ```çıktı
 Vektor(x: 2, y: 4)

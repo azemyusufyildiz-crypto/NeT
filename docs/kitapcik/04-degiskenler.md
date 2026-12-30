@@ -1,38 +1,46 @@
 # 4. Değişkenler
 
-`x := değer` değişmez, `var x = değer` değişebilir bir değişken tanımlar.
+İlk `x = değer` değişkeni oluşturur, sonrakiler değerini değiştirir:
 
 ```net
-main()
-    sabit := 10
-    var sayac = 0
-    sayac += sabit
-    sayac = sayac * 2
-    print(sayac)
+taban = 10
+sayac = 0
+sayac += taban
+sayac = sayac * 2
+print(sayac)
 ```
 ```çıktı
 20
 ```
 
+Değişkenin tipi değişmez. `sayac = "yirmi"` derlenmez:
+
+```net-hata E0201
+sayac = 20
+sayac = "yirmi"
+```
+
+Değişken, oluşturulduğu blokta yaşar. `if` içinde oluşturduğunuzu dışarıda da kullanacaksanız önce dışarıda değer verin.
+
+## Değişmeyen değerler
+
 `:=` ile tanımlanan değer sonradan değiştirilemez:
 
 ```net-hata E0207
-main()
-    x := 1
-    x = 2
+x := 1
+x = 2
 ```
 
-Bu bir kısıtlama değil, kolaylıktır: `:=` gördüğünüzde değerin hep aynı kalacağını bilirsiniz.
+Kullanmak zorunda değilsiniz. Okuyana "bu değer hep aynı kalacak" demenin yoludur. `var x = 1` de geçerlidir ve `x = 1` ile aynı işi yapar; farkı, dışarıda aynı adlı bir değişken olsa bile yenisini oluşturmasıdır.
 
 ## Tip yazmak
 
 Tipler çoğunlukla kendiliğinden bulunur. İsterseniz açıkça yazabilirsiniz:
 
 ```net
-main()
-    oran: Float = 1
-    harfler: List[Char] = []
-    print("{oran} {harfler.len()}")
+oran: Float = 1
+harfler: List[Char] = []
+print("{oran} {harfler.len()}")
 ```
 ```çıktı
 1.0 0
@@ -43,10 +51,9 @@ main()
 Aynı adla yeni bir `:=`, eskisini gölgeler. Değeri dönüştürürken yeni ad bulmanız gerekmez:
 
 ```net
-main()
-    girdi := " 42 "
-    girdi := girdi.trim().to_int().unwrap()
-    print(girdi + 1)
+girdi := " 42 "
+girdi := girdi.trim().to_int().unwrap()
+print(girdi + 1)
 ```
 ```çıktı
 43
@@ -55,9 +62,8 @@ main()
 ## Birden çok değişken
 
 ```net
-main()
-    (en, boy) := (3, 4)
-    print(en * boy)
+(en, boy) := (3, 4)
+print(en * boy)
 ```
 ```çıktı
 12
@@ -70,7 +76,7 @@ main()
 ```net
 const KDV = 0.20
 
-main() = print(100.0 * KDV)
+print(100.0 * KDV)
 ```
 ```çıktı
 20.0

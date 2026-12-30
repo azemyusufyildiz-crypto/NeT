@@ -60,7 +60,7 @@ pub spawn[T: Owned](f: Future[T]) -> Task[T]
     unsafe
         p: *Fn() -> Bool = ptr_cast(malloc(16))
         ptr_write(p, step)
-        if y_task_push(p) == 0: panic("task.spawn yalnızca async kod içinden çağrılabilir")
+        if y_task_push(p) == 0: panic("\u{1}task.spawn yalnızca async kod içinden çağrılabilir")
         y_wake_hint(0)
     Task(slot:)
 [T: Owned] Task[T]
@@ -80,7 +80,7 @@ Fd: Drop
 pub async blocking[T: Send, F: FnOnce() -> T + Send](f: F) -> T
     var (a, b) = (0, 0)
     if (unsafe: y_pipe(ptr_of(&a), ptr_of(&b))) < 0
-        panic("iş parçacığı başlatılamadı: {last_os_error()}")
+        panic("\u{1}iş parçacığı başlatılamadı: {last_os_error()}")
     (done, end) := (Fd(fd: a), Fd(fd: b))
     h := thread.spawn(move () =>
         r := f()

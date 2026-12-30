@@ -9,10 +9,9 @@ NeT'te istisna (exception) yoktur. Olabilecek her durum tipte görünür.
 ```net
 bul(l: &List[String], ad: &String) -> Int? = l.index_of(ad)
 
-main()
-    l := ["a", "b"]
-    when bul(l, "b"): Some(i) -> print("sıra {i}"), None -> print("yok")
-    print(bul(l, "z").unwrap_or(-1))
+l = ["a", "b"]
+when bul(l, "b"): Some(i) -> print("sıra {i}"), None -> print("yok")
+print(bul(l, "z").unwrap_or(-1))
 ```
 ```çıktı
 sıra 1
@@ -21,16 +20,15 @@ sıra 1
 
 ## `T!`: işlem başarısız olabilir
 
-`Int!`, `Result[Int, Error]` demektir: ya `Ok(değer)` ya `Err(hata)`.
+`Int!`, `Result[Int, Error]` demektir: ya `Ok(değer)` ya `Err(hata)`. Başarılı değeri olduğu gibi döndürürsünüz, `Ok(...)` kendiliğinden eklenir. Aynısı `Int?` dönen fonksiyonda `Some(...)` için geçerlidir. Açıkça yazmak da serbesttir.
 
 ```net
 bol(a, b: Int) -> Int!
     if b == 0: return fail("sıfıra bölünemez")
-    Ok(a / b)
+    a / b
 
-main()
-    print(bol(10, 2))
-    print(bol(1, 0))
+print(bol(10, 2))
+print(bol(1, 0))
 ```
 ```çıktı
 Ok(5)
@@ -45,21 +43,19 @@ Err(sıfıra bölünemez)
 oku(s: &String) -> Int! = s.trim().to_int().ok_or("sayı değil: '{s}'")
 
 topla(metin: &String) -> Int!
-    var t = 0
+    t = 0
     for p in metin.split("+"): t += oku(p)?
-    Ok(t)
+    t
 
-main() -> ()!
-    print(topla("1 + 2 + 3")?)
-    if Err(e) := topla("1 + x"): print("hata: {e}")
-    Ok(())
+print(topla("1 + 2 + 3")?)
+if Err(e) := topla("1 + x"): print("hata: {e}")
 ```
 ```çıktı
 6
 hata: sayı değil: ' x'
 ```
 
-`main` de `()!` döndürebilir. O zaman hata ekrana yazılır ve program 1 koduyla biter.
+`?`, fonksiyon dışındaki kodda ve `main` içinde de kullanılabilir. Hata olursa ekrana yazılır ve program 1 koduyla biter.
 
 Yararlı metotlar: `ok_or(ileti)`, `unwrap_or(varsayılan)`, `map`, `map_err`, `context(açıklama)`.
 
@@ -76,13 +72,11 @@ GirisHatasi: Show
 dogrula(ad, sifre: &String) -> Result[(), GirisHatasi]
     if ad.is_empty(): return Err(GirisHatasi.BosAd)
     if sifre.char_count() < 8: return Err(GirisHatasi.KisaSifre(8))
-    Ok(())
 
 kaydol() -> ()!
     dogrula("ali", "123")?  // Show uygulayan hata, Error'a kendiliğinden çevrilir
-    Ok(())
 
-main() = print(kaydol())
+print(kaydol())
 ```
 ```çıktı
 Err(şifre en az 8 karakter olmalı)

@@ -278,3 +278,38 @@ main()
     when 1
         1 => print(1)
         _ -> ()
+//# main varken üst düzey kod E0102
+print(1)
+main() = print(2)
+//# üst düzey değişken fonksiyondan görünmez E0101
+x = 5
+f() = print(x)
+f()
+//# ilk atama tipi sabitler E0201
+x = 5
+x = "a"
+print(x)
+//# iç bloktaki ilk atama dışarıda görünmez E0101
+if 1 < 2: z = 1
+print(z)
+//# sıralı alan sayısı E0214
+type P(a, b: Int)
+print(P(1).a)
+//# sıralı alan tipi E0201
+type P(a: Int, b: String)
+print(P(1, 2).a)
+//# karışık sözlük E0002
+print([1: 2, 3])
+//# sözlük değer tipi E0201
+m = ["a": 1]
+m["b"] = "c"
+//# kendiliğinden Some yanlış tipi sarmaz E0201
+f() -> Int? = "a"
+print(f())
+//# Result kendiliğinden iki kat sarılmaz E0201
+f() -> Int! = 1
+g() -> Int? = f()
+print(g())
+//# Option Ok ile karışmaz E0201
+f(l: List[Int]) -> Int! = l.first()
+print(f([1]))

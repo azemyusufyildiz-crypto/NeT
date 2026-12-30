@@ -262,10 +262,10 @@ Lower
             EK.Binary(op, a, b) if *op is BinOp.And | BinOp.Or ->
                 c := .cond(a)
                 (more, done, end) := (.block(s), .block(s), .block(s))
-                ve := *op == BinOp.And
-                .set_term(if ve: Term.If(c, more, done) else Term.If(c, done, more), s)
+                hepsi := *op == BinOp.And
+                .set_term(if hepsi: Term.If(c, more, done) else Term.If(c, done, more), s)
                 .cur = done
-                .assign(d.clone(), Rvalue.Use(Operand.Bool(not ve)), s)
+                .assign(d.clone(), Rvalue.Use(Operand.Bool(not hepsi)), s)
                 .goto(end, s)
                 .cur = more
                 .scoped_into(d, b)

@@ -15,11 +15,10 @@ type Hesap: Show
     yatir(~self, miktar: Int) = .bakiye += miktar
     ozet(self) -> String = "{.sahip}: {.bakiye} TL"
 
-main()
-    var h = Hesap.yeni("Deniz")
-    h.yatir(150)
-    print(h.ozet())
-    print(h)
+h = Hesap.yeni("Deniz")
+h.yatir(150)
+print(h.ozet())
+print(h)
 ```
 ```çıktı
 Deniz: 150 TL
@@ -28,6 +27,7 @@ Hesap(sahip: "Deniz", bakiye: 150)
 
 - `self` okur, `~self` değiştirir, `move self` tüketir.
 - Metot içinde `.bakiye`, `self.bakiye` demektir.
+- `Hesap("Deniz", 0)` da yazılabilir: alanlar tanımdaki sırayla ve eksiksiz verilir.
 - `sahip:` tek başına yazılırsa `sahip: sahip` demektir.
 - Metodu olmayan küçük tipler tek satıra sığar: `type Nokta(x, y: Int)`.
 - `Hesap(sahip: "Ece", ..eski)` kalan alanları `eski`den alır.
@@ -60,8 +60,7 @@ type Sekil
         Dikdortgen(en, boy) -> en * boy
         Nokta -> 0
 
-main()
-    for s in [Sekil.Daire(1.0), Sekil.Dikdortgen(2.0, 3.0), Sekil.Nokta]: print(s.alan())
+for s in [Sekil.Daire(1.0), Sekil.Dikdortgen(2.0, 3.0), Sekil.Nokta]: print(s.alan())
 ```
 ```çıktı
 3.14
@@ -80,9 +79,8 @@ type Agac = Yaprak | Dugum(Box[Agac], Int, Box[Agac])
 
 toplam(a: &Agac) -> Int = when a: Yaprak -> 0, Dugum(sol, n, sag) -> toplam(sol) + n + toplam(sag)
 
-main()
-    yap := n => Box.new(Agac.Dugum(Box.new(Agac.Yaprak), n, Box.new(Agac.Yaprak)))
-    print(toplam(&Agac.Dugum(yap(1), 5, yap(3))))
+dal = n => Box.new(Agac.Dugum(Box.new(Agac.Yaprak), n, Box.new(Agac.Yaprak)))
+print(toplam(&Agac.Dugum(dal(1), 5, dal(3))))
 ```
 ```çıktı
 9
@@ -102,10 +100,9 @@ Inek: Hayvan
     ses(self) -> String = "möö"
     tanit(self) -> String = "{.ad}: {.ses()}"
 
-main()
-    // dyn: farklı tipler aynı listede
-    ciftlik: List[dyn Hayvan] = [Kedi(), Inek(ad: "Sarıkız")]
-    for h in ciftlik: print(h.tanit())
+// dyn: farklı tipler aynı listede
+ciftlik: List[dyn Hayvan] = [Kedi(), Inek(ad: "Sarıkız")]
+for h in ciftlik: print(h.tanit())
 ```
 ```çıktı
 bu hayvan miyav der

@@ -17,7 +17,7 @@ extern y_tcp_try_accept(fd: Int) -> Int
 extern y_tcp_shutdown_write(fd: Int) -> Int
 
 check(n: Int) -> Int! = if n < 0: Err(last_os_error()) else Ok(n)
-check_port(p: Int) -> Int! = if p < 0 or p > 65535: fail("geçersiz port: {p}") else Ok(p)
+check_port(p: Int) -> Int! = if p < 0 or p > 65535: fail(local_text("geçersiz port: {p}")) else Ok(p)
 
 /// Açık TCP bağlantısı; kapsamdan çıkınca kapanır.
 pub type Connection(fd: Int, pending: List[Byte], scanned: Int)
@@ -59,7 +59,7 @@ pub type Connection(fd: Int, pending: List[Byte], scanned: Int)
             line.truncate(k)
             if line.last() == Some(&13): line.pop()
             return Ok(Some(String.from_bytes(line)?))
-        if line.len() > 1048576: return fail("satır çok uzun")
+        if line.len() > 1048576: return fail(local_text("satır çok uzun"))
         if end: return Ok(if line.is_empty(): None else Some(String.from_bytes(line)?))
         .scanned = line.len()
         .pending = line
@@ -172,20 +172,20 @@ async async_accept(l: AsyncListener) -> AsyncConnection!
 pub type Response(pub status: Int, pub headers: Map[String, String], pub body: String)
 type Request(name: String, port: Int, text: String)
 request(url: &String) -> Request!
-    if url.starts_with("https://"): return fail("HTTPS desteklenmiyor")
-    Some((_, rest)) := url.split_once("http://") else return fail("geçersiz adres: {url}")
+    if url.starts_with("https://"): return fail(local_text("HTTPS desteklenmiyor"))
+    Some((_, rest)) := url.split_once("http://") else return fail(local_text("geçersiz adres: {url}"))
     (host, path) := when rest.split_once("/"): Some((h, p)) -> (h, "/" + p), None -> (rest, "/")
     (name, port) := when host.split_once(":")
         Some((n, p)) -> (n, p.to_int().ok_or("geçersiz port: {p}")?)
         None -> (host.clone(), 80)
-    if path.words().len() != 1 or host.words().len() != 1: return fail("adres boşluk içeremez")
+    if path.words().len() != 1 or host.words().len() != 1: return fail(local_text("adres boşluk içeremez"))
     text := "GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: net\r\nConnection: close\r\n\r\n"
     Ok(Request(name:, port:, text:))
 response(raw: &String) -> Response!
-    (head, body) := when raw.split_once("\r\n\r\n"): Some(x) -> x, None -> return fail("geçersiz HTTP yanıtı")
+    (head, body) := when raw.split_once("\r\n\r\n"): Some(x) -> x, None -> return fail(local_text("geçersiz HTTP yanıtı"))
     lines := head.lines()
     parts := lines[0].split(" ")
-    if parts.len() < 2: return fail("geçersiz HTTP yanıtı")
+    if parts.len() < 2: return fail(local_text("geçersiz HTTP yanıtı"))
     status := parts[1].to_int().ok_or("geçersiz HTTP durum kodu")?
     var headers = Map.new()
     for line in lines[1..lines.len()]

@@ -28,6 +28,20 @@ pub extern "C" fn sonuc_boyu() -> usize {
     SONUC.with(|s| s.borrow().len())
 }
 
+/// İletilerin dili: 1 İngilizce, 0 Türkçe.
+#[no_mangle]
+pub extern "C" fn dil(en: i32) {
+    net::dil::set_english(en != 0);
+}
+/// Çalışan programın iletisini çevirir.
+///
+/// # Safety
+/// `al` ile aynı.
+#[no_mangle]
+pub unsafe extern "C" fn cevir(p: *mut u8, n: usize) {
+    ver(net::dil::rt(&al(p, n), true).into_bytes());
+}
+
 /// Sonuç: 4 bayt tanılama uzunluğu, tanılama metni, wasm modülü. Başarılıysa 1.
 ///
 /// # Safety
@@ -44,7 +58,7 @@ pub unsafe extern "C" fn derle(p: *mut u8, n: usize) -> i32 {
         Ok(w) => (1, w),
         Err(e) => {
             if !e.is_empty() {
-                d += &format!("hata: {e}\n");
+                d += &format!("{}: {}\n", net::dil::tr("hata"), net::dil::tr(&e));
             }
             (0, vec![])
         }

@@ -3,7 +3,7 @@
 `merhaba.nt` adlı bir dosya oluşturun:
 
 ```net
-main() = print("Merhaba, Dünya!")
+print("Merhaba, Dünya!")
 ```
 ```çıktı
 Merhaba, Dünya!
@@ -15,23 +15,37 @@ Merhaba, Dünya!
 net run merhaba.nt
 ```
 
-- `main()` programın başladığı yerdir.
-- `print` değeri ve bir satır sonunu yazar. Satır sonu istemiyorsanız `write` kullanın.
+- Fonksiyon dışına yazılan kod yukarıdan aşağı çalışır.
+- `print` değeri ve bir satır sonunu yazar. `print("a", 5)` değerlerin arasına boşluk koyar. Satır sonu istemiyorsanız `write` kullanın.
 - Deyimler satır sonunda biter, noktalı virgül gerekmez. Bir satıra iki deyim yazacaksanız araya `;` koyun.
 
 ## Metin içine değer gömmek
 
 ```net
-main()
-    ad := "Ayşe"
-    yas := 30
-    print("{ad} {yas} yaşında, seneye {yas + 1} olacak")
+ad = "Ayşe"
+yas = 30
+print("{ad} {yas} yaşında, seneye {yas + 1} olacak")
 ```
 ```çıktı
 Ayşe 30 yaşında, seneye 31 olacak
 ```
 
 Metinde gerçek bir süslü parantez gerekiyorsa `\{` yazın.
+
+## `main`
+
+Program büyüyünce kodu `main` adlı fonksiyona alabilirsiniz. Program oradan başlar:
+
+```net
+main()
+    ad = "Ayşe"
+    print("Merhaba,", ad)
+```
+```çıktı
+Merhaba, Ayşe
+```
+
+İkisi birlikte kullanılmaz: `main` varsa fonksiyon dışında kod olamaz. Fonksiyon dışındaki kod yalnızca ana dosyada olabilir ve oradaki değişkenler `main`in yerel değişkenleridir, fonksiyonların içinden görünmez. Fonksiyonlara değer parametreyle verilir.
 
 ## Yorumlar
 
@@ -65,5 +79,5 @@ hata[E0207]: 'sayac' değiştirilemez
      |     ^^^^^ 
    2 |     sayac := 0
      |     ----- burada değişmez olarak tanımlandı
-  = yardım: değiştirilebilir yapmak için `var sayac` yazın
+  = yardım: değiştirilebilir yapmak için `:=` yerine `=` kullanın ya da `var sayac` yazın
 ```

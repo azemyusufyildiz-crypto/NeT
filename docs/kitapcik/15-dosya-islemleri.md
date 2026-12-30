@@ -5,24 +5,22 @@
 ```net
 use std.fs
 
-main() -> ()!
-    klasor := "gecici_ornek"
-    fs.create_dir(klasor)?
-    yol := fs.join(klasor, "notlar.txt")
+klasor = "gecici_ornek"
+fs.create_dir(klasor)?
+yol = fs.join(klasor, "notlar.txt")
 
-    fs.write(yol, "birinci satır\n")?
-    fs.append(yol, "ikinci satır\n")?
+fs.write(yol, "birinci satır\n")?
+fs.append(yol, "ikinci satır\n")?
 
-    for (i, satir) in fs.read_lines(yol)?.iter().enumerate(): print("{i + 1}: {satir}")
+for (i, satir) in fs.read_lines(yol)?.iter().enumerate(): print("{i + 1}: {satir}")
 
-    print(fs.list_dir(klasor)?)
-    print("{fs.size(yol)?} bayt, uzantı {fs.extension(yol)}")
+print(fs.list_dir(klasor)?)
+print("{fs.size(yol)?} bayt, uzantı {fs.extension(yol)}")
 
-    fs.remove(yol)?
-    fs.remove_dir(klasor)?
-    print(fs.exists(klasor))
-    print(fs.read("yok.txt"))
-    Ok(())
+fs.remove(yol)?
+fs.remove_dir(klasor)?
+print(fs.exists(klasor))
+print(fs.read("yok.txt"))
 ```
 ```çıktı
 1: birinci satır
@@ -51,15 +49,13 @@ while Some(satir) := read_line(): print(satir.to_upper())
 use std.json
 use std.json.ToJson
 
-main() -> ()!
-    j := json.parse(`{"ad": "Ece", "notlar": [90, 85.5]}`)?
-    print(j.get("ad").and_then(x => x.as_text()))
-    if Some(l) := j.get("notlar").and_then(x => x.as_array())
-        for n in l: print(n)
-    yeni := json.object([("tamam", true.to_json()), ("sayılar", [1, 2].to_json())])
-    print(yeni)
-    print(json.parse("[1, 2"))
-    Ok(())
+j = json.parse(`{"ad": "Ece", "notlar": [90, 85.5]}`)?
+print(j.get("ad").and_then(x => x.as_text()))
+if Some(l) := j.get("notlar").and_then(x => x.as_array())
+    for n in l: print(n)
+yeni = json.object([("tamam", true.to_json()), ("sayılar", [1, 2].to_json())])
+print(yeni)
+print(json.parse("[1, 2"))
 ```
 ```çıktı
 Some("Ece")

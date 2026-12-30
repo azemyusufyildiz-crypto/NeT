@@ -40,10 +40,9 @@ pub type Hesap(pub sahip: String, bakiye: Int)  // bakiye dışarıdan görünme
 use std.(math, time)
 use std.time.DateTime
 
-main()
-    print(math.gcd(12, 18))
-    print(DateTime.date(2024, 2, 29).unwrap().weekday_name())
-    print(time.is_leap_year(2100))
+print(math.gcd(12, 18))
+print(DateTime.date(2024, 2, 29).unwrap().weekday_name())
+print(time.is_leap_year(2100))
 ```
 ```çıktı
 6

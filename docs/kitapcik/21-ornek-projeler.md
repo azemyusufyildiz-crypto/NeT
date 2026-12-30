@@ -20,21 +20,21 @@ Amaç: bir metindeki en sık kelimeleri bulmak. Önce işi yapan fonksiyonu yaza
 
 ```net
 say(metin: &String) -> Map[String, Int]
-    var m = Map.new()
+    m = Map.new()
     for k in metin.to_lower().words()
         // Kelime yoksa 0 ekler, sonra değerine 1 ekleriz.
         *m.get_or_insert(k.clone(), () => 0) += 1
     m
 
 en_siklar(m: &Map[String, Int], n: Int) -> List[(String, Int)]
-    var l = m.iter().map(((k, v)) => (k.clone(), *v)).collect()
+    l = m.iter().map(((k, v)) => (k.clone(), *v)).collect()
     // Önce sayıya göre azalan, eşitse alfabetik.
     l.sort_by((a, b) => if a.1 != b.1: b.1 - a.1 else a.0.cmp(&b.0))
     l.truncate(n)
     l
 
 main()
-    metin := "bir berber bir berbere gel beraber bir berber dükkanı açalım demiş"
+    metin = "bir berber bir berbere gel beraber bir berber dükkanı açalım demiş"
     for (kelime, sayi) in en_siklar(&say(metin), 3): print("{kelime:<10} {sayi}")
 
 test "boş metin": assert(say("").is_empty())

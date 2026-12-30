@@ -132,6 +132,8 @@ Loader
             for it in .p.modules[m].items.clone()
                 when it
                     Item.Fn(f) ->
+                        if f.script and .p.modules[0..m].iter().any(x => not x.is_std)
+                            .p.err(Diag.error("E0105", f.span, "fonksiyon dışında kod yalnızca ana dosyada olabilir").help("kodu bir fonksiyonun içine alın"))
                         id := .p.push_fn(m, f.clone(), Container.None)
                         .define(m, &f.name, Def.Fn(id), f.is_pub)
                     Item.Test(t) ->

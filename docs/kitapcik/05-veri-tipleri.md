@@ -19,12 +19,11 @@
 Tipler sessizce dönüşmez, `as` yazmanız gerekir:
 
 ```net
-main()
-    adet := 7
-    print(adet as Float / 2.0)
-    print(3.99 as Int)
-    print('A' as Int)
-    print(Char.from(231))
+adet = 7
+print(adet as Float / 2.0)
+print(3.99 as Int)
+print('A' as Int)
+print(Char.from(231))
 ```
 ```çıktı
 3.5
@@ -38,14 +37,13 @@ Some('ç')
 ## Metinler
 
 ```net
-main()
-    s := "çay ve kahve"
-    print(s.len())  // bayt sayısı
-    print(s.char_count())  // karakter sayısı
-    print(s.to_upper())
-    print(s.split(" "))
-    print(s.contains("kahve"))
-    print(s.slice(0, 4))
+s = "çay ve kahve"
+print(s.len())  // bayt sayısı
+print(s.char_count())  // karakter sayısı
+print(s.to_upper())
+print(s.split(" "))
+print(s.contains("kahve"))
+print(s.slice(0, 4))
 ```
 ```çıktı
 13
@@ -65,9 +63,8 @@ Ham metin için ters tırnak kullanılır. İçinde `\` ve `{` özel anlam taş�
 `{değer:biçim}` yazımında `<` sola, `>` sağa, `^` ortaya hizalar; `.2` ondalık basamak sayısıdır:
 
 ```net
-main()
-    print("[{42:>6}] [{"sol":<6}] [{"orta":^8}]")
-    print("{3.14159:.2} {7:0>3}")
+print("[{42:>6}] [{"sol":<6}] [{"orta":^8}]")
+print("{3.14159:.2} {7:0>3}")
 ```
 ```çıktı
 [    42] [sol   ] [  orta  ]
@@ -81,13 +78,12 @@ main()
 ```net
 uzunluk(s: &String) -> Int = s.len()
 
-main()
-    satir := "ad = Ayşe ; yaş = 30"
-    for parca in satir.split_views(";"): print("[{parca.trim_view()}]")
-    print(satir[0..2])
-    print(uzunluk(satir[5..10]))  // &String beklenen yere verilebilir
-    ad := satir[5..10].to_string()  // sahipli kopya
-    print(ad)
+satir = "ad = Ayşe ; yaş = 30"
+for parca in satir.split_views(";"): print("[{parca.trim_view()}]")
+print(satir[0..2])
+print(uzunluk(satir[5..10]))  // &String beklenen yere verilebilir
+ad = satir[5..10].to_string()  // sahipli kopya
+print(ad)
 ```
 ```çıktı
 [ad = Ayşe]
@@ -104,9 +100,8 @@ Aralık bayt cinsindendir, karakterin ortasına denk gelirse program panikler. G
 Farklı tipteki birkaç değeri bir arada tutar:
 
 ```net
-main()
-    kisi := ("Ali", 25)
-    print("{kisi.0} {kisi.1}")
+kisi = ("Ali", 25)
+print("{kisi.0} {kisi.1}")
 ```
 ```çıktı
 Ali 25
@@ -117,15 +112,14 @@ Ali 25
 `List[T]` büyüyebilir ve heap'te durur. `[T; N]` sabit boyutludur ve stack'te durur.
 
 ```net
-main()
-    var liste = [3, 1, 2]
-    liste.push(4)
-    liste.sort()
-    print("{liste} ilk={liste[0]} son={liste.last()}")
+liste = [3, 1, 2]
+liste.push(4)
+liste.sort()
+print("{liste} ilk={liste[0]} son={liste.last()}")
 
-    var dizi = [0; 4]
-    dizi[2] = 9
-    print(dizi[2] + dizi.len())
+dizi = [0; 4]
+dizi[2] = 9
+print(dizi[2] + dizi.len())
 ```
 ```çıktı
 [1, 2, 3, 4] ilk=1 son=Some(4)
@@ -137,19 +131,19 @@ Sınır dışı indeks her zaman yakalanır ve program açıklayıcı bir iletiy
 ## Haritalar ve kümeler
 
 ```net
-main()
-    var stok = Map.new()
-    stok.insert("elma", 5)
-    stok.insert("armut", 2)
-    stok["elma"] += 1
-    print(stok)
-    print(stok.get("kiraz"))
+stok = ["elma": 5]
+stok["armut"] = 2
+stok["elma"] += 1
+print(stok)
+print(stok.get("kiraz"))
 
-    kume := [1, 2, 2, 3].into_iter().to_set()
-    print(kume.len())
+kume = [1, 2, 2, 3].into_iter().to_set()
+print(kume.len())
 ```
 ```çıktı
 {"elma": 6, "armut": 2}
 None
 3
 ```
+
+`stok["armut"] = 2` anahtar yoksa ekler, varsa değiştirir. Olmayan anahtarı `stok["kiraz"]` ile okumak programı durdurur, emin değilseniz `get` kullanın. Boş sözlük `[:]` ile yazılır.

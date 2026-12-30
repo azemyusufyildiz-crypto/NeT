@@ -37,6 +37,7 @@ extern y_write(fd: Int, p: *Byte, n: Int)
 extern y_flush()
 extern y_read_line(out: *String) -> Int
 extern y_last_error(out: *String)
+extern y_local(p: *Byte, n: Int, out: *String)
 extern y_float_show(f: Float, prec: Int, out: *String)
 extern y_float_parse(p: *Byte, n: Int, out: *Float) -> Int
 extern y_char_upper(c: Char) -> Char
@@ -51,9 +52,9 @@ unsafe alloc_array[T](n: Int) -> *T
     sample: *T = null()
     size := size_of(sample)
     if size == 0 or n == 0: return ptr_cast(unsafe_dangling())
-    if mul_overflows(size, n): panic("ayrılmak istenen bellek çok büyük")
+    if mul_overflows(size, n): panic("\u{1}ayrılmak istenen bellek çok büyük")
     p := malloc(size * n)
-    if addr(p) == 0: panic("bellek yetersiz")
+    if addr(p) == 0: panic("\u{1}bellek yetersiz")
     ptr_cast(p)
 unsafe free_array[T](p: *T, n: Int) = if n > 0 and size_of(p) > 0: free(ptr_cast(p))
 /// Sıfır boyutlu ya da boş diziler için null olmayan, hiç okunmayan adres.
@@ -123,10 +124,10 @@ pub panic(message: &String) -> Never
     loop: ()
 /// Henüz yazılmamış kod için yer tutucu.
 @track
-pub todo() -> Never = panic("henüz yazılmadı (todo)")
+pub todo() -> Never = panic("\u{1}henüz yazılmadı (todo)")
 
 @track
-pub assert(condition: Bool) = if not condition: panic("doğrulama başarısız")
+pub assert(condition: Bool) = if not condition: panic("\u{1}doğrulama başarısız")
 @track
 pub assert_eq[T: Eq + Show](left, right: &T)
     if not left.eq(right)
@@ -134,7 +135,7 @@ pub assert_eq[T: Eq + Show](left, right: &T)
         left.debug(~a)
         var b = ""
         right.debug(~b)
-        panic("eşit değil\n    sol: {a}\n    sağ: {b}")
+        panic("\u{1}eşit değil\n    sol: {a}\n    sağ: {b}")
 
 /// Değeri ve satır sonunu standart çıktıya yazar.
 pub print[T: Show](value: &T)
@@ -218,10 +219,16 @@ pub last_os_error() -> Error
     var s = ""
     unsafe: y_last_error(ptr_of(&s))
     Error(message: s)
+/// Kütüphane iletisini kullanıcının diline çevirir (NET_LANG ya da sistem dili).
+pub local_text(m: String) -> String
+    var s = ""
+    unsafe: y_local(m.ptr, m.len, ptr_of(&s))
+    s
 pub main_result(r: Result[(), Error]) -> Int = when r
     Ok(_) -> 0
     Err(e) ->
-        eprint("hata: {e}")
+        h := local_text("hata")
+        eprint("{h}: {e}")
         1
 
 int_show(n: Int, out: ~String)
@@ -265,7 +272,7 @@ pub type Option[T]: Copy, Clone, Eq, Ord, Hash = None | Some(T)
     pub is_none(self) -> Bool = not .is_some()
     /// İçteki değeri verir; None ise panikler.
     @track
-    pub unwrap(move self) -> T = when self: Some(x) -> x, None -> panic("None üzerinde unwrap çağrıldı")
+    pub unwrap(move self) -> T = when self: Some(x) -> x, None -> panic("\u{1}None üzerinde unwrap çağrıldı")
     @track
     pub expect(move self, message: &String) -> T = when self: Some(x) -> x, None -> panic(message)
     pub unwrap_or(move self, other: T) -> T = when self: Some(x) -> x, None -> other
@@ -318,7 +325,7 @@ pub type Result[T, E]: Copy, Clone, Eq = Ok(T) | Err(E)
 [T, E: Show] Result[T, E]
     /// İçteki değeri verir; hata ise iletisiyle panikler.
     @track
-    pub unwrap(move self) -> T = when self: Ok(x) -> x, Err(e) -> panic("hata üzerinde unwrap çağrıldı: {e}")
+    pub unwrap(move self) -> T = when self: Ok(x) -> x, Err(e) -> panic("\u{1}hata üzerinde unwrap çağrıldı: {e}")
     @track
     pub expect(move self, message: &String) -> T = when self: Ok(x) -> x, Err(e) -> panic("{message}: {e}")
     /// Hatanın önüne açıklama ekler.
@@ -535,7 +542,7 @@ String
         l
     /// Baytlardan metin; geçerli UTF-8 değilse hata.
     pub from_bytes(b: &List[Byte]) -> String!
-        if (unsafe: y_utf8_valid(b.ptr, b.len)) == 0: return fail("geçersiz UTF-8")
+        if (unsafe: y_utf8_valid(b.ptr, b.len)) == 0: return fail(local_text("geçersiz UTF-8"))
         var s = ""
         unsafe: s.push_raw(b.ptr, b.len)
         Ok(s)
@@ -550,7 +557,7 @@ String
     @track
     check_range(self, start, end: Int)
         if start > end or not .is_boundary(start) or not .is_boundary(end)
-            panic("geçersiz metin aralığı {start}..{end} (uzunluk {.len})")
+            panic("\u{1}geçersiz metin aralığı {start}..{end} (uzunluk {.len})")
     part(self, start, end: Int) -> StringView
         StringView(ptr: unsafe
             ptr_offset(.ptr, start), len: end - start, cap: -1, life: None)
@@ -794,7 +801,7 @@ unsafe [T: Send] List[T]: Send
         unsafe: ~*ptr_offset(.ptr, key)
 // Ayrı ve soğuk tutulur: ileti hazırlığı sıcak yolu (ve takma ad analizini) kirletmesin.
 @track @cold
-index_fail(key, len: Int) -> Never = panic("indeks sınır dışında: {key} (uzunluk {len})")
+index_fail(key, len: Int) -> Never = panic("\u{1}indeks sınır dışında: {key} (uzunluk {len})")
 pub list_with_capacity[T](n: Int) -> List[T] = List.with_capacity(n)
 pub list_push[T](l: ~List[T], x: T) = l.push(x)
 
@@ -832,7 +839,7 @@ pub list_push[T](l: ~List[T], x: T) = l.push(x)
     pub last(self) -> Option[&T] = .get(.len - 1)
     @track
     pub insert(~self, i: Int, value: T)
-        if i < 0 or i > .len: panic("ekleme konumu sınır dışında: {i} (uzunluk {.len})")
+        if i < 0 or i > .len: panic("\u{1}ekleme konumu sınır dışında: {i} (uzunluk {.len})")
         .reserve(1)
         unsafe
             p := ptr_offset(.ptr, i)
@@ -841,7 +848,7 @@ pub list_push[T](l: ~List[T], x: T) = l.push(x)
         .len += 1
     @track
     pub remove(~self, i: Int) -> T
-        if i < 0 or i >= .len: panic("silme konumu sınır dışında: {i} (uzunluk {.len})")
+        if i < 0 or i >= .len: panic("\u{1}silme konumu sınır dışında: {i} (uzunluk {.len})")
         unsafe
             p := ptr_offset(.ptr, i)
             x := ptr_read(p)
@@ -851,13 +858,13 @@ pub list_push[T](l: ~List[T], x: T) = l.push(x)
     /// Son elemanı araya koyarak O(1) siler; sıra bozulur.
     @track
     pub swap_remove(~self, i: Int) -> T
-        if i < 0 or i >= .len: panic("silme konumu sınır dışında: {i} (uzunluk {.len})")
+        if i < 0 or i >= .len: panic("\u{1}silme konumu sınır dışında: {i} (uzunluk {.len})")
         .swap(i, .len - 1)
         .pop().unwrap()
     @track
     pub swap(~self, i, j: Int)
         if i < 0 or i >= .len or j < 0 or j >= .len
-            panic("takas konumu sınır dışında: {i}, {j} (uzunluk {.len})")
+            panic("\u{1}takas konumu sınır dışında: {i}, {j} (uzunluk {.len})")
         unsafe
             (p, q) := (ptr_offset(.ptr, i), ptr_offset(.ptr, j))
             t := ptr_read(p)
@@ -915,7 +922,7 @@ pub list_push[T](l: ~List[T], x: T) = l.push(x)
     @track
     pub slice(self, start, end: Int) -> List[T]
         if start < 0 or start > end or end > .len
-            panic("geçersiz liste aralığı {start}..{end} (uzunluk {.len})")
+            panic("\u{1}geçersiz liste aralığı {start}..{end} (uzunluk {.len})")
         var l = List.with_capacity(end - start)
         for i in start..end: l.push(self[i].clone())
         l
@@ -967,7 +974,7 @@ pub type SliceMut[T](first: ~T, len: Int)
 
 @track @cold
 slice_fail(start, end, len: Int) -> Never
-    panic("geçersiz dilim aralığı {start}..{end} (uzunluk {len})")
+    panic("\u{1}geçersiz dilim aralığı {start}..{end} (uzunluk {len})")
 
 // Derleyicinin kullandığı kurucular: `first`, ardışık `n` elemanın ilkidir.
 pub unsafe slice_new[T](first: &T, n: Int) -> &[T] = Slice(first:, len: n)
@@ -1026,12 +1033,12 @@ pub slice_at_mut[T](s: ~[T], i: Int) -> ~T from s
     /// Art arda n'lik parçalar; sonuncusu kısa olabilir.
     @track
     pub chunks(move self, n: Int) -> SliceChunks[T]
-        if n <= 0: panic("parça boyu pozitif olmalı: {n}")
+        if n <= 0: panic("\u{1}parça boyu pozitif olmalı: {n}")
         SliceChunks(rest: self, n:)
     /// Birer kayan n'lik pencereler.
     @track
     pub windows(move self, n: Int) -> SliceWindows[T]
-        if n <= 0: panic("pencere boyu pozitif olmalı: {n}")
+        if n <= 0: panic("\u{1}pencere boyu pozitif olmalı: {n}")
         SliceWindows(rest: self, n:)
 [T: Clone] & [T]
     /// Elemanları kopyalayarak sahipli liste kurar.
@@ -1081,7 +1088,7 @@ pub slice_at_mut[T](s: ~[T], i: Int) -> ~T from s
     @track
     pub swap(move self, i, j: Int)
         if i < 0 or i >= .len or j < 0 or j >= .len
-            panic("takas konumu sınır dışında: {i}, {j} (uzunluk {.len})")
+            panic("\u{1}takas konumu sınır dışında: {i}, {j} (uzunluk {.len})")
         base: *T = ptr_of(.first)
         unsafe
             (p, q) := (ptr_offset(base, i), ptr_offset(base, j))
@@ -1444,10 +1451,10 @@ pub type Map[K, V]
     default() -> Self = Map.new()
 [K: Hash + Eq, V] Map[K, V]: Index[&K, V]
     @track
-    index(self, key: &K) -> &V from self = when .get(key): Some(v) -> v, None -> panic("anahtar haritada yok")
+    index(self, key: &K) -> &V from self = when .get(key): Some(v) -> v, None -> panic("\u{1}anahtar haritada yok")
 [K: Hash + Eq, V] Map[K, V]: IndexMut[&K, V]
     @track
-    index_mut(~self, key: &K) -> ~V from self = when .get_mut(key): Some(v) -> v, None -> panic("anahtar haritada yok")
+    index_mut(~self, key: &K) -> ~V from self = when .get_mut(key): Some(v) -> v, None -> panic("\u{1}anahtar haritada yok")
 [K, V] Map[K, V]
     /// Tohum rastgeledir: dışarıdan gelen anahtarlarla bilerek çakışma üretmek zorlaşır.
     pub new() -> Map[K, V] = Map(entries: List.new(), table: List.new(), used: 0, seed: map_seed())
@@ -1484,7 +1491,7 @@ map_seed() -> U64 = (unsafe: y_entropy()) as U64
                 i = i + 1 & size - 1
     rebuild(~self)
         n := .entries.len
-        if n >= 2147483647: panic("harita çok büyük")
+        if n >= 2147483647: panic("\u{1}harita çok büyük")
         var size = 8
         while size < (n + 1) * 2: size *= 2
         .table = List.filled(-1, size)

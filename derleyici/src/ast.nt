@@ -199,6 +199,8 @@ pub type FnDecl: Clone
     pub ret: TypeExpr?
     pub from: Option[List[Ident]]
     pub body: Block?
+    /// Fonksiyon dışına yazılmış deyimlerden oluşan `main`.
+    pub script: Bool
     pub doc: String
     pub span: Span
 

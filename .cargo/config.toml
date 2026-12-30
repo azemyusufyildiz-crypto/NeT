@@ -1,0 +1,3 @@
+# Testler iletilerin Türkçesini karşılaştırır; ortamda NET_LANG varsa o geçerlidir.
+[env]
+NET_LANG = "tr"

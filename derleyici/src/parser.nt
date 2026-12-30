@@ -24,6 +24,22 @@ pub type Parser
     no_else: Bool
     comments: List[(Int, Int, String)]
     depth: Int
+    /// Fonksiyon dışındaki deyimler; sonuncusu hatasız mı; `?` ve `await` geçiyor mu.
+    top: List[Stmt]
+    top_ok: Bool
+    top_try: Bool
+    top_await: Bool
+
+/// Tokenlarda (metin içi ifadeler dahil) `s` geçiyor mu?
+mentions(ts: &[Token], s: &String) -> Bool = ts.iter().any(t => when &t.t
+    T.Sym(x) -> x == s
+    T.Str(ps) -> ps.iter().any(p => (when p: StrPart.Expr(e, _) -> mentions(e, s), _ -> false))
+    _ -> false)
+
+/// `()!`
+unit_result(span: Span) -> TypeExpr
+    e := TypeExpr(kind: TyK.Path(["Error"], []), span:)
+    TypeExpr(kind: TyK.Path(["Result"], [TypeExpr(kind: TyK.Tuple([]), span:), e]), span:)
 
 pub parse_file(lexed: &Lexed) -> (List[Item], List[Diag])
     var p = Parser.new(lexed.tokens.clone())
@@ -43,6 +59,7 @@ pub parse_file(lexed: &Lexed) -> (List[Item], List[Diag])
             p.expected("satır sonu")
             p.i += 1
             p.sync()
+    p.script(~items)
     (items, p.errors)
 
 /// İçinde ifade olmayan metin sabiti.
@@ -55,14 +72,16 @@ upper(n: &String) -> Bool = n.first_char().is_some_and(c => c.is_upper())
 
 Parser
     pub new(toks: List[Token]) -> Parser
-        Parser(toks:, i: 0, errors: [], head: false, paren: 0, indent: 0, no_else: false, comments: [], depth: 0)
+        Parser(toks:, i: 0, errors: [], head: false, paren: 0, indent: 0, no_else: false, comments: [], depth: 0, top: [], top_ok: false, top_try: false, top_await: false)
     tok(self) -> &Token = .at(0)
     at(self, n: Int) -> &Token = &.toks[(.i + n).min(.toks.len() - 1)]
     at_eof(self) -> Bool = .tok().t == T.Eof
     is(self, s: &String) -> Bool = .is_at(0, s)
     is_at(self, n: Int, s: &String) -> Bool = (when .at(n).t: T.Sym(x) if x == s -> true, _ -> false)
     ident_at(self, n: Int) -> Bool = .at(n).t is T.Ident(_)
-    is_word(self, w: &String) -> Bool = (when &.tok().t: T.Ident(x) if x == w -> true, _ -> false)
+    is_word(self, w: &String) -> Bool
+        T.Ident(x) := &.tok().t else return false
+        x == w
     eat(~self, s: &String) -> Bool
         r := .is(s)
         if r: .i += 1
@@ -172,10 +191,97 @@ Parser
         prev_end := if .i == 0: 0 else .toks[.i - 1].span.hi
         .comments.iter().filter(c => c.0 >= prev_end and c.1 <= lo).map(c => c.2.clone()).collect().join("\n")
 
+    /// Alt satırda girintili bir blok mu başlıyor?
+    opens_at(self, n: Int) -> Bool
+        t := .at(n)
+        t.nl and t.t != T.Eof and t.col > .indent and not .is_at(n, ".")
+
+    /// Sıradaki satır tanım değil de çalıştırılacak bir deyim mi?
+    is_top_stmt(self) -> Bool
+        var last = when &.tok().t
+            T.Sym(s) ->
+                return when s
+                    "pub" | "use" | "trait" | "const" | "macro" | "test" | "extern" | "async" | "@" | "&" | "~" | "*" | "dyn" | ")" | "]" | "\}" | "\{" | "," -> false
+                    "unsafe" -> .is_at(1, ":") or .opens_at(1)
+                    // `[T] Kutu[T]: Tr` ile `[1, 2].iter()`
+                    "[" -> when .close_at(0)
+                        None -> true
+                        Some(c) ->
+                            n := .at(c + 1)
+                            tip := when &n.t
+                                T.Ident(x) -> upper(x)
+                                T.Sym("&" | "~" | "*" | "(" | "[" | "dyn") -> true
+                                _ -> false
+                            n.nl or not tip
+                    "(" -> when .close_at(0)
+                        None -> true
+                        Some(c) -> not .is_at(c + 1, ":") and not .opens_at(c + 1)
+                    _ -> true
+            T.Ident(x) ->
+                if x == "type": return not .ident_at(1)
+                x.clone()
+            _ -> return true
+        var k = 1
+        while .is_at(k, ".") and not .at(k).nl
+            T.Ident(n) := &.at(k + 1).t else break
+            last = n.clone()
+            k += 2
+        var after = k
+        if .is_at(k, "[") and not .at(k).nl
+            Some(c) := .close_at(k) else return true
+            after = c + 1
+        if k == 1 and not upper(&last)
+            if not .is_at(after, "(") or .at(after).nl: return true
+            // `f(a: T)` ve `f(..) =` tanımdır; `f(x)` çağrıdır.
+            Some(c) := .close_at(after) else return false
+            var d = 0
+            var typed = false
+            for n in after..c
+                when &.at(n).t
+                    T.Sym("(" | "[") -> d += 1
+                    T.Sym(")" | "]") -> d -= 1
+                    _ -> ()
+                if d == 1 and .is_at(n, ":") and .ident_at(n - 1): typed = true
+            nl := .at(c + 1).nl
+            from := not nl and (when &.at(c + 1).t: T.Ident(x) -> x == "from", _ -> false)
+            return not (typed or from or .opens_at(c + 1) or (not nl and (.is_at(c + 1, "->") or .is_at(c + 1, "="))))
+        not (.is_at(after, ":") or .opens_at(after) or (upper(&last) and (.at(after).nl or .at(after).t == T.Eof)))
+
+    /// Fonksiyon dışındaki deyimleri `main` yapar.
+    script(~self, out: ~List[Item])
+        stmts := replace(~.top, [])
+        if stmts.is_empty(): return
+        span := when &stmts[0]
+            Stmt.Let(_, _, _, _, _, span) -> *span
+            Stmt.Expr(e) -> e.span
+        if out.iter().any(x => (when x: Item.Fn(f) -> f.name.name == "main", _ -> false))
+            .errors.push(Diag.error("E0102", span, "`main` varken fonksiyon dışında kod olamaz").help("kodu `main` içine taşıyın ya da `main`i kaldırın"))
+            return
+        ret := if .top_try: Some(unit_result(span)) else None
+        body := .finish_block(stmts, .top_ok, span)
+        out.push(Item.Fn(Shared.new(FnDecl(
+            name: Ident(name: "main", span:), is_pub: false, attrs: [], is_async: .top_await, is_unsafe: false, ext: None, generics: [],
+            self_kind: None, self_mutable: false, params: [], ret:, from: None, body: Some(body), script: true, doc: "", span:
+        ))))
+
     item(~self, out: ~List[Item]) -> Result[(), ()]
+        if .is_top_stmt()
+            i := .i
+            .top_ok = false
+            s := .stmt()?
+            .top.push(s)
+            .top_ok = true
+            if mentions(.toks[i..self.i], "?"): .top_try = true
+            if mentions(.toks[i..self.i], "await"): .top_await = true
+            return Ok(())
         doc := .doc_before(.span().lo)
         if .is("@") or .is_fn_start()
-            out.push(Item.Fn(Shared.new(.fn_decl(doc)?)))
+            i := .i
+            var f = .fn_decl(doc)?
+            // `main` içinde `?` kullanılabilsin diye dönüş tipi `()!` sayılır.
+            if f.name.name == "main" and f.ret.is_none() and mentions(.toks[i..self.i], "?")
+                f.ret = Some(unit_result(f.name.span))
+            out.push(Item.Fn(Shared.new(f)))
             return Ok(())
         start := .span()
         if .is_impl_start()
@@ -220,7 +326,7 @@ Parser
             id := Ident(name: "test {name}", span: nspan)
             decl := Shared.new(FnDecl(
                 name: id, is_pub: false, attrs: [], is_async: false, is_unsafe: false, ext: None, generics: [],
-                self_kind: None, self_mutable: false, params: [], ret: None, from: None, body: Some(body), doc: "",
+                self_kind: None, self_mutable: false, params: [], ret: None, from: None, body: Some(body), script: false, doc: "",
                 span: nspan
             ))
             Item.Test(Shared.new(TestDecl(name:, decl:)))
@@ -511,7 +617,7 @@ Parser
             return Err(())
         Ok(FnDecl(
             span: name.span, name:, is_pub:, attrs:, is_async:, is_unsafe:, ext:, generics:, self_kind:, self_mutable:,
-            params:, ret:, from:, body:, doc:
+            params:, ret:, from:, body:, script: false, doc:
         ))
 
     // ---------------------------------------------------------------- tipler
@@ -680,6 +786,8 @@ Parser
             .expect(if mutable or ty.is_some(): "=" else ":=")?
             init := .expr()?
             els := if .cont() and .eat("else"): Some(.body_expr("")?) else None
+            // `x: Int = 5`, `x = 5` gibi sonradan değişebilir.
+            mutable := mutable or ty.is_some()
             return Ok(Stmt.Let(pat, mutable, ty, init, els, lo.to(.prev())))
         Ok(Stmt.Expr(.expr()?))
 
@@ -884,6 +992,20 @@ Parser
             not .at(n).nl and
             (.is_at(n + 1, ")") or .is_at(n + 1, "..") or (.ident_at(n + 1) and .is_at(n + 2, ":")))
 
+    /// `["a": 1]` == `var m = Map.new(); m.insert("a", 1); m`
+    map_lit(self, lo: Span, pairs: List[(Expr, Expr)]) -> Expr
+        name := (n: &String) => .mk(lo, ExprK.String(n.clone()))
+        call := (f: Expr, n: &String, a: List[Expr]) =>
+            f := .mk(lo, ExprK.Field(Box.new(f), Ident(name: n.clone(), span: lo)))
+            .mk(lo, ExprK.Call(Box.new(f), a))
+        init := call(name("Map"), "new", [])
+        if pairs.is_empty(): return init
+        // `#` kaynakta isim olamaz; kullanıcının adlarıyla çakışmaz.
+        pat := Pat(kind: PatK.Bind("#m", false), span: lo)
+        var stmts = [Stmt.Let(pat, true, None, init, None, lo)]
+        for (k, v) in pairs: stmts.push(Stmt.Expr(call(name("#m"), "insert", [k, v])))
+        .mk(lo, ExprK.Block(Block(stmts:, tail: Some(Box.new(name("#m"))), span: lo.to(.prev()))))
+
     struct_lit(~self, t: TypeExpr) -> Result[Expr, ()]
         lo := t.span
         var base = None
@@ -1018,8 +1140,14 @@ Parser
                 "[" ->
                     .i += 1
                     var rep = None
+                    var pairs: List[(Expr, Expr)] = []
+                    empty_map := .is(":") and .is_at(1, "]")
+                    .i += empty_map as Int
                     var v = .list("]", p =>
                         e := p.expr()?
+                        if p.eat(":")
+                            pairs.push((e.clone(), p.expr()?))
+                            return Ok(e)
                         if p.eat(";")
                             if T.Int(n) := p.tok().t
                                 rep = Some(n.to_int())
@@ -1028,6 +1156,11 @@ Parser
                                 p.expected("dizi uzunluğu (tamsayı)")
                                 return Err(())
                         Ok(e))?
+                    if empty_map or not pairs.is_empty()
+                        if pairs.len() != v.len()
+                            .errors.push(Diag.error("E0002", lo.to(.prev()), "sözlükte her öğe `anahtar: değer` olmalı"))
+                            return Err(())
+                        return Ok(.map_lit(lo, pairs))
                     when rep
                         Some(n) if v.len() == 1 -> ExprK.Repeat(Box.new(v.pop().unwrap()), n)
                         _ -> ExprK.List(v)

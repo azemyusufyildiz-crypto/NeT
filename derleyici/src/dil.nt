@@ -1,0 +1,68 @@
+// İletilerin dili; Rust derleyicisindeki `dil.rs` ile aynıdır. Sözlük: `std/en.txt`.
+use std.os
+use std.fs
+
+english() -> Bool
+    for k in ["NET_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
+        if Some(v) := os.env(k)
+            if not v.is_empty(): return not v.starts_with("tr")
+    true
+
+/// (sabit parçalar, İngilizce karşılık)
+type Entry(pieces: List[String], en: String)
+
+load() -> List[Entry]
+    ev := os.env("NET_HOME").unwrap_or(".")
+    var text = ""
+    for h in [ev, ".", ".."]
+        if Ok(t) := fs.read("{h}/std/en.txt")
+            text = t
+            break
+    var v: List[Entry] = []
+    for l in text.lines()
+        if Some((a, b)) := l.split_once(" ⇒ ")
+            v.push(Entry(pieces: a.replace("\\n", "\n").split("\{\}"), en: b.replace("\\n", "\n")))
+    // En çok sabit metin içeren önce gelir.
+    v.sort_by_key(e => -e.pieces.iter().map(p => p.len()).sum())
+    v
+
+fit(p: &List[String], s: &String) -> List[String]?
+    if not s.starts_with(&p[0]): return None
+    var rest = s.slice(p[0].len(), s.len())
+    if p.len() == 1: return if rest.is_empty(): Some([]) else None
+    var args: List[String] = []
+    for x in p[1..p.len() - 1]
+        i := rest.find(x)?
+        args.push(rest.slice(0, i))
+        rest = rest.slice(i + x.len(), rest.len())
+    son := &p[p.len() - 1]
+    if not rest.ends_with(son): return None
+    args.push(rest.slice(0, rest.len() - son.len()))
+    Some(args)
+
+translate(c: &List[Entry], s: &String) -> String
+    for e in c
+        Some(ham) := fit(&e.pieces, s) else continue
+        args: List[String] = ham.iter().map(a => translate(c, a)).collect()
+        var o = ""
+        var rest = e.en.clone()
+        var k = 0
+        while Some(i) := rest.find("\{")
+            o.push(&rest.slice(0, i))
+            d := rest.byte_at(i + 1).map_or(0, b => b as Int)
+            var n = 0
+            var len = 1
+            if d == 125
+                k += 1
+                n = k
+                len = 2
+            else if d >= 49 and d <= 57 and rest.byte_at(i + 2) == Some(125)
+                n = d - 48
+                len = 3
+            if n > 0 and n <= args.len(): o.push(&args[n - 1]) else o.push("\{")
+            rest = rest.slice(i + len, rest.len())
+        return o + rest
+    s.replace("kapanış (", "closure (")
+
+/// Derleyici iletisi, seçili dilde.
+pub tr(s: &String) -> String = if english(): translate(&load(), s) else s.clone()

@@ -63,6 +63,8 @@ NeT sürümünün komutları `check`, `ir` ve `build`dir. Paket bağımlılıkla
 
 **Çakışan ödünç anlık kopyaya çevrilir.** `check_or_snapshot` gövdeyi denetler; paylaşımlı bir ödünç çakışıyorsa `own::snapshot`, ödünç alınan yerin kopyasını fonksiyon boyunca yaşayan bir `Option` yereline koyar ve gövde **baştan denetlenir**. `tests/fail/odunc.nt` denetleyiciyi `NET_KATI=1` ile sınar; `tests/anlik.rs` aynı programları normal kipte derleyip AddressSanitizer ile çalıştırır.
 
+**İletiler iki dilde.** İletiler kodda Türkçedir, yazdırılırken `std/en.txt` sözlüğündeki kalıplarla çevrilir (`dil.rs`). Yeni ileti eklerken sözlüğe satırını da ekleyin; `english_messages` testi eksik kalanı bulur. Çalışma zamanında yalnızca kütüphanenin kendi iletileri (başında `\x01` olanlar) çevrilir, programın yazdığı metne dokunulmaz.
+
 **Kütüphane gövdeleri tembeldir.** Standart kütüphane fonksiyonları, kod üretici ilk istediğinde indirgenir ve denetlenir. `NET_STD=1` hepsini denetler.
 
 **Eş fonksiyonlar birleşir.** Release derlemesinde gövdeleri eşdeğer olan fonksiyonlardan biri kalır (`merge_same`).

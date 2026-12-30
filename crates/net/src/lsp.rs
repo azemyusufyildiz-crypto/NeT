@@ -216,7 +216,7 @@ impl Server {
                     ("range", range(text, c.0)),
                     ("severity", n(4)),
                     ("source", s("net")),
-                    ("message", s(c.1)),
+                    ("message", s(crate::dil::tr(&c.1))),
                 ])
             })
             .collect();
@@ -225,9 +225,9 @@ impl Server {
             .iter()
             .filter(|d| pr.sm.files[d.span.file as usize].path == name)
             .map(|d| {
-                let mut m = d.msg.clone();
+                let mut m = crate::dil::tr(&d.msg);
                 if let Some(h) = &d.help {
-                    m += &format!("\nyardım: {h}");
+                    m += &format!("\n{}: {}", crate::dil::tr("yardım"), crate::dil::tr(h));
                 }
                 let rel = d
                     .labels

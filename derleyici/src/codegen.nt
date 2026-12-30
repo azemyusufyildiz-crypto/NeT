@@ -637,7 +637,7 @@ type FnGen
         user := not p.sm.files[b.span.file].path.starts_with("<std>")
         ts: List[Int?] =
             if user
-                [ret] .into_iter().chain(params.iter()).map(t => .g.di_type(t)).collect()
+                [ret].into_iter().chain(params.iter()).map(t => .g.di_type(t)).collect()
             else
                 [None]
         dn := .dname.clone()
@@ -953,7 +953,7 @@ type FnGen
             StmtK.Bounds(l, n) ->
                 i := .def("load i64, ptr %l{l}")
                 c := .def("icmp uge i64 {i}, {n}")
-                .panic_if(&c, &"dizi indeksi sınır dışında (uzunluk {n})", sp)
+                .panic_if(&c, &"\u{1}dizi indeksi sınır dışında (uzunluk {n})", sp)
             StmtK.Call(f, substs, args, dest) ->
                 sub: List[Ty] = substs.iter().map(t => t.subst(&.s)).collect()
                 .call(*f, sub, args, dest, sp)
@@ -1044,7 +1044,7 @@ type FnGen
                         if not .g.release
                             Ty.Int(k) := &t else panic("ulaşılamaz")
                             c := .def("icmp eq {st} {v}, {k.range().0}")
-                            .panic_if(&c, "tamsayı taşması: işaret değiştirme", sp)
+                            .panic_if(&c, "\u{1}tamsayı taşması: işaret değiştirme", sp)
                         .def("sub {st} 0, {v}")
                     (UnOp.Not, _) -> .def("xor i8 {v}, 1")
                     (UnOp.BitNot, _) -> .def("xor {st} {v}, -1")
@@ -1225,16 +1225,16 @@ type FnGen
                     .g.decls.insert("declare \{{st}, i1\} @{f}({st}, {st})")
                     p := .def("call \{{st}, i1\} @{f}({st} {x}, {st} {y})")
                     c := .def("extractvalue \{{st}, i1\} {p}, 1")
-                    .panic_if(&c, &"tamsayı taşması: '{op.text()}' işlemi {.g.p.show(t)} sınırını aştı", sp)
+                    .panic_if(&c, &"\u{1}tamsayı taşması: '{op.text()}' işlemi {.g.p.show(t)} sınırını aştı", sp)
                     .def("extractvalue \{{st}, i1\} {p}, 0")
             Div | Rem ->
                 z := .def("icmp eq {st} {y}, 0")
-                .panic_if(&z, "sıfıra bölme", sp)
+                .panic_if(&z, "\u{1}sıfıra bölme", sp)
                 if signed
                     a := .def("icmp eq {st} {x}, {min}")
                     b := .def("icmp eq {st} {y}, -1")
                     c := .def("and i1 {a}, {b}")
-                    .panic_if(&c, "tamsayı taşması: bölme", sp)
+                    .panic_if(&c, "\u{1}tamsayı taşması: bölme", sp)
                 i := when (op, signed)
                     (Div, true) -> "sdiv"
                     (Div, false) -> "udiv"
@@ -1249,7 +1249,7 @@ type FnGen
                 if not .g.release
                     s2 := .g.scalar(&bt).unwrap()
                     c := .def("icmp uge {s2} {y}, {bits}")
-                    .panic_if(&c, "kaydırma miktarı tipin bit sayısını aşıyor", sp)
+                    .panic_if(&c, "\u{1}kaydırma miktarı tipin bit sayısını aşıyor", sp)
                 y = .cast(&y, &bt, t)
                 m := .def("and {st} {y}, {bits - 1}")
                 i := when (op, signed)

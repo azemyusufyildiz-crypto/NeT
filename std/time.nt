@@ -26,9 +26,9 @@ pub type DateTime: Copy, Clone, Eq, Ord, Hash
     /// Geçersiz tarihte hata döner.
     pub new(year, month, day, hour, minute, second: Int) -> DateTime!
         if month < 1 or month > 12 or day < 1 or day > days_in_month(year, month)
-            return fail("geçersiz tarih: {year}-{month}-{day}")
+            return fail(local_text("geçersiz tarih: {year}-{month}-{day}"))
         if hour < 0 or hour > 23 or minute < 0 or minute > 59 or second < 0 or second > 59
-            return fail("geçersiz saat: {hour}:{minute}:{second}")
+            return fail(local_text("geçersiz saat: {hour}:{minute}:{second}"))
         Ok(DateTime(year:, month:, day:, hour:, minute:, second:))
     pub date(year, month, day: Int) -> DateTime! = DateTime.new(year, month, day, 0, 0, 0)
     /// Unix saniyesinden.
@@ -69,7 +69,7 @@ pub type DateTime: Copy, Clone, Eq, Ord, Hash
         num := (x: &String) => x.to_int().ok_or("geçersiz tarih metni: {s}")
         d := d.split("-")
         t := t.split(":")
-        if d.len() != 3 or t.len() != 3: return fail("geçersiz tarih metni: {s}")
+        if d.len() != 3 or t.len() != 3: return fail(local_text("geçersiz tarih metni: {s}"))
         DateTime.new(num(&d[0])?, num(&d[1])?, num(&d[2])?, num(&t[0])?, num(&t[1])?, num(&t[2])?)
 DateTime: Show
     show(self, out: ~String)

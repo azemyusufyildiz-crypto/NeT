@@ -1,3 +1,2 @@
-main()
-    name := "Dünya"
-    print("Merhaba, {name}!")
+name = "Dünya"
+print("Merhaba, {name}!")

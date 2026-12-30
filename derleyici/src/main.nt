@@ -1,5 +1,6 @@
 // NeT ile yazılmış NeT derleyicisi.
 use diag.Level
+use dil.tr
 use driver
 use resolve.Package
 use std.os
@@ -13,7 +14,7 @@ klasor(yol: &String) -> String
 report(p: &Program)
     for d in &p.diags: eprint(p.sm.render(d, false))
     n := p.diags.iter().filter(d => d.level == Level.Error).count()
-    if n > 0: eprint("{n} hata bulundu")
+    if n > 0: eprint(tr(&"{n} hata bulundu"))
 
 calistir() -> ()!
     a := os.args()
@@ -39,7 +40,7 @@ calistir() -> ()!
     if yer[0] == "build"
         if out.is_empty(): out = "build/a.out"
         driver.build(&p, &m, &driver.Options(release:, out: out.clone()))?
-        eprint("üretildi: {out}")
+        eprint(tr(&"üretildi: {out}"))
     Ok(())
 
 main() -> ()! = calistir()

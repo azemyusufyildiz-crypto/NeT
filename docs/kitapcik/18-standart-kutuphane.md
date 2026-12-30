@@ -20,14 +20,12 @@
 use std.time
 use std.time.DateTime
 
-main() -> ()!
-    d := DateTime.parse("2024-02-28 23:30:00")?
-    sonra := d.add_seconds(3600)
-    print("{sonra} {sonra.weekday_name()}")
-    print(DateTime.date(2024, 12, 31)?.days_since(&DateTime.date(2024, 1, 1)?))
-    t := time.Timer.start()
-    print(t.elapsed_ms() < 1000.0)
-    Ok(())
+d = DateTime.parse("2024-02-28 23:30:00")?
+sonra = d.add_seconds(3600)
+print("{sonra} {sonra.weekday_name()}")
+print(DateTime.date(2024, 12, 31)?.days_since(&DateTime.date(2024, 1, 1)?))
+t = time.Timer.start()
+print(t.elapsed_ms() < 1000.0)
 ```
 ```çıktı
 2024-02-29 00:30:00 Perşembe
@@ -42,14 +40,13 @@ true
 ```net
 use std.(math, random)
 
-main()
-    print("{math.sqrt(2.0):.4} {math.sine(math.PI / 2.0)} {math.factorial(5)}")
-    var r = random.Random.seeded(1)  // aynı tohum, aynı dizi
-    zar := r.int(1, 7)
-    print(zar >= 1 and zar <= 6)
-    var l = (0..5).collect()
-    r.shuffle(~l)
-    print(l.len())
+print("{math.sqrt(2.0):.4} {math.sine(math.PI / 2.0)} {math.factorial(5)}")
+r = random.Random.seeded(1)  // aynı tohum, aynı dizi
+zar = r.int(1, 7)
+print(zar >= 1 and zar <= 6)
+l = (0..5).collect()
+r.shuffle(~l)
+print(l.len())
 ```
 ```çıktı
 1.4142 1.0 Some(120)
@@ -64,12 +61,10 @@ true
 ```net
 use std.os
 
-main() -> ()!
-    r := os.run("echo", ["merhaba", "dünya"])?
-    print("{r.code} {r.stdout.trim()}")
-    print(os.env("OLMAYAN_DEGISKEN"))
-    print(os.args().len())
-    Ok(())
+r = os.run("echo", ["merhaba", "dünya"])?
+print("{r.code} {r.stdout.trim()}")
+print(os.env("OLMAYAN_DEGISKEN"))
+print(os.args().len())
 ```
 ```çıktı
 0 merhaba dünya
@@ -84,18 +79,16 @@ None
 ```net
 use std.(net, thread)
 
-main() -> ()!
-    dinleyici := net.Listener.bind("127.0.0.1", 0)?  // 0: boş port seç
-    port := dinleyici.port()?
-    sunucu := thread.spawn(move () =>
-        var c = dinleyici.accept().unwrap()
-        ad := c.read_line().unwrap().unwrap_or("?")
-        c.write("selam {ad}\n").unwrap())
-    var c = net.Connection.open("127.0.0.1", port)?
-    c.write("Ada\n")?
-    print(c.read_line()?)
-    sunucu.join()
-    Ok(())
+dinleyici = net.Listener.bind("127.0.0.1", 0)?  // 0: boş port seç
+port = dinleyici.port()?
+sunucu = thread.spawn(move () =>
+    c = dinleyici.accept().unwrap()
+    ad = c.read_line().unwrap().unwrap_or("?")
+    c.write("selam {ad}\n").unwrap())
+var c = net.Connection.open("127.0.0.1", port)?
+c.write("Ada\n")?
+print(c.read_line()?)
+sunucu.join()
 ```
 ```çıktı
 Some("selam Ada")

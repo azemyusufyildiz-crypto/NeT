@@ -122,7 +122,7 @@ Parser
                 col = 1
             else
                 col += 1
-        fail("JSON hatası ({line}:{col}): {what}")
+        fail(local_text("JSON hatası ({line}:{col}): {what}"))
     peek(self) -> Int = when .text.byte_at(.pos): Some(b) -> b as Int, None -> -1
     space(~self)
         while .peek() == 32 or (.peek() >= 9 and .peek() <= 13): .pos += 1

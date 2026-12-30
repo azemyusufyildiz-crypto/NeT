@@ -213,6 +213,8 @@ pub struct FnDecl {
     pub ret: Option<TypeExpr>,
     pub from: Option<Vec<Ident>>,
     pub body: Option<Block>,
+    /// Fonksiyon dışına yazılmış deyimlerden oluşan `main`.
+    pub script: bool,
     pub doc: String,
     pub span: Span,
 }

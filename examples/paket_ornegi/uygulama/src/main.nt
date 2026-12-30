@@ -3,6 +3,6 @@ use geometri
 use rapor
 
 main()
-    a := Nokta(x: 0, y: 0)
-    b := geometri.kaydir(a, 3.0, 4.0)
+    a = Nokta(x: 0, y: 0)
+    b = geometri.kaydir(a, 3.0, 4.0)
     rapor.yaz("uzaklık", uzaklik(a, b))

@@ -29,7 +29,7 @@ pub spawn[T: Send, F: FnOnce() -> T + Send](f: F) -> Thread[T]
         p: *Fn() = ptr_cast(malloc(16))
         ptr_write(p, run)
         handle := y_thread_spawn(p)
-        if addr(handle) == 0: panic("iş parçacığı başlatılamadı: {last_os_error()}")
+        if addr(handle) == 0: panic("\u{1}iş parçacığı başlatılamadı: {last_os_error()}")
         Thread(handle:, slot:)
 [T] Thread[T]
     /// Bitmesini bekler ve sonucu döndürür.
@@ -167,7 +167,7 @@ Scope
             p: *Fn() = ptr_cast(malloc(16))
             ptr_write(p, run)
             h := y_thread_spawn(p)
-            if addr(h) == 0: panic("iş parçacığı başlatılamadı: {last_os_error()}")
+            if addr(h) == 0: panic("\u{1}iş parçacığı başlatılamadı: {last_os_error()}")
             .handles.lock().push(h)
         ScopedThread(slot:)
 unsafe free_box[T](p: *T) = if size_of(p) > 0: free(ptr_cast(p))
@@ -347,7 +347,7 @@ par_merge[T: SendRef, F: Fn(&T, &T) -> Int + Copy + SendRef](s: ~[T], jobs: Int,
     // Sol yarı tampona alınır, iki yarı yerine birleştirilir.
     unsafe
         buf: *T = ptr_cast(malloc((size_of(base) * mid).max(1)))
-        if addr(buf) == 0: panic("bellek yetersiz")
+        if addr(buf) == 0: panic("\u{1}bellek yetersiz")
         ptr_copy(buf, base, mid)
         var (i, j, k) = (0, mid, 0)
         while i < mid

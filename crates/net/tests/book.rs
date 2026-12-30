@@ -14,6 +14,7 @@ fn collect(root: &std::path::Path) -> Vec<Case> {
     let mut v = vec![];
     let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("docs/kitapcik")).unwrap().map(|e| e.unwrap().path()).collect();
     files.push(root.join("README.md"));
+    files.push(root.join("README.tr.md"));
     files.sort();
     for f in files {
         let Ok(t) = std::fs::read_to_string(&f) else { continue };
@@ -31,11 +32,11 @@ fn collect(root: &std::path::Path) -> Vec<Case> {
                 src.push('\n');
             }
             let at = format!("{}:{}", f.file_name().unwrap().to_string_lossy(), i + 1);
-            if let Some(code) = tag.strip_prefix("net-hata ") {
+            if let Some(code) = tag.strip_prefix("net-hata ").or(tag.strip_prefix("net-error ")) {
                 v.push(Case { at, src, want: Err(code.into()) });
             } else if tag == "net" {
                 v.push(Case { at, src, want: Ok(None) });
-            } else if tag == "çıktı" {
+            } else if tag == "çıktı" || tag == "output" {
                 v.last_mut().unwrap().want = Ok(Some(src));
             }
         }
@@ -48,7 +49,7 @@ fn run(c: &Case, i: usize, root: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir_all(&d).unwrap();
     let mut src = c.src.clone();
     if !src.contains("main()") {
-        src += "\nmain() = ()\n";
+        src += "\n()\n";
     }
     std::fs::write(d.join("ornek.nt"), src).unwrap();
     let cmd = if matches!(c.want, Ok(Some(_))) { "run" } else { "check" };

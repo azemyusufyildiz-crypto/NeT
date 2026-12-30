@@ -100,7 +100,7 @@ pub fn format(src: &str) -> Result<String, String> {
             }
             Item::Tok(t) => {
                 let is_prefix = new_line || prev.is_none_or(|p| !value(p));
-                if !new_line && (last_comment || is_op || lead == Some(usize::MAX) || space(prev.unwrap(), prefix, &t.t, is_prefix)) {
+                if !new_line && (last_comment || is_op || lead == Some(usize::MAX) && t.t != T::Sym(".") || space(prev.unwrap(), prefix, &t.t, is_prefix)) {
                     out.push(' ');
                 }
                 if lead == Some(usize::MAX) {

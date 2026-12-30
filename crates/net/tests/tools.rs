@@ -157,6 +157,46 @@ fn fmt_shows_mutation_and_loops_warn() {
     assert_eq!(net(&d, &["fmt", "--check", "a.nt"]).0, 0);
 }
 
+/// `NET_LANG=en` ile derleyici, yardım ve çalışan program İngilizce konuşur; sözlükte eksik ileti kalmaz.
+#[test]
+fn english_messages() {
+    let d = dir("ingilizce");
+    let run = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_net")).args(args).current_dir(&d).env("NET_LANG", "en").output().unwrap();
+        format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    };
+    let has = |args: &[&str], want: &str| {
+        let o = run(args);
+        assert!(o.contains(want), "{want}\n{o}");
+    };
+    has(&["help"], "Usage: net <command>");
+    std::fs::write(d.join("a.nt"), "main()\n    l := [1]\n    print(l[5])\n").unwrap();
+    has(&["run", "a.nt"], "panic: index out of bounds: 5 (length 1)");
+    std::fs::write(d.join("a.nt"), "main() = panic(\"bulunamadı\")\n").unwrap();
+    has(&["run", "a.nt"], "panic: bulunamadı");
+    // Bütün hatalı programların iletilerinde Türkçe harf yalnızca kaynak satırında olabilir.
+    let mut bad = vec![];
+    for f in ["tip.nt", "odunc.nt"] {
+        let text = std::fs::read_to_string(root().join("tests/fail").join(f)).unwrap();
+        for case in text.split("//# ").skip(1) {
+            let src = format!("// {case}");
+            std::fs::write(d.join("h.nt"), &src).unwrap();
+            let o = Command::new(env!("CARGO_BIN_EXE_net")).args(["check", "h.nt"]).current_dir(&d).env("NET_LANG", "en").env("NET_KATI", "1").output().unwrap();
+            for l in String::from_utf8_lossy(&o.stderr).lines() {
+                let code = l.trim_start().starts_with(|c: char| c.is_ascii_digit());
+                // İletideki `'ad'` kaynaktaki isimdir.
+                let words: String = l.split('\'').step_by(2).collect();
+                if !code && words.contains(['ç', 'ğ', 'ı', 'ö', 'ş', 'ü', 'İ']) {
+                    bad.push(l.to_string());
+                }
+            }
+        }
+    }
+    bad.sort();
+    bad.dedup();
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 #[test]
 fn failing_test_reports() {
     let d = dir("fail");

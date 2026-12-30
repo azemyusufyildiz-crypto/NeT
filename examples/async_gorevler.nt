@@ -6,14 +6,12 @@ async indir(ad: String, sure: Int) -> Int!
     await task.sleep(sure)
     if ad == "bozuk": return fail("{ad} indirilemedi")
     print("{ad} bitti")
-    Ok(sure * 10)
+    sure * 10
 
-async main() -> ()!
-    sonuclar := await task.all([indir("büyük", 60), indir("küçük", 10), indir("bozuk", 30)])
-    print(sonuclar)
-    when await task.timeout(15, indir("yavaş", 5000))
-        Some(_) -> print("yetişti")
-        None -> print("zaman aşımı, görev iptal edildi")
-    boyut := await indir("son", 1)?
-    print("boyut {boyut}")
-    Ok(())
+sonuclar = await task.all([indir("büyük", 60), indir("küçük", 10), indir("bozuk", 30)])
+print(sonuclar)
+when await task.timeout(15, indir("yavaş", 5000))
+    Some(_) -> print("yetişti")
+    None -> print("zaman aşımı, görev iptal edildi")
+boyut = await indir("son", 1)?
+print("boyut {boyut}")

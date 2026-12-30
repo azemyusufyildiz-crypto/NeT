@@ -17,7 +17,7 @@ pub read(path: &String) -> String!
     var s = ""
     check(unsafe: y_fs_read(path.as_ptr(), path.len(), ptr_of(&s)), path)?
     if (unsafe: y_utf8_valid(s.as_ptr(), s.len())) == 0
-        return fail("{path}: UTF-8 metin değil (read_bytes kullanın)")
+        return fail(local_text("{path}: UTF-8 metin değil (read_bytes kullanın)"))
     Ok(s)
 pub read_bytes(path: &String) -> List[Byte]!
     var s = ""

@@ -1,0 +1,69 @@
+// `main` yazmadan, `var` ve `:=` olmadan, en sade biçim.
+use std.math
+
+type Person(name: String, age: Int): Show
+    adult(self) -> Bool = .age >= 18
+
+type Color = Red | Green
+
+Person: Greeter
+    greet(self) -> String = "hi {.name}"
+
+trait Greeter
+    greet(self) -> String
+
+[T] Pair[T]
+    swap(move self) -> Pair[T] = Pair(.b, .a)
+
+type Pair[T](a: T, b: T): Show
+
+divide(a, b: Int) -> Int!
+    if b == 0: return fail("division by zero")
+    a / b
+
+find(l: List[Person], name: String) -> Person?
+    for p in l
+        if p.name == name: return p
+    None
+
+half(n: Int) -> Int? = if n % 2 == 0: n / 2 else None
+check(n: Int) -> ()!
+    if n < 0: return fail("negative")
+    if n == 0: return
+    print("ok", n)
+
+count = 0
+for i in 1..=3: count += i
+print("count", count, 1.5, true)
+print()
+
+people = [Person("Ada", 36), Person("Can", 7)]
+for p in people
+    if p.adult(): print(p.greet()) else print("{p.name} is young")
+people[1].age = 20
+print(find(people, "Can"), find(people, "Eve"))
+
+ages = ["Ada": 36, "Can": 20]
+ages["Eve"] = 5
+print(ages, ages["Ada"], ages.len())
+empty: Map[String, Int] = [:]
+print(empty.is_empty())
+
+print(divide(6, 3)?, half(8), half(3))
+check(0)?
+check(4)?
+when divide(1, 0)
+    Ok(v) -> print(v)
+    Err(e) -> print("error:", e)
+
+(low, high) = (1, 9)
+low = high - low
+print(low, high, Pair(1, 2).swap())
+total: Float = 2
+total *= math.sqrt(4.0)
+print(total)
+add = (a: Int, b: Int) => a + b
+print(add(2, 3))
+[3, 1, 2].iter().for_each(x => print(x))
+max = 5
+print(max)

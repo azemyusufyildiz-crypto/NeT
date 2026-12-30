@@ -8,10 +8,9 @@ Makro, derleme sırasında kod üretir ve `!` ile çağrılır:
 macro kontrol(kosul, ileti) = if not kosul: print("UYARI: {ileti}")
 macro topla(ilk, digerleri...) = [ilk, digerleri].iter().sum()
 
-main()
-    x := 3
-    kontrol!(x > 5, "x küçük")
-    print(topla!(1, 2, 3))
+x = 3
+kontrol!(x > 5, "x küçük")
+print(topla!(1, 2, 3))
 ```
 ```çıktı
 UYARI: x küçük
@@ -32,12 +31,12 @@ type Fib(a, b: Int)
 
 Fib: Iterator[Int]
     next(~self) -> Int?
-        x := .a
+        x = .a
         .a = .b
         .b += x
         Some(x)
 
-main() = print(Fib(a: 0, b: 1).take_while(x => *x < 50).collect())
+print(Fib(a: 0, b: 1).take_while(x => *x < 50).collect())
 ```
 ```çıktı
 [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]
@@ -53,10 +52,9 @@ Derleyicinin doğrulayamadığı işlemler yalnızca `unsafe` içinde yapılabil
 extern abs(x: I32) -> I32
 extern strlen(s: *Byte) -> Int
 
-main()
-    n := unsafe: abs(-7)
-    s := "selam\0"
-    print("{n} {(unsafe: strlen(s.as_ptr()))}")
+n = unsafe: abs(-7)
+s = "selam\0"
+print("{n} {(unsafe: strlen(s.as_ptr()))}")
 ```
 ```çıktı
 7 5
@@ -68,15 +66,14 @@ main()
 /// Güvenli arayüz: iki konumun farklı ve geçerli olduğu önce denetlenir.
 iki_konum[T](l: ~List[T], i, j: Int) -> (~T, ~T)
     assert(i != j)
-    a := ptr_of(&l[i])
-    b := ptr_of(&l[j])
+    a = ptr_of(&l[i])
+    b = ptr_of(&l[j])
     unsafe: (~*a, ~*b)
 
-main()
-    var l = [1, 2, 3]
-    (a, b) := iki_konum(~l, 0, 2)
-    swap(a, b)
-    print(l)
+l = [1, 2, 3]
+(a, b) := iki_konum(~l, 0, 2)
+swap(a, b)
+print(l)
 ```
 ```çıktı
 [3, 2, 1]
@@ -98,7 +95,7 @@ pozitif(n: Int) -> Int
     if n <= 0: panic("pozitif olmalı: {n}")
     n
 
-main() = print(pozitif(3))
+print(pozitif(3))
 ```
 ```çıktı
 3

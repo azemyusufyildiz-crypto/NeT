@@ -6,13 +6,12 @@ Kısa cevap: çoğu programda bunu düşünmeniz gerekmez. Bir değeri verdikten
 ortalama(l: List[Float]) -> Float = l.iter().sum() / l.len() as Float
 ekle(l: ~List[Float], x: Float) = l.push(x)
 
-main()
-    var puan = [80.0, 100.0]
-    print(ortalama(puan))
-    eski := puan  // bağımsız bir değer
-    ekle(puan, 60.0)
-    print(ortalama(puan))
-    print("{eski} {puan}")
+puan = [80.0, 100.0]
+print(ortalama(puan))
+eski = puan  // bağımsız bir değer
+ekle(puan, 60.0)
+print(ortalama(puan))
+print("{eski} {puan}")
 ```
 ```çıktı
 90.0
@@ -41,12 +40,11 @@ type Baglanti(ad: String)
 Baglanti: Drop
     drop(~self) = print("{.ad} kapandı")
 
-kullan(b: Baglanti) = print(b.ad)
+tuket(b: Baglanti) = print(b.ad)
 
-main()
-    b := Baglanti(ad: "sunucu")
-    kullan(b)
-    print(b.ad)
+b := Baglanti(ad: "sunucu")
+tuket(b)
+print(b.ad)
 ```
 
 ```text
@@ -62,12 +60,11 @@ Kendi tipleriniz, bütün alanları kopyalanabiliyorsa kendiliğinden kopyalanab
 `&x`, `x`i kopyalamadan okutur. `x` sonradan değişirse referans **eski değeri** göstermeyi sürdürür:
 
 ```net
-main()
-    var sayilar = [1, 2, 3]
-    ilk := &sayilar[0]
-    sayilar[0] = 99
-    sayilar.push(4)
-    print("{ilk} {sayilar}")
+sayilar = [1, 2, 3]
+ilk = &sayilar[0]
+sayilar[0] = 99
+sayilar.push(4)
+print("{ilk} {sayilar}")
 ```
 ```çıktı
 1 [99, 2, 3, 4]
@@ -76,12 +73,11 @@ main()
 Derleyici burada `sayilar`ın o anki halini saklar. Değişiklik yoksa ya da referans artık kullanılmıyorsa hiçbir şey kopyalanmaz. Referans sahibinden uzun yaşıyorsa da aynısı olur:
 
 ```net
-main()
-    var r = &"boş"
-    do
-        gecici := "a" + "b"
-        r = &gecici
-    print(r)
+r = &"boş"
+do
+    gecici = "a" + "b"
+    r = &gecici
+print(r)
 ```
 ```çıktı
 ab
@@ -98,9 +94,8 @@ iki(a, b: ~List[Int])
     a.push(1)
     b.push(2)
 
-main()
-    var l = [1]
-    iki(l, l)
+var l = [1]
+iki(l, l)
 ```
 
 Kopyalanamayan bir kaynak ödünçteyken taşınamaz ve değiştirilemez, sahibinden uzun yaşayan referansı da olamaz.
@@ -119,7 +114,7 @@ Dönen referansın nereden ödünç alındığı bilinmelidir. Kural basittir: m
 ```net
 uzun_olan(a, b: &String) -> &String = if a.len() > b.len(): a else b
 
-main() = print(uzun_olan("kısa", "daha uzun"))
+print(uzun_olan("kısa", "daha uzun"))
 ```
 ```çıktı
 daha uzun
@@ -130,13 +125,12 @@ Yalnızca birinden döndürüyorsanız `from` ile söyleyin. Böylece diğeri ge
 ```net
 sec(l: &List[String], i: &Int) -> &String from l = &l[*i]
 
-main()
-    l := ["a", "b"]
-    s := do
-        i := 1
-        sec(l, i)
-    // i çoktan yok oldu, sorun değil
-    print(s)
+l = ["a", "b"]
+s = do
+    i = 1
+    sec(l, i)
+// i çoktan yok oldu, sorun değil
+print(s)
 ```
 ```çıktı
 b
@@ -151,13 +145,12 @@ topla(s: &[Int]) -> Int = s.iter().sum()
 sifirla(s: ~[Int])
     for x in s: *x = 0
 
-main()
-    var l = [1, 2, 3, 4, 5]
-    print(topla(l))  // listenin tümü
-    print(topla(l[1..4]))  // [2, 3, 4]
-    sifirla(~l[0..2])
-    print(l)
-    for p in l.chunks(2): print(p)
+l = [1, 2, 3, 4, 5]
+print(topla(l))  // listenin tümü
+print(topla(l[1..4]))  // [2, 3, 4]
+sifirla(~l[0..2])
+print(l)
+for p in l.chunks(2): print(p)
 ```
 ```çıktı
 15
@@ -173,12 +166,11 @@ main()
 Aynı listenin iki parçasını birlikte değiştirmek için `split_at_mut` kullanılır:
 
 ```net
-main()
-    var l = [1, 2, 3, 4]
-    (a, b) := (~l[0..4]).split_at_mut(2)
-    a[0] = b[1]
-    b[0] = 9
-    print(l)
+l = [1, 2, 3, 4]
+(a, b) := (~l[0..4]).split_at_mut(2)
+a[0] = b[1]
+b[0] = 9
+print(l)
 ```
 ```çıktı
 [4, 2, 9, 4]
@@ -194,10 +186,9 @@ Doğrudan yazılır, ek işaret gerekmez. Derleyici, tipin gösterdiği değerde
 type Bakis(metin: &String)
     ilk_kelime(self) -> String = .metin.words()[0].clone()
 
-main()
-    t := "merhaba dünya"
-    b := Bakis(metin: t)
-    print(b.ilk_kelime())
+t = "merhaba dünya"
+b = Bakis(metin: t)
+print(b.ilk_kelime())
 ```
 ```çıktı
 merhaba

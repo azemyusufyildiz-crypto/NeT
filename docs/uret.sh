@@ -1,5 +1,7 @@
 #!/bin/sh
 # API referansını standart kütüphane kaynağından yeniden üretir.
+# API referansı Türkçedir.
+export NET_LANG=tr
 cd "$(dirname "$0")/.." || exit 1
 Y=${NET:-target/release/net}; [ -x "$Y" ] || Y=target/debug/net
 {

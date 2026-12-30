@@ -4,7 +4,7 @@ type Tahta(en, boy: Int, hucre: List[Bool])
         Tahta(en: satirlar[0].len(), boy: satirlar.len(), hucre: satirlar.iter().flat_map(s => s.chars()).map(c => c == '#').collect())
     canli(self, x, y: Int) -> Bool = x >= 0 and y >= 0 and x < .en and y < .boy and .hucre[y * .en + x]
     komsu(self, x, y: Int) -> Int
-        var n = 0
+        n = 0
         for dy in -1..=1
             for dx in -1..=1: if (dx, dy) != (0, 0) and .canli(x + dx, y + dy): n += 1
         n
@@ -19,9 +19,8 @@ Tahta: Show
             for x in 0..self.en: out.push(if .canli(x, y): "#" else ".")
             out.push("\n")
 
-main()
-    var t = Tahta.oku([".#......", "..#.....", "###.....", "........", "........"])
-    for nesil in 0..4
-        print("nesil {nesil}")
-        write(t)
-        t = t.adim()
+t = Tahta.oku([".#......", "..#.....", "###.....", "........", "........"])
+for nesil in 0..4
+    print("nesil {nesil}")
+    write(t)
+    t = t.adim()

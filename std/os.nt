@@ -35,7 +35,7 @@ pub type Output(pub code: Int, pub stdout: String, pub stderr: String): Show
 pub run(program: &String, args: &List[String]) -> Output!
     var all = program.clone()
     for a in args
-        if a.contains("\0"): return fail("argüman NUL karakteri içeremez")
+        if a.contains("\0"): return fail(local_text("argüman NUL karakteri içeremez"))
         all += "\0"
         all += a
     var out = ""

@@ -1,3 +1,4 @@
+use dil.tr
 use ek.*
 
 // Kaynak konumları ve hata mesajları (Error Handler).
@@ -73,15 +74,16 @@ pub type SourceMap: Default
         c := (code: &String) => if color: "\e[{code}m" else ""
         (red, blue, bold, reset) := (c(if d.level == Level.Error: "1;31" else "1;33"), c("1;34"), c("1"), c("0"))
         var o = ""
-        kind := if d.level == Level.Error: "hata" else "uyarı"
-        o.push("{red}{kind}[{d.code}]{reset}{bold}: {d.msg}{reset}\n")
+        kind := if d.level == Level.Error: tr("hata") else tr("uyarı")
+        o.push("{red}{kind}[{d.code}]{reset}{bold}: {tr(&d.msg)}{reset}\n")
         o.push("  {blue}-->{reset} {.loc(d.span)}\n")
         .snippet(~o, d.span, "", "^", &red, &blue, &reset)
         for (s, m) in &d.labels
             if s.file != d.span.file: o.push("  {blue}-->{reset} {.loc(*s)}\n")
-            .snippet(~o, *s, m, "-", &blue, &blue, &reset)
+            .snippet(~o, *s, &tr(m), "-", &blue, &blue, &reset)
         if Some(h) := &d.help
-            o.push("  {blue}={reset} {bold}yardım{reset}: {h}\n")
+            yardim := tr("yardım")
+            o.push("  {blue}={reset} {bold}{yardim}{reset}: {tr(h)}\n")
         o
 
     snippet(self, o: ~String, s: Span, msg, mark, col, blue, reset: &String)

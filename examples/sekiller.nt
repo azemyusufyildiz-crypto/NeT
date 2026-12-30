@@ -21,13 +21,12 @@ en_buyuk[T: Sekil](l: &List[T]) -> Option[&T]
         _ -> Some(s))
 
 macro olc(ad, ifade)
-    sonuc := ifade
+    sonuc = ifade
     print("{ad}: {sonuc}")
 
-main()
-    // Dinamik dağıtım: farklı tipler aynı listede.
-    hepsi: List[dyn Sekil] = [Daire(r: 1.0), Dikdortgen(en: 2.0, boy: 3.0), Dikdortgen(en: 2.0, boy: 2.0)]
-    for s in hepsi: print(s.tanit())
-    daireler := [Daire(r: 0.5), Daire(r: 2.5), Daire(r: 1.5)]
-    if Some(d) := en_buyuk(daireler): print("en büyük daire r={d.r}")
-    olc!("toplam alan", hepsi.iter().map(s => s.alan()).sum())
+// Dinamik dağıtım: farklı tipler aynı listede.
+hepsi: List[dyn Sekil] = [Daire(r: 1.0), Dikdortgen(en: 2.0, boy: 3.0), Dikdortgen(en: 2.0, boy: 2.0)]
+for s in hepsi: print(s.tanit())
+daireler = [Daire(r: 0.5), Daire(r: 2.5), Daire(r: 1.5)]
+if Some(d) := en_buyuk(daireler): print("en büyük daire r={d.r}")
+olc!("toplam alan", hepsi.iter().map(s => s.alan()).sum())

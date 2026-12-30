@@ -460,6 +460,22 @@ impl<'a> Check<'a> {
                 }
             };
         }
+        // `T?` ve `T!` beklenirken düz değer: `Some(..)` / `Ok(..)` kendiliğinden eklenir.
+        for (n, v) in [("Option", 1), ("Result", 0)] {
+            let Some(a) = self.is_lang_adt(&w, n) else { continue };
+            let mut x = g.clone();
+            while let Ty::Ref(_, t) = &x {
+                x = self.inf.sh(t);
+            }
+            let same = matches!((&x, &w), (Ty::Adt(i, _), Ty::Adt(j, _)) if i == j);
+            let other = self.is_lang_adt(&x, "Result").is_some() || self.is_lang_adt(&x, "Future").is_some();
+            let unit = self.inf.sh(&a[0]).is_unit();
+            if same || other || matches!(x, Ty::Infer(_)) && !self.inf.is_int_lit(&x) || !unit && !self.inf.can_unify(&a[0], &x) && !self.inf.can_unify(&a[0], &g) {
+                continue;
+            }
+            let e = self.discard_to(e, &a[0]);
+            return ex(EK::Adt(v, vec![(0, e)], None), w, s);
+        }
         match (&w, &g) {
             (Ty::Infer(_), _) | (_, Ty::Infer(_)) if !matches!((&w, &g), (Ty::Ref(..), Ty::Infer(_)) if self.inf.is_int_lit(&g)) => {
                 if self.inf.unify(&w, &g) {
@@ -646,7 +662,7 @@ impl<'a> Check<'a> {
                         self.p.err(
                             Diag::error("E0207", s, format!("'{n}' değiştirilemez"))
                                 .label(sp, "burada değişmez olarak tanımlandı")
-                                .help(format!("değiştirilebilir yapmak için `var {n}` yazın")),
+                                .help(format!("değiştirilebilir yapmak için `:=` yerine `=` kullanın ya da `var {n}` yazın")),
                         );
                     }
                 }
@@ -735,12 +751,33 @@ impl<'a> Check<'a> {
 
     // ------------------------------------------------------------ bloklar
 
+    /// Tanımlanmamış bir ada (ya da adlardan oluşan demete) ilk atama.
+    fn fresh_assign<'e>(&self, e: &'e ast::Expr) -> Option<(ast::Pat, &'e ast::Expr)> {
+        let ExprK::Assign(None, l, r) = &e.kind else { return None };
+        let bind = |e: &ast::Expr| match &e.kind {
+            ExprK::Name(n) if &**n == "_" => Some((false, ast::Pat { kind: ast::PatK::Wild, span: e.span })),
+            ExprK::Name(n) if self.find_local(n).is_none() && !matches!(self.p.lookup(self.sc.module, n), Some(Def::Const(_))) => {
+                Some((true, ast::Pat { kind: ast::PatK::Bind(n.clone(), false), span: e.span }))
+            }
+            _ => None,
+        };
+        match &l.kind {
+            ExprK::Tuple(v) => {
+                let ps: Vec<_> = v.iter().map(bind).collect::<Option<_>>()?;
+                ps.iter().any(|p| p.0).then(|| (ast::Pat { kind: ast::PatK::Tuple(ps.into_iter().map(|p| p.1).collect()), span: l.span }, &**r))
+            }
+            _ => bind(l).filter(|p| p.0).map(|p| (p.1, &**r)),
+        }
+    }
+
     fn block(&mut self, b: &ast::Block, want: Option<&Ty>) -> Expr {
         self.scopes.push(HashMap::new());
         let mut out = vec![];
         let mut diverges = false;
         let mut warned = false;
-        for s in &b.stmts {
+        // Son satırdaki ilk atama da tanımdır.
+        let last = b.tail.as_ref().filter(|t| self.fresh_assign(t).is_some()).map(|t| ast::Stmt::Expr((**t).clone()));
+        for s in b.stmts.iter().chain(&last) {
             if diverges && !warned {
                 warned = true;
                 let sp = match s {
@@ -773,6 +810,17 @@ impl<'a> Check<'a> {
                     let p = self.pat(pat, &e.ty.clone(), BindMode::Value, *mutable);
                     out.push(Stmt::Let(p, e, els));
                 }
+                // `x = 5`: `x` henüz yoksa değiştirilebilir bir değişken tanımlar.
+                ast::Stmt::Expr(e) if self.fresh_assign(e).is_some() => {
+                    let (pat, init) = self.fresh_assign(e).unwrap();
+                    let mut h = self.expr(init, None);
+                    if self.inf.sh(&h.ty) == Ty::Never {
+                        diverges = true;
+                        h.ty = Ty::Error;
+                    }
+                    let p = self.pat(&pat, &h.ty.clone(), BindMode::Value, true);
+                    out.push(Stmt::Let(p, h, None));
+                }
                 ast::Stmt::Expr(e) => {
                     let unit = Ty::unit();
                     let blocky = matches!(e.kind, ExprK::If(..) | ExprK::IfLet(..) | ExprK::Match(..) | ExprK::Block(_) | ExprK::Unsafe(_));
@@ -785,7 +833,7 @@ impl<'a> Check<'a> {
                 }
             }
         }
-        let tail = b.tail.as_ref().map(|t| {
+        let tail = b.tail.as_ref().filter(|_| last.is_none()).map(|t| {
             let h = self.expr(t, want);
             Box::new(match want {
                 Some(w) if self.inf.sh(w).is_unit() => self.discard_to(h, w),
@@ -1040,6 +1088,9 @@ impl<'a> Check<'a> {
                 let r = self.ret.clone();
                 let v = match v {
                     Some(v) => Some(Box::new(self.expect(v, &r))),
+                    None if self.is_lang_adt(&r, "Result").is_some_and(|a| self.inf.sh(&a[0]).is_unit()) => {
+                        Some(Box::new(self.coerce(ex(EK::Zst, Ty::unit(), s), &r)))
+                    }
                     None => {
                         if !self.inf.unify(&r, &Ty::unit()) {
                             let t = self.show(&r);
@@ -1431,7 +1482,37 @@ impl<'a> Check<'a> {
                 }
             }
         }
-        if let Some(Path::Fn(id)) = self.path(f) {
+        let to = self.path(f);
+        // `Kisi("Ada", 36)`: alanlar sırayla.
+        if let Some(Path::Ty(t)) = &to {
+            if let Ty::Adt(i, _) = t {
+                let a = &self.p.adts[*i];
+                if !a.is_enum && !a.variants.is_empty() {
+                    let names: Vec<Name> = a.variants[0].fields.iter().map(|f| f.name.clone()).collect();
+                    if names.len() != args.len() {
+                        let m = format!("'{}' {} alan bekliyor, {} verildi", a.name, names.len(), args.len());
+                        self.p.err(Diag::error("E0214", s, m).help(format!("alanlar: {}", names.join(", "))));
+                        return self.bad(s);
+                    }
+                    let fs: Vec<_> = names.into_iter().zip(args).map(|(name, a)| (ast::Ident { name, span: a.span }, a.clone())).collect();
+                    return self.struct_of(t.clone(), &fs, None, want, s);
+                }
+            }
+        }
+        if let Some(Path::Fn(id)) = to {
+            // `print(a, b)`: değerler boşlukla ayrılır.
+            let printer = ["print", "eprint"].iter().any(|n| self.p.lang.fns.get(n) == Some(&id));
+            if printer && args.len() != 1 {
+                let mut v = vec![];
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        v.push(ast::InterpPart::Lit(" ".into()));
+                    }
+                    v.push(ast::InterpPart::Expr(a.clone(), String::new()));
+                }
+                let kind = if v.is_empty() { ExprK::Str("".into()) } else { ExprK::Interp(v) };
+                return self.call(f, &[ast::Expr { kind, span: s }], want, s);
+            }
             let sp = if let ExprK::Field(_, n) = &f.kind { n.span } else { f.span };
             let sub = self.instantiate(id, vec![], sp);
             return self.call_fn(id, sub, hargs, want, s);
@@ -1803,7 +1884,10 @@ impl<'a> Check<'a> {
     }
 
     fn index(&mut self, b: &ast::Expr, i: &ast::Expr, s: Span) -> Expr {
-        let mut cur = self.expr(b, None);
+        let h = self.expr(b, None);
+        self.index_of(h, i, s)
+    }
+    fn index_of(&mut self, mut cur: Expr, i: &ast::Expr, s: Span) -> Expr {
         let orig = cur.ty.clone();
         if self.inf.sh(&orig) == Ty::Error {
             return self.bad(s);
@@ -2013,7 +2097,23 @@ impl<'a> Check<'a> {
                 return ex(EK::Block(vec![Stmt::Expr(h)], None), u, s);
             }
         }
-        let mut l = self.expr(a, None);
+        let mut l = match &a.kind {
+            ExprK::Index(m, k) if op.is_none() && !matches!(k.kind, ExprK::Range(..)) => {
+                let h = self.expr(m, None);
+                let mut t = self.inf.sh(&h.ty);
+                while let Ty::Ref(_, x) = &t {
+                    t = self.inf.sh(x);
+                }
+                // `m[k] = v`: anahtar yoksa eklenir.
+                if self.is_lang_adt(&t, "Map").is_some() {
+                    let n = ast::Ident { name: "insert".into(), span: a.span };
+                    let h = self.method(h, &n, &[(**k).clone(), b.clone()], None, s);
+                    return ex(EK::Block(vec![Stmt::Expr(h)], None), u, s);
+                }
+                self.index_of(h, k, a.span)
+            }
+            _ => self.expr(a, None),
+        };
         if self.inf.sh(&l.ty) == Ty::Error {
             self.expr(b, None);
             return self.bad(s);
@@ -2156,6 +2256,10 @@ impl<'a> Check<'a> {
 
     fn struct_lit(&mut self, t: &TypeExpr, fs: &[(ast::Ident, ast::Expr)], base: Option<&ast::Expr>, w: Option<&Ty>, s: Span) -> Expr {
         let t = self.ty(t);
+        self.struct_of(t, fs, base, w, s)
+    }
+
+    fn struct_of(&mut self, t: Ty, fs: &[(ast::Ident, ast::Expr)], base: Option<&ast::Expr>, w: Option<&Ty>, s: Span) -> Expr {
         let Ty::Adt(i, args) = &t else {
             if t != Ty::Error {
                 self.err("E0222", s, "yalnızca alanlı tipler bu biçimde kurulabilir");

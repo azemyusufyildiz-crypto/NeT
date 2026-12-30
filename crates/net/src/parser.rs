@@ -21,6 +21,8 @@ pub struct Parser {
     /// Tek satırlık `if a: ...` gövdesindeyken alt satırdaki `else` dıştakine aittir.
     no_else: bool,
     comments: Vec<(u32, u32, String)>,
+    /// Fonksiyon dışındaki deyimler; sonuncusu hatasız mı; `?` ve `await` geçiyor mu.
+    top: (Vec<Stmt>, bool, bool, bool),
     depth: u32,
 }
 
@@ -48,7 +50,22 @@ pub fn parse_file(lexed: &crate::lexer::Lexed) -> (Vec<Item>, Vec<Diag>) {
             p.sync();
         }
     }
+    p.script(&mut items);
     (items, p.errors)
+}
+
+/// Tokenlarda (metin içi ifadeler dahil) `s` geçiyor mu?
+fn mentions(ts: &[Token], s: &str) -> bool {
+    ts.iter().any(|t| match &t.t {
+        T::Sym(x) => *x == s,
+        T::Str(ps) => ps.iter().any(|p| matches!(p, StrPart::Expr(e, _) if mentions(e, s))),
+        _ => false,
+    })
+}
+/// `()!`
+fn unit_result(span: Span) -> TypeExpr {
+    let e = TypeExpr { kind: TyK::Path(vec!["Error".into()], vec![]), span };
+    TypeExpr { kind: TyK::Path(vec!["Result".into()], vec![TypeExpr { kind: TyK::Tuple(vec![]), span }, e]), span }
 }
 
 fn upper(n: &str) -> bool {
@@ -57,7 +74,7 @@ fn upper(n: &str) -> bool {
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Parser {
-        Parser { toks, i: 0, errors: vec![], head: false, paren: 0, indent: 0, no_else: false, comments: vec![], depth: 0 }
+        Parser { toks, i: 0, errors: vec![], head: false, paren: 0, indent: 0, no_else: false, comments: vec![], depth: 0, top: Default::default() }
     }
     fn tok(&self) -> &Token {
         self.at(0)
@@ -78,7 +95,8 @@ impl Parser {
         matches!(self.at(n).t, T::Ident(_))
     }
     fn is_word(&self, w: &str) -> bool {
-        matches!(&self.tok().t, T::Ident(x) if &**x == w)
+        let T::Ident(x) = &self.tok().t else { return false };
+        &**x == w
     }
     fn eat(&mut self, s: &str) -> bool {
         let r = self.is(s);
@@ -220,10 +238,99 @@ impl Parser {
         self.comments.iter().filter(|c| c.0 >= prev_end && c.1 <= lo).map(|c| c.2.clone()).collect::<Vec<_>>().join("\n")
     }
 
+    /// Sıradaki satır tanım değil de çalıştırılacak bir deyim mi?
+    fn is_top_stmt(&self) -> bool {
+        let opens = |n: usize| self.at(n).nl && self.at(n).t != T::Eof && self.at(n).col > self.indent && !self.is_at(n, ".");
+        let x = match &self.tok().t {
+            T::Sym(s) => {
+                return match *s {
+                    "pub" | "use" | "trait" | "const" | "macro" | "test" | "extern" | "async" | "@" | "&" | "~" | "*" | "dyn" | ")" | "]" | "}" | "{" | "," => false,
+                    "unsafe" => self.is_at(1, ":") || opens(1),
+                    // `[T] Kutu[T]: Tr` ile `[1, 2].iter()`
+                    "[" => self.close_at(0).is_none_or(|c| {
+                        let n = self.at(c + 1);
+                        n.nl || !(matches!(&n.t, T::Ident(x) if upper(x)) || matches!(n.t, T::Sym("&" | "~" | "*" | "(" | "[" | "dyn")))
+                    }),
+                    "(" => self.close_at(0).is_none_or(|c| !self.is_at(c + 1, ":") && !opens(c + 1)),
+                    _ => true,
+                };
+            }
+            T::Ident(x) if &**x == "type" => return !self.ident_at(1),
+            T::Ident(x) => x,
+            _ => return true,
+        };
+        let (mut k, mut last) = (1, x);
+        while self.is_at(k, ".") && !self.at(k).nl {
+            let T::Ident(n) = &self.at(k + 1).t else { break };
+            last = n;
+            k += 2;
+        }
+        let mut after = k;
+        if self.is_at(k, "[") && !self.at(k).nl {
+            let Some(c) = self.close_at(k) else { return true };
+            after = c + 1;
+        }
+        if k == 1 && !upper(last) {
+            if !self.is_at(after, "(") || self.at(after).nl {
+                return true;
+            }
+            // `f(a: T)` ve `f(..) =` tanımdır; `f(x)` çağrıdır.
+            let Some(c) = self.close_at(after) else { return false };
+            let mut d = 0;
+            let typed = (after..c).any(|n| {
+                match self.at(n).t {
+                    T::Sym("(" | "[") => d += 1,
+                    T::Sym(")" | "]") => d -= 1,
+                    _ => {}
+                }
+                d == 1 && self.is_at(n, ":") && self.ident_at(n - 1)
+            });
+            let from = matches!(&self.at(c + 1).t, T::Ident(x) if &**x == "from") && !self.at(c + 1).nl;
+            return !(typed || from || opens(c + 1) || !self.at(c + 1).nl && (self.is_at(c + 1, "->") || self.is_at(c + 1, "=")));
+        }
+        !(self.is_at(after, ":") || opens(after) || upper(last) && (self.at(after).nl || self.at(after).t == T::Eof))
+    }
+
+    /// Fonksiyon dışındaki deyimleri `main` yapar.
+    fn script(&mut self, out: &mut Vec<Item>) {
+        let (stmts, ok, try_, is_async) = std::mem::take(&mut self.top);
+        let Some(first) = stmts.first() else { return };
+        let span = match first {
+            Stmt::Let { span, .. } => *span,
+            Stmt::Expr(e) => e.span,
+        };
+        if out.iter().any(|x| matches!(x, Item::Fn(f) if &*f.name.name == "main")) {
+            self.errors.push(Diag::error("E0102", span, "`main` varken fonksiyon dışında kod olamaz").help("kodu `main` içine taşıyın ya da `main`i kaldırın"));
+            return;
+        }
+        let body = self.finish_block(stmts, ok, span);
+        out.push(Item::Fn(Rc::new(FnDecl {
+            name: Ident { name: "main".into(), span }, is_pub: false, attrs: vec![], is_async, is_unsafe: false, ext: None, generics: vec![],
+            self_kind: None, self_mutable: false, params: vec![], ret: try_.then(|| unit_result(span)), from: None, body: Some(body), script: true,
+            doc: String::new(), span,
+        })));
+    }
+
     fn item(&mut self, out: &mut Vec<Item>) -> R<()> {
+        if self.is_top_stmt() {
+            let i = self.i;
+            self.top.1 = false;
+            let s = self.stmt()?;
+            self.top.0.push(s);
+            self.top.1 = true;
+            self.top.2 |= mentions(&self.toks[i..self.i], "?");
+            self.top.3 |= mentions(&self.toks[i..self.i], "await");
+            return Ok(());
+        }
         let doc = self.doc_before(self.span().lo);
         if self.is("@") || self.is_fn_start() {
-            out.push(Item::Fn(Rc::new(self.fn_decl(doc)?)));
+            let i = self.i;
+            let mut f = self.fn_decl(doc)?;
+            // `main` içinde `?` kullanılabilsin diye dönüş tipi `()!` sayılır.
+            if &*f.name.name == "main" && f.ret.is_none() && mentions(&self.toks[i..self.i], "?") {
+                f.ret = Some(unit_result(f.name.span));
+            }
+            out.push(Item::Fn(Rc::new(f)));
             return Ok(());
         }
         let start = self.span();
@@ -281,7 +388,7 @@ impl Parser {
             let id = Ident { name: format!("test {name}").into(), span: nspan };
             let decl = Rc::new(FnDecl {
                 name: id, is_pub: false, attrs: vec![], is_async: false, is_unsafe: false, ext: None, generics: vec![],
-                self_kind: None, self_mutable: false, params: vec![], ret: None, from: None, body: Some(body), doc: String::new(),
+                self_kind: None, self_mutable: false, params: vec![], ret: None, from: None, body: Some(body), script: false, doc: String::new(),
                 span: nspan,
             });
             Item::Test(Rc::new(TestDecl { name, decl }))
@@ -669,7 +776,7 @@ impl Parser {
             return Err(());
         };
         Ok(FnDecl {
-            span: name.span, name, is_pub, attrs, is_async, is_unsafe, ext, generics, self_kind, self_mutable, params, ret, from, body, doc,
+            span: name.span, name, is_pub, attrs, is_async, is_unsafe, ext, generics, self_kind, self_mutable, params, ret, from, body, script: false, doc,
         })
     }
 
@@ -890,6 +997,8 @@ impl Parser {
             self.expect(if mutable || ty.is_some() { "=" } else { ":=" })?;
             let init = self.expr()?;
             let els = if self.cont() && self.eat("else") { Some(self.body_expr("")?) } else { None };
+            // `x: Int = 5`, `x = 5` gibi sonradan değişebilir.
+            let mutable = mutable || ty.is_some();
             return Ok(Stmt::Let { pat, mutable, ty, init, els, span: lo.to(self.prev()) });
         }
         Ok(Stmt::Expr(self.expr()?))
@@ -1130,6 +1239,24 @@ impl Parser {
             && (self.is_at(n + 1, ")") || self.is_at(n + 1, "..") || (self.ident_at(n + 1) && self.is_at(n + 2, ":")))
     }
 
+    /// `["a": 1]` == `var m = Map.new(); m.insert("a", 1); m`
+    fn map_lit(&self, lo: Span, pairs: Vec<(Expr, Expr)>) -> Expr {
+        let name = |n: &str| self.mk(lo, ExprK::Name(n.into()));
+        let call = |f: Expr, n: &str, a: Vec<Expr>| {
+            let f = self.mk(lo, ExprK::Field(Box::new(f), Ident { name: n.into(), span: lo }));
+            self.mk(lo, ExprK::Call(Box::new(f), a))
+        };
+        let init = call(name("Map"), "new", vec![]);
+        if pairs.is_empty() {
+            return init;
+        }
+        // `#` kaynakta isim olamaz; kullanıcının adlarıyla çakışmaz.
+        let pat = Pat { kind: PatK::Bind("#m".into(), false), span: lo };
+        let mut stmts = vec![Stmt::Let { pat, mutable: true, ty: None, init, els: None, span: lo }];
+        stmts.extend(pairs.into_iter().map(|(k, v)| Stmt::Expr(call(name("#m"), "insert", vec![k, v]))));
+        self.mk(lo, ExprK::Block(Block { stmts, tail: Some(Box::new(name("#m"))), span: lo.to(self.prev()) }))
+    }
+
     fn struct_lit(&mut self, t: TypeExpr) -> R<Expr> {
         let lo = t.span;
         let mut base = None;
@@ -1302,8 +1429,15 @@ impl Parser {
                 "[" => {
                     self.i += 1;
                     let mut rep = None;
+                    let mut pairs = vec![];
+                    let empty_map = self.is(":") && self.is_at(1, "]");
+                    self.i += empty_map as usize;
                     let mut v = self.list("]", |p| {
                         let e = p.expr()?;
+                        if p.eat(":") {
+                            pairs.push((e.clone(), p.expr()?));
+                            return Ok(e);
+                        }
                         if p.eat(";") {
                             if let T::Int(n) = p.tok().t {
                                 rep = Some(n as u64);
@@ -1315,6 +1449,13 @@ impl Parser {
                         }
                         Ok(e)
                     })?;
+                    if empty_map || !pairs.is_empty() {
+                        if pairs.len() != v.len() {
+                            self.errors.push(Diag::error("E0002", lo.to(self.prev()), "sözlükte her öğe `anahtar: değer` olmalı"));
+                            return Err(());
+                        }
+                        return Ok(self.map_lit(lo, pairs));
+                    }
                     match rep {
                         Some(n) if v.len() == 1 => ExprK::Repeat(Box::new(v.pop().unwrap()), n),
                         _ => ExprK::List(v),

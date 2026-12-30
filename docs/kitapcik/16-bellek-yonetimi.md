@@ -14,14 +14,13 @@ type Dosya(ad: String)
 Dosya: Drop
     drop(~self) = print("{.ad} kapandı")
 
-main()
-    _a := Dosya(ad: "a")
-    do
-        _b := Dosya(ad: "b")
-        print("iç kapsam")
-    c := Dosya(ad: "c")
-    drop(c)
-    print("son")
+_a := Dosya(ad: "a")
+do
+    _b := Dosya(ad: "b")
+    print("iç kapsam")
+c = Dosya(ad: "c")
+drop(c)
+print("son")
 ```
 ```çıktı
 iç kapsam
@@ -42,12 +41,11 @@ Değişkenler tanımlanma sırasının tersiyle yok edilir.
 `Shared[T]` sahipleri sayar. Son sahip gidince değer yok edilir:
 
 ```net
-main()
-    ayar := Shared.new(["tr", "en"])
-    diger := ayar.clone()  // liste kopyalanmaz, sayaç artar
-    print("{ayar.count()} {diger.len()}")
-    drop(diger)
-    print(ayar.count())
+ayar = Shared.new(["tr", "en"])
+diger = ayar.clone()  // liste kopyalanmaz, sayaç artar
+print("{ayar.count()} {diger.len()}")
+drop(diger)
+print(ayar.count())
 ```
 ```çıktı
 2 2
@@ -66,9 +64,8 @@ main()
 type Kuyruk(bekleyen: List[Int], son: Int?)
     bosalt(~self) -> List[Int] = replace(~.bekleyen, [])
 
-main()
-    var k = Kuyruk(bekleyen: [1, 2], son: Some(3))
-    print("{k.bosalt()} {k.bekleyen} {k.son.take()} {k.son}")
+k = Kuyruk(bekleyen: [1, 2], son: Some(3))
+print("{k.bosalt()} {k.bekleyen} {k.son.take()} {k.son}")
 ```
 ```çıktı
 [1, 2] [] Some(3) None

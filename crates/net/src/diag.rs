@@ -1,4 +1,5 @@
 //! Kaynak konumları ve hata mesajları (Error Handler).
+use crate::dil::tr;
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -93,18 +94,18 @@ impl SourceMap {
         let c = |code: &str| if color { format!("\x1b[{code}m") } else { String::new() };
         let (red, blue, bold, reset) = (c(if d.level == Level::Error { "1;31" } else { "1;33" }), c("1;34"), c("1"), c("0"));
         let mut o = String::new();
-        let kind = if d.level == Level::Error { "hata" } else { "uyarı" };
-        let _ = writeln!(o, "{red}{kind}[{}]{reset}{bold}: {}{reset}", d.code, d.msg);
+        let kind = if d.level == Level::Error { tr("hata") } else { tr("uyarı") };
+        let _ = writeln!(o, "{red}{kind}[{}]{reset}{bold}: {}{reset}", d.code, tr(&d.msg));
         let _ = writeln!(o, "  {blue}-->{reset} {}", self.loc(d.span));
         self.snippet(&mut o, d.span, "", '^', &red, &blue, &reset);
         for (s, m) in &d.labels {
             if s.file != d.span.file {
                 let _ = writeln!(o, "  {blue}-->{reset} {}", self.loc(*s));
             }
-            self.snippet(&mut o, *s, m, '-', &blue, &blue, &reset);
+            self.snippet(&mut o, *s, &tr(m), '-', &blue, &blue, &reset);
         }
         if let Some(h) = &d.help {
-            let _ = writeln!(o, "  {blue}={reset} {bold}yardım{reset}: {h}");
+            let _ = writeln!(o, "  {blue}={reset} {bold}{}{reset}: {}", tr("yardım"), tr(h));
         }
         o
     }

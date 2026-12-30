@@ -174,6 +174,9 @@ impl Loader<'_> {
             for it in self.p.modules[m].items.clone() {
                 match it {
                     Item::Fn(f) => {
+                        if f.script && self.p.modules[..m].iter().any(|x| !x.is_std) {
+                            self.p.err(Diag::error("E0105", f.span, "fonksiyon dışında kod yalnızca ana dosyada olabilir").help("kodu bir fonksiyonun içine alın"));
+                        }
                         let id = self.p.push_fn(m, f.clone(), Container::None);
                         self.define(m, &f.name, Def::Fn(id), f.is_pub);
                     }

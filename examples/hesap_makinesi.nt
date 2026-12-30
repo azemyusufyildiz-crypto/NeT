@@ -12,7 +12,7 @@ type Cozumleyici(karakterler: List[Char], konum: Int)
     ilerle(~self) = .konum += 1
 
     toplam(~self) -> Ifade!
-        var sol = .carpim()?
+        sol = .carpim()?
         while Some(op) := .bak()
             if op != '+' and op != '-': break
             .ilerle()
@@ -28,7 +28,7 @@ type Cozumleyici(karakterler: List[Char], konum: Int)
     birim(~self) -> Ifade! = when .bak()
         Some('(') ->
             .ilerle()
-            ic := .toplam()?
+            ic = .toplam()?
             if .bak() != Some(')'): return fail("')' bekleniyordu")
             .ilerle()
             Ok(ic)
@@ -36,7 +36,7 @@ type Cozumleyici(karakterler: List[Char], konum: Int)
             .ilerle()
             Ok(Ifade.Islem('-', Box.new(Ifade.Sayi(0)), Box.new(.birim()?)))
         Some(c) if c.is_number() ->
-            var s = ""
+            s = ""
             while Some(c) := .bak()
                 if not c.is_number() and c != '.': break
                 s.push_char(c)
@@ -56,14 +56,14 @@ hesapla(e: &Ifade) -> Float! = when e
             _ -> if b == 0: fail("sıfıra bölme") else Ok(a / b)
 
 coz(metin: &String) -> Float!
-    var c = Cozumleyici.yeni(metin)
-    ifade := c.toplam()?
+    c = Cozumleyici.yeni(metin)
+    ifade = c.toplam()?
     if Some(k) := c.bak(): return fail("fazladan karakter: {k}")
     hesapla(&ifade)
 
 main()
-    args := os.args()
-    girdiler := if args.is_empty()
+    args = os.args()
+    girdiler = if args.is_empty()
         ["1 + 2 * 3", "(1 + 2) * 3", "-4 / (2 - 2)", "2 * (3 + ", "10 / 4 - 1"]
     else
         args

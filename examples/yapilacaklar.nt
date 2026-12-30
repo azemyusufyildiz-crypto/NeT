@@ -10,9 +10,9 @@ Gorev: ToJson
 
 Defter
     ac(yol: &String) -> Defter!
-        var gorevler = []
+        gorevler = []
         if fs.exists(yol)
-            veri := json.parse(fs.read(yol)?)?
+            veri = json.parse(fs.read(yol)?)?
             for g in veri.as_array().ok_or("dosya bir JSON listesi olmalı")?
                 gorevler.push(Gorev(
                     baslik: g.get("baslik").and_then(x => x.as_text()).cloned().ok_or("'baslik' eksik")?,
@@ -24,21 +24,19 @@ Defter
     bitir(~self, i: Int) -> ()!
         g := .gorevler.get_mut(i).ok_or("{i} numaralı görev yok")?
         g.bitti = true
-        Ok(())
     yaz(self)
         for (i, g) in .gorevler.iter().enumerate()
-            isaret := if g.bitti: "x" else " "
+            isaret = if g.bitti: "x" else " "
             print("{i:>2} [{isaret}] {g.baslik}")
 
-main() -> ()!
-    yol := "build/gorevler.json"
-    if fs.exists(yol): fs.remove(yol)?
-    var d = Defter.ac(yol)?
-    d.ekle("NeT kitapçığını oku")
-    d.ekle("İlk programı yaz")
-    d.bitir(0)?
-    d.kaydet()?
-    tekrar := Defter.ac(yol)?
-    tekrar.yaz()
-    if Err(e) := d.bitir(9): print("beklenen hata: {e}")
-    fs.remove(yol)
+yol = "build/gorevler.json"
+if fs.exists(yol): fs.remove(yol)?
+d = Defter.ac(yol)?
+d.ekle("NeT kitapçığını oku")
+d.ekle("İlk programı yaz")
+d.bitir(0)?
+d.kaydet()?
+tekrar = Defter.ac(yol)?
+tekrar.yaz()
+if Err(e) := d.bitir(9): print("beklenen hata: {e}")
+fs.remove(yol)

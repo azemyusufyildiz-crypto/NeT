@@ -45,12 +45,15 @@ T         = ( yol ["[" targ {"," targ} "]"] | "Self" ["." AD] | ("&" | "~") "[" 
 targ      = T | AD "=" T ;
 
 deyim     = desen ":=" ifade [DEĞİLSE] | "var" desen [":" T] "=" ifade [DEĞİLSE] | desen ":" T "=" ifade [DEĞİLSE] | ifade ;
+            (* `x = ifade`: x tanımsızsa değiştirilebilir yeni bir yerel, değilse atama. `(a, b) = ...` için de geçerlidir. *)
 DEĞİLSE   = "else" GÖVDE("") ;
 ifade     = "if" başlık GÖVDE(":") ["else" (if | GÖVDE(""))] | "while" başlık GÖVDE(":")
           | "for" desen "in" ifade GÖVDE(":") | "loop" GÖVDE(":") | "do" GÖVDE(":") | "unsafe" GÖVDE(":")
           | "when" ifade (ALT{ dal } | ":" dal {"," dal}) | kapanış
           | "return" [ifade] | "break" [ifade] | "continue" | operatörlü ifade
           | ifade "is" desen                       (* Bool; değişken bağlamak için `if desen := değer` *)
+          | "[" ifade ":" ifade {"," ifade ":" ifade} "]" | "[:]"   (* Map *)
+          | AD "(" ifade {"," ifade} ")"   (* alanlar sırayla *)
           | yol "(" [ad ":" [ifade] {"," ...}] [".." ifade] ")" ;   (* alanlı değer; `x:` = `x: x` *)
 başlık    = [desen ":="] ifade ;
 dal       = desen ["if" ifade] "->" GÖVDE("") ;
@@ -73,6 +76,11 @@ Fonksiyon imzaları açık yazılır, gövde içi birleştirme (unification) ile
 3. `&T` ya da `&Box[T]` → `T`, `T` kopyalanabiliyorsa; `T` → `~T`, değiştirilebilir bir yer ise; `List[&T]` → `List[T]` ve `Option[&T]` → `T?`, `T` kopyalanabiliyorsa
 4. `T` → `dyn Trait`, kapanış → `Fn(..)`
 5. `List[T]`, `[T; N]`, `~[T]` ve bunlara referanslar → `&[T]`; `~List[T]`, `~[T; N]` → `~[T]`
+6. `T` → `T?` (`Some`) ve `T` → `T!` (`Ok`), `T` kendisi `Result` ya da `Future` değilse; `()!` beklenirken değer atılır ve `Ok(())` olur
+
+`print` ve `eprint` birden çok değeri aralarına boşluk koyarak yazar. `m[k] = v`, `m` bir `Map` ise `m.insert(k, v)` demektir.
+
+**Üst düzey kod.** Ana dosyada fonksiyon dışındaki deyimler sırayla `main`in gövdesi olur; `main` ayrıca tanımlanamaz. İçlerinde `?` geçiyorsa `main`, `()!` döndürür; `await` geçiyorsa `async` olur. Dönüş tipi yazılmamış ve içinde `?` geçen `main()` de `()!` döndürür. `f(x)` çağrıdır; ardından `=`, `->` ya da girintili gövde gelirse veya parametrelerinde tip varsa fonksiyon tanımıdır.
 
 `l[a..b]` ve `l[a..=b]` dilim (`&[T]`), `~l[a..b]` değiştirilebilir dilim üretir. `String` ve `StringView` için `s[a..b]`, bayt aralığını gösteren `StringView` verir. Aralık indeks yerinde doğrudan yazılmalıdır; bir değişkende tutulan `Range` ile dilim alınamaz.
 

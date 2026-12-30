@@ -6,7 +6,7 @@
 class Cikis extends Error { constructor(kod) { super("çıkış " + kod); this.kod = kod; } }
 
 // modul: Uint8Array; yaz(fd, metin): çıktı. Çıkış kodunu döndürür.
-async function netCalistir(modul, { yaz, girdi = "", klasorler = [] }) {
+async function netCalistir(modul, { yaz, girdi = "", klasorler = [], cevir = s => s }) {
   const mod = await WebAssembly.compile(modul);
   let ex, buf, u8, dv, heap;
   const tara = () => { if (buf !== ex.memory.buffer) { buf = ex.memory.buffer; u8 = new Uint8Array(buf); dv = new DataView(buf); } };
@@ -46,8 +46,8 @@ async function netCalistir(modul, { yaz, girdi = "", klasorler = [] }) {
     dv.setBigInt64(o, BigInt(p), true); dv.setBigInt64(o + 8, BigInt(b.length), true); dv.setBigInt64(o + 16, BigInt(b.length), true);
   };
   let hata = "";
-  const bozuk = m => { hata = m; return -1n; };
-  const panik = (m, yer) => { dok(); yaz(2, `panik: ${m}\n  --> ${yer}\n`); throw new Cikis(101); };
+  const bozuk = m => { hata = cevir(m); return -1n; };
+  const panik = (m, yer) => { dok(); yaz(2, `${cevir("panik")}: ${m[0] === "\x01" ? cevir(m.slice(1)) : m}\n  --> ${yer}\n`); throw new Cikis(101); };
 
   // ---- çıktı
   let ara = [], arada = 0;
@@ -82,7 +82,7 @@ async function netCalistir(modul, { yaz, girdi = "", klasorler = [] }) {
 
   // ---- iş parçacığı ve kilit
   const kilit = new Map(); let sira = 1;
-  const donma = "tarayıcıda iş parçacıkları sırayla çalışır; bu program bir diğerini beklerken kilitlendi";
+  const donma = "\x01tarayıcıda iş parçacıkları sırayla çalışır; bu program bir diğerini beklerken kilitlendi";
   const cagir = (tablo, i, ...a) => { tara(); return ex.table.get(N(dv.getBigInt64(tablo + 8 * i, true)))(...a); };
   const kosDyn = p => {                   // DynFn { veri, tablo } -> çağır, yok et
     tara();
@@ -116,10 +116,11 @@ async function netCalistir(modul, { yaz, girdi = "", klasorler = [] }) {
     round: x => x < 0 ? -Math.floor(-x + 0.5) : Math.floor(x + 0.5) - (x === 0.49999999999999994 ? 1 : 0),
     y_stack_overflow: () => { throw new RangeError("yığın"); },
     y_last_error: o => ver(o, hata),
+    y_local: (p, n, o) => ver(o, cevir(metin(p, n))),
     y_init() {}, y_flush: dok,
     y_exit_flush: k => { dok(); return k; },
     y_exit: k => { dok(); throw new Cikis(N(k) & 255); },
-    y_panic: (p, n, y) => { tara(); let e = N(y); const b = e; if (e) while (u8[e]) e++; panik(metin(p, n), b ? metin(b, e - b) : "<bilinmiyor>"); },
+    y_panic: (p, n, y) => { tara(); let e = N(y); const b = e; if (e) while (u8[e]) e++; panik(metin(p, n), b ? metin(b, e - b) : cevir("<bilinmiyor>")); },
     y_args_len: () => 1n, y_arg: (i, o) => ver(o, "program"),
     y_env_get: () => 0n, y_cwd: o => { ver(o, "/"); return 0n; }, y_os_name: o => ver(o, "tarayıcı"), y_pid: () => 1n,
     y_run: () => bozuk("tarayıcıda program çalıştırılamaz"),
@@ -195,14 +196,14 @@ async function netCalistir(modul, { yaz, girdi = "", klasorler = [] }) {
     if (env[ad]) continue;
     if (ad.startsWith("y_tcp")) env[ad] = () => bozuk(AG);
     else if (typeof Math[ad] === "function") env[ad] = Math[ad];
-    else env[ad] = () => panik(`'${ad}' tarayıcıda yok`, "extern fn");
+    else env[ad] = () => panik(`\x01'${ad}' tarayıcıda yok`, "extern fn");
   }
   ex = (await WebAssembly.instantiate(mod, { env })).exports;
   heap = ex.heap.value;
   try { return ex.main(0, 0n); } catch (e) {
     if (e instanceof Cikis) return e.kod;
     dok();
-    if (e instanceof RangeError || /stack|recursion/i.test(e.message)) { yaz(2, "yığın taştı: sonsuz özyineleme olabilir\n"); return 134; }
+    if (e instanceof RangeError || /stack|recursion/i.test(e.message)) { yaz(2, cevir("yığın taştı: sonsuz özyineleme olabilir") + "\n"); return 134; }
     throw e;
   }
 }

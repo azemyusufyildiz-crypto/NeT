@@ -28,7 +28,7 @@ pub type Random(s: [U64; 4])
     /// [low, high) aralığında yansız tamsayı.
     @track
     pub int(~self, low, high: Int) -> Int
-        if low >= high: panic("boş rastgele aralık: {low}..{high}")
+        if low >= high: panic("\u{1}boş rastgele aralık: {low}..{high}")
         n := (high as U64).wrapping_sub(low as U64)
         limit := U64.max_value() - U64.max_value() % n
         var x = .bits()

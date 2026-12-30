@@ -622,6 +622,7 @@ Uyguladığı trait'ler: Clone, Eq, Hash, Ord, Show
 - `max[T: Ord](a: T, b: T) -> T`
 - `swap[T](a: ~T, b: ~T)`
 - `replace[T](place: ~T, value: T) -> T` — Yerine yeni değer koyar, eskisini döndürür.
+- `local_text(m: String) -> String` — Kütüphane iletisini kullanıcının diline çevirir (NET_LANG ya da sistem dili).
 - `option_copied[T: Clone](o: &T?) -> T?` — Ödünç içeriğin kopyası; derleyici `Option[&T]` yerine `T?` beklenince kendisi çağırır.
 - `fail[T](message: &String) -> Result[T, Error]` — `Err(Error.new(..))` kısaltması.
 

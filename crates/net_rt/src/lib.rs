@@ -4,6 +4,8 @@
 //! Kural: tamsayılar i64, işaretçiler ham. Hata durumunda -1 döner ve ileti
 //! iş parçacığına özel alanda saklanır (`y_last_error`).
 #![allow(clippy::missing_safety_doc)]
+#[path = "../../net/src/dil.rs"]
+mod dil;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_void, CStr};
 use std::io::{BufRead, Read, Write};
@@ -60,7 +62,7 @@ fn io(e: std::io::Error) -> i64 {
         AddrInUse => "adres kullanımda",
         _ => return fail(e),
     };
-    fail(m)
+    fail(dil::rt(m, false))
 }
 fn unit(r: std::io::Result<()>) -> i64 {
     r.map_or_else(io, |_| 0)
@@ -69,6 +71,12 @@ fn unit(r: std::io::Result<()>) -> i64 {
 #[no_mangle]
 pub unsafe extern "C" fn y_last_error(out: *mut YStr) {
     ERR.with(|e| give(out, e.borrow().as_bytes()));
+}
+
+/// Kütüphanenin Türkçe iletisini seçili dile çevirir.
+#[no_mangle]
+pub unsafe extern "C" fn y_local(p: *const u8, n: i64, out: *mut YStr) {
+    give(out, dil::rt(&text(p, n), true).as_bytes());
 }
 
 // ---------------------------------------------------------------- süreç
@@ -94,8 +102,11 @@ pub unsafe extern "C" fn y_panic(p: *const u8, n: i64, loc: *const c_char) {
     y_flush();
     let t = std::thread::current();
     let who = t.name().filter(|n| *n != "main").map(|n| format!(" ({n})")).unwrap_or_default();
-    let l = if loc.is_null() { "<bilinmiyor>".into() } else { CStr::from_ptr(loc).to_string_lossy() };
-    let _ = writeln!(std::io::stderr(), "panik{who}: {}\n  --> {l}", text(p, n));
+    let l = if loc.is_null() { dil::rt("<bilinmiyor>", false).into() } else { CStr::from_ptr(loc).to_string_lossy() };
+    // Kütüphanenin iletileri 1 baytıyla başlar ve çevrilir; programın kendi iletisi olduğu gibi yazılır.
+    let m = text(p, n);
+    let m = m.strip_prefix('\u{1}').map_or(m.clone(), |m| dil::rt(m, false));
+    let _ = writeln!(std::io::stderr(), "{}{who}: {m}\n  --> {l}", dil::rt("panik", false));
     std::process::exit(101)
 }
 #[no_mangle]
@@ -366,7 +377,7 @@ pub unsafe extern "C" fn y_thread_spawn(f: *mut DynFn) -> *mut u8 {
     let p = SendPtr(f);
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let r = std::thread::Builder::new().name(format!("iş parçacığı {n}")).stack_size(4 << 20).spawn(move || {
+    let r = std::thread::Builder::new().name(dil::rt(&format!("iş parçacığı {n}"), false)).stack_size(4 << 20).spawn(move || {
         let p = p;
         let f = p.0.read();
         ((*f.vt)[1])(f.data);

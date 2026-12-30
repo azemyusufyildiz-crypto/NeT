@@ -1216,7 +1216,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
             StmtK::Bounds(l, n) => {
                 let i = self.def(format!("load i64, ptr %l{l}"));
                 let c = self.def(format!("icmp uge i64 {i}, {n}"));
-                self.panic_if(&c, &format!("dizi indeksi sınır dışında (uzunluk {n})"), sp);
+                self.panic_if(&c, &format!("\x01dizi indeksi sınır dışında (uzunluk {n})"), sp);
             }
             StmtK::Call { f, substs, args, dest } => {
                 let sub: Vec<Ty> = substs.iter().map(|t| t.subst(&self.s)).collect();
@@ -1331,7 +1331,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                         if !self.g.release {
                             let Ty::Int(k) = &t else { unreachable!() };
                             let c = self.def(format!("icmp eq {st} {v}, {}", k.range().0));
-                            self.panic_if(&c, "tamsayı taşması: işaret değiştirme", sp);
+                            self.panic_if(&c, "\x01tamsayı taşması: işaret değiştirme", sp);
                         }
                         self.def(format!("sub {st} 0, {v}"))
                     }
@@ -1553,18 +1553,18 @@ impl<'g, 'a> FnGen<'g, 'a> {
                     self.g.decls.insert(format!("declare {{{st}, i1}} @{f}({st}, {st})"));
                     let p = self.def(format!("call {{{st}, i1}} @{f}({st} {x}, {st} {y})"));
                     let c = self.def(format!("extractvalue {{{st}, i1}} {p}, 1"));
-                    self.panic_if(&c, &format!("tamsayı taşması: '{}' işlemi {} sınırını aştı", op.text(), self.g.p.show(t)), sp);
+                    self.panic_if(&c, &format!("\x01tamsayı taşması: '{}' işlemi {} sınırını aştı", op.text(), self.g.p.show(t)), sp);
                     self.def(format!("extractvalue {{{st}, i1}} {p}, 0"))
                 }
             }
             Div | Rem => {
                 let z = self.def(format!("icmp eq {st} {y}, 0"));
-                self.panic_if(&z, "sıfıra bölme", sp);
+                self.panic_if(&z, "\x01sıfıra bölme", sp);
                 if signed {
                     let a = self.def(format!("icmp eq {st} {x}, {min}"));
                     let b = self.def(format!("icmp eq {st} {y}, -1"));
                     let c = self.def(format!("and i1 {a}, {b}"));
-                    self.panic_if(&c, "tamsayı taşması: bölme", sp);
+                    self.panic_if(&c, "\x01tamsayı taşması: bölme", sp);
                 }
                 let i = match (op, signed) {
                     (Div, true) => "sdiv",
@@ -1582,7 +1582,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 if !self.g.release {
                     let s2 = self.g.scalar(&bt).unwrap();
                     let c = self.def(format!("icmp uge {s2} {y}, {bits}"));
-                    self.panic_if(&c, "kaydırma miktarı tipin bit sayısını aşıyor", sp);
+                    self.panic_if(&c, "\x01kaydırma miktarı tipin bit sayısını aşıyor", sp);
                 }
                 y = self.cast(&y, &bt, t);
                 let m = self.def(format!("and {st} {y}, {}", bits - 1));

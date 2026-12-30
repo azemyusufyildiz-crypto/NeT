@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>NeT deneme sayfası</title>
-<meta name="claude:search" content="NeT programlama dilini kurulum yapmadan tarayıcıda deneme sayfası. Solda kod yazılan düzenleyici, sağda nane yeşili alanda programın çıktısı ya da Türkçe derleyici iletileri. Hazır örnekler, biçimlendirme ve girdi kutusu var. Oyun alanı, playground, çevrim içi derleyici.">
+<meta name="claude:search" content="NeT programlama dilini kurulum yapmadan tarayıcıda deneme sayfası. Solda kod yazılan düzenleyici, sağda nane yeşili alanda programın çıktısı ya da Türkçe ya da İngilizce derleyici iletileri. Hazır örnekler, biçimlendirme ve girdi kutusu var. Oyun alanı, playground, çevrim içi derleyici.">
 <link rel="icon" href="net.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;700&display=swap">
 <style>
@@ -49,18 +49,19 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 <header>
   <h1><img src="net.svg" alt="" width="36" height="36">NeT</h1>
   <select id="ornek" aria-label="Örnek seç"></select>
+  <button id="dil" type="button" lang="en">English</button>
   <button id="bicim" type="button">Biçimlendir</button>
   <button id="calistir" type="button" disabled>Çalıştır</button>
 </header>
 <main>
   <section class="sol" aria-label="Kod">
     <div class="duzen"><pre id="no" aria-hidden="true"></pre><div class="kat"><div class="ic"><pre id="renk" aria-hidden="true"></pre><textarea id="kod" aria-label="NeT kodu" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div></div></div>
-    <div class="girdi"><label for="girdi">Programın girdisi</label><textarea id="girdi" spellcheck="false" autocapitalize="off"></textarea></div>
+    <div class="girdi"><label for="girdi" id="girdiad">Programın girdisi</label><textarea id="girdi" spellcheck="false" autocapitalize="off"></textarea></div>
   </section>
   <section class="sag" aria-label="Çıktı">
     <h2 id="durum" aria-live="polite">Derleyici yükleniyor</h2>
     <pre id="cikti" tabindex="0"></pre>
-    <p class="not">Kod bu sayfadan çıkmaz, derleyici tarayıcınızda çalışır. İş parçacıkları burada sırayla ilerler, bekleme süreleri atlanır ve ağ yoktur.</p>
+    <p class="not" id="not">Kod bu sayfadan çıkmaz, derleyici tarayıcınızda çalışır. İş parçacıkları burada sırayla ilerler, bekleme süreleri atlanır ve ağ yoktur.</p>
   </section>
 </main>
 <script src="ornekler.js"></script>
@@ -70,7 +71,15 @@ const $ = i => document.getElementById(i), kod = $("kod"), girdi = $("girdi"), c
 const sakla = (k, v) => { try { localStorage.setItem("net2." + k, v); } catch {} };
 const bul = k => { try { return localStorage.getItem("net2." + k); } catch { return null; } };
 const kac = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
-const SOZ = /(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"|`[^`]*`)|\b(var|const|if|else|when|do|for|in|while|loop|break|continue|return|trait|type|is|use|pub|async|await|move|unsafe|extern|from|and|or|not|as|true|false|test|macro|dyn|self|Self)\b/g;
+// İki dilde sayfa metinleri.
+const T = {
+  tr: { obur: "English", ornek: "Örnek seç", bicim: "Biçimlendir", calistir: "Çalıştır", durdur: "Durdur", girdi: "Programın girdisi", kendi: "Kendi kodum", yuk: "Derleyici yükleniyor", sat: "satır", sut: "sütun", once: "Önce sözdizimi hatasını düzeltin", bicimli: "Biçimlendirildi", calisiyor: "Çalışıyor", derlenmedi: "Derlenmedi", cikis: "Çıkış kodu", kisa: "1 ms'den kısa sürdü", surdu: n => n + " ms sürdü", beklenmez: "Beklenmeyen hata", durdu: "Durduruldu", acilmadi: "Derleyici açılamadı", derle: "Derleniyor", yenile: "Sayfayı yenileyin ya da başka bir tarayıcı deneyin.", uzun: "çıktı çok uzun, kesildi", kodad: "NeT kodu", ciktiad: "Çıktı",
+    not: "Kod bu sayfadan çıkmaz, derleyici tarayıcınızda çalışır. İş parçacıkları burada sırayla ilerler, bekleme süreleri atlanır ve ağ yoktur." },
+  en: { obur: "Türkçe", ornek: "Choose an example", bicim: "Format", calistir: "Run", durdur: "Stop", girdi: "Program input", kendi: "My code", yuk: "Loading compiler", sat: "line", sut: "column", once: "Fix the syntax error first", bicimli: "Formatted", calisiyor: "Running", derlenmedi: "Did not compile", cikis: "Exit code", kisa: "took under 1 ms", surdu: n => "took " + n + " ms", beklenmez: "Unexpected error", durdu: "Stopped", acilmadi: "Compiler could not start", derle: "Compiling", yenile: "Reload the page or try another browser.", uzun: "output too long, cut off", kodad: "NeT code", ciktiad: "Output",
+    not: "Your code stays on this page, the compiler runs in your browser. Threads run one after another here, waits are skipped and there is no network." },
+};
+let dil = bul("dil") || (/^tr/i.test(navigator.language) ? "tr" : "en"), t = T[dil], ornekler = orneklerDilde(dil === "en");
+const SOZ = /(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"|`[^`]*`)|(?<![\p{L}\p{N}_])(var|const|if|else|when|do|for|in|while|loop|break|continue|return|trait|type|is|use|pub|async|await|move|unsafe|extern|from|and|or|not|as|true|false|test|macro|dyn|self|Self)(?![\p{L}\p{N}_])/gu;
 let hataSatiri = 0;
 const boya = () => {
   let o = "", i = 0; const s = kod.value;
@@ -83,17 +92,17 @@ const yaz = t => { kod.focus(); kod.select(); if (!document.execCommand("insertT
 const degisti = () => { hataSatiri = 0; boya(); sakla("kod", kod.value); };
 
 const ISCI = `
-let d;
+let d, cevir;
 onmessage = async ({ data: m }) => {
   try {
-    if (m.bayt) { d = await netDerleyici(m.bayt); postMessage({ hazir: 1 }); return; }
+    if (m.bayt) { d = await netDerleyici(m.bayt, m.en); cevir = await d.cevirici(); postMessage({ hazir: 1 }); return; }
     if (m.bicim !== undefined) { postMessage({ bicim: await d.bicimle(m.bicim) }); return; }
     const r = await d.derle(m.kod);
     postMessage({ derlendi: r.tamam, ileti: r.ileti });
     if (!r.tamam) return;
     let n = 0;
-    const t = performance.now(), yaz = (fd, s) => { if (n > 400000) return; n += s.length; postMessage({ yaz: n > 400000 ? "\\n... çıktı çok uzun, kesildi\\n" : s }); };
-    const k = await netCalistir(r.modul, { yaz, girdi: m.girdi });
+    const t = performance.now(), yaz = (fd, s) => { if (n > 400000) return; n += s.length; postMessage({ yaz: n > 400000 ? "\\n... " + m.uzun + "\\n" : s }); };
+    const k = await netCalistir(r.modul, { yaz, girdi: m.girdi, cevir });
     postMessage({ bitti: k, sure: performance.now() - t });
   } catch (e) { postMessage({ coktu: String(e && e.message || e) }); }
 };`;
@@ -102,15 +111,15 @@ const baslat = () => new Promise((tamam, red) => {
   isci = new Worker(adres);
   isci.onmessage = ({ data: m }) => { if (m.hazir) { isci.onmessage = al; tamam(); } else red(new Error(m.coktu)); };
   isci.onerror = e => red(new Error(e.message));
-  isci.postMessage({ bayt });
+  isci.postMessage({ bayt, en: dil === "en" });
 });
-const mod = b => { mesgul = b; dugme.textContent = b ? "Durdur" : "Çalıştır"; $("bicim").disabled = b; };
+const mod = b => { mesgul = b; dugme.textContent = b ? t.durdur : t.calistir; $("bicim").disabled = b; };
 const iletiler = (s, hata) => {
   cikti.classList.toggle("hata", hata);
   for (const l of s.trimEnd().split("\n")) {
     const m = /program\.nt:(\d+):(\d+)/.exec(l);
     if (m) {
-      const b = document.createElement("button"); b.type = "button"; b.textContent = `satır ${m[1]}, sütun ${m[2]}`;
+      const b = document.createElement("button"); b.type = "button"; b.textContent = `${t.sat} ${m[1]}, ${t.sut} ${m[2]}`;
       b.onclick = () => git(+m[1], +m[2]);
       cikti.append(l.slice(0, m.index), b, l.slice(m.index + m[0].length) + "\n");
       if (hata && !hataSatiri) { hataSatiri = +m[1]; boya(); }
@@ -126,26 +135,41 @@ const git = (l, c) => {
 const al = ({ data: m }) => {
   if (m.bicim !== undefined) {
     mod(false);
-    if (m.bicim === null) durum.textContent = "Önce sözdizimi hatasını düzeltin"; else { if (m.bicim !== kod.value) yaz(m.bicim); durum.textContent = "Biçimlendirildi"; }
+    if (m.bicim === null) durum.textContent = t.once; else { if (m.bicim !== kod.value) yaz(m.bicim); durum.textContent = t.bicimli; }
   } else if (m.derlendi !== undefined) {
     if (m.ileti) iletiler(m.ileti, !m.derlendi);
-    if (m.derlendi) { if (m.ileti) cikti.append("\n"); durum.textContent = "Çalışıyor"; } else { durum.textContent = "Derlenmedi"; mod(false); }
+    if (m.derlendi) { if (m.ileti) cikti.append("\n"); durum.textContent = t.calisiyor; } else { durum.textContent = t.derlenmedi; mod(false); }
   } else if (m.yaz !== undefined) cikti.append(m.yaz);
-  else if (m.bitti !== undefined) { durum.textContent = m.bitti ? `Çıkış kodu ${m.bitti}` : `${m.sure < 1 ? "1 ms'den kısa" : Math.round(m.sure) + " ms"} sürdü`; mod(false); }
-  else if (m.coktu) { durum.textContent = "Beklenmeyen hata"; cikti.append(m.coktu); mod(false); }
+  else if (m.bitti !== undefined) { durum.textContent = m.bitti ? `${t.cikis} ${m.bitti}` : m.sure < 1 ? t.kisa : t.surdu(Math.round(m.sure)); mod(false); }
+  else if (m.coktu) { durum.textContent = t.beklenmez; cikti.append(m.coktu); mod(false); }
 };
 const kos = async () => {
   if (mesgul) {
-    isci.terminate(); durum.textContent = "Durduruldu"; dugme.disabled = true;
-    try { await baslat(); } catch (e) { durum.textContent = "Derleyici açılamadı"; cikti.textContent = e.message; return; }
+    isci.terminate(); durum.textContent = t.durdu; dugme.disabled = true;
+    try { await baslat(); } catch (e) { durum.textContent = t.acilmadi; cikti.textContent = e.message; return; }
     dugme.disabled = false; mod(false); return;
   }
-  cikti.textContent = ""; cikti.classList.remove("hata"); hataSatiri = 0; boya(); durum.textContent = "Derleniyor"; mod(true);
-  isci.postMessage({ kod: kod.value, girdi: girdi.value });
+  cikti.textContent = ""; cikti.classList.remove("hata"); hataSatiri = 0; boya(); durum.textContent = t.derle; mod(true);
+  isci.postMessage({ kod: kod.value, girdi: girdi.value, uzun: t.uzun });
 };
 
-sec.innerHTML = `<option value="">Kendi kodum</option>` + ORNEKLER.map(o => `<option value="${o.ad}">${o.baslik}</option>`).join("");
-const ac = ad => { const o = ORNEKLER.find(o => o.ad === ad); if (!o) return false; yaz(o.kod); girdi.value = o.girdi || ""; sakla("girdi", girdi.value); sec.value = ad; kod.setSelectionRange(0, 0); cikti.textContent = ""; return true; };
+const sayfaDili = () => {
+  t = T[dil]; ornekler = orneklerDilde(dil === "en"); document.documentElement.lang = dil;
+  $("dil").textContent = t.obur; $("dil").lang = dil === "en" ? "tr" : "en"; $("bicim").textContent = t.bicim; dugme.textContent = t.calistir;
+  $("girdiad").textContent = t.girdi; $("not").textContent = t.not; sec.ariaLabel = t.ornek; kod.ariaLabel = t.kodad; document.querySelector(".sag").ariaLabel = t.ciktiad;
+  const v = sec.value; sec.innerHTML = `<option value="">${t.kendi}</option>` + ornekler.map(o => `<option value="${o.ad}">${o.baslik}</option>`).join(""); sec.value = v;
+};
+sayfaDili(); durum.textContent = t.yuk;
+// Dil değişince derleyici yeni dilde yeniden açılır; elle yazılmış koda dokunulmaz.
+$("dil").onclick = async () => {
+  if (dugme.disabled) return;
+  dil = dil === "tr" ? "en" : "tr"; sakla("dil", dil);
+  const o = ornekler.find(o => o.kod === kod.value); sayfaDili();
+  isci.terminate(); dugme.disabled = true; mod(false);
+  try { await baslat(); } catch (e) { durum.textContent = t.acilmadi; cikti.textContent = e.message; return; }
+  dugme.disabled = false; if (o) ac(o.ad); kos();
+};
+const ac = ad => { const o = ornekler.find(o => o.ad === ad); if (!o) return false; yaz(o.kod); girdi.value = o.girdi || ""; sakla("girdi", girdi.value); sec.value = ad; kod.setSelectionRange(0, 0); cikti.textContent = ""; return true; };
 sec.onchange = () => { if (ac(sec.value) && !dugme.disabled) { if (mesgul) return; kos(); } };
 kod.oninput = () => { sec.value = ""; degisti(); };
 girdi.oninput = () => sakla("girdi", girdi.value);
@@ -168,8 +192,8 @@ addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.meta
 
 const ac_ilk = d => {
   if (d && d.kod !== undefined) { kod.value = d.kod; girdi.value = d.girdi; sec.value = d.sec; }
-  else if (bul("kod")) { kod.value = bul("kod"); girdi.value = bul("girdi") || ""; sec.value = ORNEKLER.find(o => o.kod === kod.value)?.ad || ""; }
-  else { const o = ORNEKLER.find(o => "#" + o.ad === location.hash) || ORNEKLER[0]; kod.value = o.kod; girdi.value = o.girdi || ""; sec.value = o.ad; }
+  else if (bul("kod")) { kod.value = bul("kod"); girdi.value = bul("girdi") || ""; sec.value = ornekler.find(o => o.kod === kod.value)?.ad || ""; }
+  else { const o = ornekler.find(o => "#" + o.ad === location.hash) || ornekler[0]; kod.value = o.kod; girdi.value = o.girdi || ""; sec.value = o.ad; }
   boya();
 };
 const hot = window.claude?.hot;
@@ -182,12 +206,12 @@ hot?.ready ? hot.ready(ac_ilk) : ac_ilk(hot?.data);
     const [a, b, r] = await Promise.all([metin("calisma.js"), metin("derleyici.js"), fetch("net.wasm")]);
     if (!r.ok) throw new Error("net.wasm: " + r.status);
     const p = []; let n = 0;
-    for (const o = r.body.getReader(); ;) { const { done, value } = await o.read(); if (done) break; p.push(value); n += value.length; durum.textContent = `Derleyici yükleniyor, ${(n / 1048576).toFixed(1).replace(".", ",")} MB`; }
+    for (const o = r.body.getReader(); ;) { const { done, value } = await o.read(); if (done) break; p.push(value); n += value.length; durum.textContent = `${t.yuk}, ${(n / 1048576).toLocaleString(dil, { maximumFractionDigits: 1 })} MB`; }
     bayt = new Uint8Array(n); n = 0; for (const x of p) { bayt.set(x, n); n += x.length; }
     adres = URL.createObjectURL(new Blob([a, "\n", b.replace('"use strict";', ""), ISCI], { type: "text/javascript" }));
     await baslat();
     dugme.disabled = false; kos();
-  } catch (e) { durum.textContent = "Derleyici açılamadı"; cikti.textContent = e.message + "\nSayfayı yenileyin ya da başka bir tarayıcı deneyin."; }
+  } catch (e) { durum.textContent = t.acilmadi; cikti.textContent = e.message + "\n" + t.yenile; }
 })();
 }
 </script>

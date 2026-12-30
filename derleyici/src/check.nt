@@ -354,6 +354,18 @@ Check
                 None ->
                     .mismatch(s, &w, &g)
                     .bad(s)
+        // `T?` ve `T!` beklenirken düz değer: `Some(..)` / `Ok(..)` kendiliğinden eklenir.
+        for (n, v) in [("Option", 1), ("Result", 0)]
+            Some(a) := .is_lang_adt(&w, n) else continue
+            var x = g.clone()
+            while Ty.Ref(_, t) := &x: x = .inf.sh(t)
+            same := (when (&x, &w): (Ty.Adt(i, _), Ty.Adt(j, _)) -> i == j, _ -> false)
+            other := .is_lang_adt(&x, "Result").is_some() or .is_lang_adt(&x, "Future").is_some()
+            unit := .inf.sh(&a[0]).is_unit()
+            if same or other or (x is Ty.Infer(_) and not .inf.is_int_lit(&x)): continue
+            if not unit and not .inf.can_unify(&a[0], &x) and not .inf.can_unify(&a[0], &g): continue
+            e := .discard_to(e, &a[0])
+            return ex(EK.Adt(v, [(0, e)], None), w, s)
         when (&w, &g)
             (Ty.Infer(_), _) | (_, Ty.Infer(_)) if not (when (&w, &g): (Ty.Ref(..), Ty.Infer(_)) if .inf.is_int_lit(&g) -> true, _ -> false) ->
                 if .inf.unify(&w, &g): return e
@@ -488,7 +500,7 @@ Check
                         .p.err(
                             Diag.error("E0207", s, "'{n}' değiştirilemez")
                                 .label(sp, "burada değişmez olarak tanımlandı")
-                                .help("değiştirilebilir yapmak için `var {n}` yazın"),
+                                .help("değiştirilebilir yapmak için `:=` yerine `=` kullanın ya da `var {n}` yazın"),
                         )
             EK.Field(b, _) | EK.ArrIndex(b, _) -> .make_mut(b)
             EK.Deref(b) -> when .inf.sh(&b.ty)
@@ -555,12 +567,41 @@ Check
 
     // ------------------------------------------------------------ bloklar
 
+    /// Tek adın ilk ataması için desen; bool: gerçekten yeni bir ad mı.
+    fresh_bind(self, e: &ast.Expr) -> (Bool, ast.Pat)?
+        ExprK.String(n) := &e.kind else return None
+        if n == "_": return Some((false, ast.Pat(kind: ast.PatK.Wild, span: e.span)))
+        if .find_local(n).is_some() or .p.lookup(.sc.module, n) is Some(Def.Const(_)): return None
+        Some((true, ast.Pat(kind: ast.PatK.Bind(n.clone(), false), span: e.span)))
+
+    /// Tanımlanmamış bir ada (ya da adlardan oluşan demete) ilk atama.
+    fresh_assign(self, e: &ast.Expr) -> Option[(ast.Pat, &ast.Expr)] from e
+        ExprK.Assign(None, l, r) := &e.kind else return None
+        when &l.kind
+            ExprK.Tuple(v) ->
+                var ps: List[ast.Pat] = []
+                var yeni = false
+                for x in v
+                    (y, p) := .fresh_bind(x)?
+                    yeni = yeni or y
+                    ps.push(p)
+                if yeni: Some((ast.Pat(kind: ast.PatK.Tuple(ps), span: l.span), &**r)) else None
+            _ ->
+                (y, p) := .fresh_bind(l)?
+                if y: Some((p, &**r)) else None
+
     block(~self, b: &ast.Block, want: Option[&Ty]) -> Expr
         .scopes.push(Map.new())
         var out = []
         var diverges = false
         var warned = false
-        for s in &b.stmts
+        // Son satırdaki ilk atama da tanımdır.
+        var hepsi: List[&ast.Stmt] = b.stmts.iter().collect()
+        son: ast.Stmt? = when &b.tail
+            Some(t) if .fresh_assign(t).is_some() -> Some(ast.Stmt.Expr((**t).clone()))
+            _ -> None
+        if Some(s) := &son: hepsi.push(s)
+        for s in hepsi
             if diverges and not warned
                 warned = true
                 sp := when s
@@ -585,6 +626,15 @@ Check
                         h)
                     p := .pat(pat, &e.ty.clone(), BindMode.Value, *mutable)
                     out.push(Stmt.Let(p, e, els))
+                // `x = 5`: `x` henüz yoksa değiştirilebilir bir değişken tanımlar.
+                ast.Stmt.Expr(e) if .fresh_assign(e).is_some() ->
+                    (pat, init) := .fresh_assign(e).unwrap()
+                    var h = .expr(init, None)
+                    if .inf.sh(&h.ty) == Ty.Never
+                        diverges = true
+                        h.ty = Ty.Error
+                    p := .pat(&pat, &h.ty.clone(), BindMode.Value, true)
+                    out.push(Stmt.Let(p, h, None))
                 ast.Stmt.Expr(e) ->
                     unit := Ty.unit()
                     blocky := e.kind is ExprK.If(..) | ExprK.IfLet(..) | ExprK.Match(..) | ExprK.Block(_) | ExprK.Unsafe(_)
@@ -592,7 +642,7 @@ Check
                     if .inf.sh(&h.ty) == Ty.Never: diverges = true
                     .warn_unused(&h)
                     out.push(Stmt.Expr(h))
-        tail := b.tail.as_ref().map(t =>
+        tail := b.tail.as_ref().filter(_ => son.is_none()).map(t =>
             h := .expr(t, want)
             Box.new(when want
                 Some(w) if .inf.sh(w).is_unit() -> .discard_to(h, w)
@@ -796,6 +846,8 @@ Check
                 r := .ret.clone()
                 v := when v
                     Some(v) -> Some(Box.new(.expect(v, &r)))
+                    None if .is_lang_adt(&r, "Result").is_some_and(a => .inf.sh(&a[0]).is_unit()) ->
+                        Some(Box.new(.coerce(ex(EK.Zst, Ty.unit(), s), &r)))
                     None ->
                         if not .inf.unify(&r, &Ty.unit())
                             t := .show(&r)
@@ -1081,7 +1133,29 @@ Check
                 None ->
                     h := .expr(b, None)
                     return .method(h, name, args, want, s)
-        if Some(Path.Fn(id)) := .path(f)
+        to := .path(f)
+        // `Kisi("Ada", 36)`: alanlar sırayla.
+        if Some(Path.Ty(t)) := &to
+            if Ty.Adt(i, _) := t
+                if not .p.adts[*i].is_enum and not .p.adts[*i].variants.is_empty()
+                    names: List[String] = .p.adts[*i].variants[0].fields.iter().map(f => f.name.clone()).collect()
+                    if names.len() != args.len()
+                        m := "'{.p.adts[*i].name}' {names.len()} alan bekliyor, {args.len()} verildi"
+                        .p.err(Diag.error("E0214", s, m).help("alanlar: {names.join(", ")}"))
+                        return .bad(s)
+                    var fs: List[(ast.Ident, ast.Expr)] = []
+                    for (k, name) in names.into_iter().enumerate(): fs.push((ast.Ident(name:, span: args[k].span), args[k].clone()))
+                    return .struct_of(t.clone(), &fs, None, want, s)
+        if Some(Path.Fn(id)) := to
+            // `print(a, b)`: değerler boşlukla ayrılır.
+            printer := id == .lang_fn("print") or id == .lang_fn("eprint")
+            if printer and args.len() != 1
+                var v: List[ast.InterpPart] = []
+                for (i, a) in args.iter().enumerate()
+                    if i > 0: v.push(ast.InterpPart.Lit(" "))
+                    v.push(ast.InterpPart.Expr(a.clone(), ""))
+                kind := if v.is_empty(): ExprK.Str("") else ExprK.Interp(v)
+                return .call(f, &[ast.Expr(kind:, span: s)], want, s)
             sp := if ExprK.Field(_, n) := &f.kind: n.span else f.span
             sub := .instantiate(id, [], sp)
             return .call_fn(id, sub, hargs, want, s)
@@ -1350,7 +1424,10 @@ Check
         .bad(s)
 
     index(~self, b, i: &ast.Expr, s: Span) -> Expr
-        var cur = .expr(b, None)
+        h := .expr(b, None)
+        .index_of(h, i, s)
+    index_of(~self, h: Expr, i: &ast.Expr, s: Span) -> Expr
+        var cur = h
         orig := cur.ty.clone()
         if .inf.sh(&orig) == Ty.Error: return .bad(s)
         tr := .p.lang.traits["Index"]
@@ -1520,7 +1597,18 @@ Check
             if n == "_"
                 h := .expr(b, None)
                 return ex(EK.Block([Stmt.Expr(h)], None), u, s)
-        var l = .expr(a, None)
+        var l = when &a.kind
+            ExprK.Index(m, k) if op.is_none() and not k.kind is ExprK.Range(..) ->
+                h := .expr(m, None)
+                var t = .inf.sh(&h.ty)
+                while Ty.Ref(_, x) := &t: t = .inf.sh(x)
+                // `m[k] = v`: anahtar yoksa eklenir.
+                if .is_lang_adt(&t, "Map").is_some()
+                    n := ast.Ident(name: "insert", span: a.span)
+                    h := .method(h, &n, &[(**k).clone(), b.clone()], None, s)
+                    return ex(EK.Block([Stmt.Expr(h)], None), u, s)
+                .index_of(h, k, a.span)
+            _ -> .expr(a, None)
         if .inf.sh(&l.ty) == Ty.Error
             .expr(b, None)
             return .bad(s)
@@ -1636,6 +1724,9 @@ Check
 
     struct_lit(~self, t: &TypeExpr, fs: &[(ast.Ident, ast.Expr)], base: Option[&ast.Expr], w: Option[&Ty], s: Span) -> Expr
         t := .ty(t)
+        .struct_of(t, fs, base, w, s)
+
+    struct_of(~self, t: Ty, fs: &[(ast.Ident, ast.Expr)], base: Option[&ast.Expr], w: Option[&Ty], s: Span) -> Expr
         Ty.Adt(i, args) := &t else
             if t != Ty.Error
                 .err("E0222", s, "yalnızca alanlı tipler bu biçimde kurulabilir")

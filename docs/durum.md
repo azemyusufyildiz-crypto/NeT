@@ -9,7 +9,7 @@ Bu bir ilk sürümdür: uçtan uca çalışır ve sınanmıştır, ama üretim i
 | Lexer, token, parser, AST, semantic analyzer, type checker | hazır |
 | Ownership, borrow checker | hazır |
 | IR, code generator, runtime | hazır (makine kodu clang/LLVM ile) |
-| Hata iletileri | hazır, Türkçe, konum ve öneri içerir |
+| Hata iletileri | hazır, Türkçe ve İngilizce, konum ve öneri içerir |
 | Alanlı ve seçenekli tipler, pattern matching, trait, ilişkili tip, `dyn`, generics, dilim (`&[T]`) | hazır |
 | Option/Result, `?` | hazır |
 | Closures, modules, makro, `unsafe`, FFI | hazır |
@@ -49,6 +49,9 @@ Bu bir ilk sürümdür: uçtan uca çalışır ve sınanmıştır, ama üretim i
 - `gdb/lldb` için özel gösterim (pretty-printer) yok: `List` ve `String` iç alanlarıyla görünür. Release derlemesinde DWARF üretilmez.
 - Artımlı derleme yok; her derleme standart kütüphaneyi de yeniden denetler (~0,1–0,2 sn).
 - Formatter uzun satırları bölmez. Dil sunucusunda "tüm kullanımları bul" ve "yeniden adlandır" yok; editörlerde elle denenmedi, protokol düzeyinde sınandı.
+
+**Dil desteği**
+- Kitapçık, API referansı ve kütüphane açıklamaları (`///`) yalnızca Türkçedir. Kütüphane isimleri tek dildedir (İngilizce).
 
 **Platform**
 - Yalnızca Android/Termux aarch64 üzerinde denendi. Linux x86-64 ve aarch64 için CI tanımı hazır (`.github/workflows/ci.yml`) ama henüz çalıştırılmadı; Windows ve macOS desteklenmiyor.

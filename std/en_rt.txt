@@ -1,0 +1,65 @@
+panik ⇒ panic
+hata ⇒ error
+<bilinmiyor> ⇒ <unknown>
+iş parçacığı {} ⇒ thread {}
+bulunamadı ⇒ not found
+izin reddedildi ⇒ permission denied
+zaten var ⇒ already exists
+bağlantı reddedildi ⇒ connection refused
+bağlantı karşı tarafça kesildi ⇒ connection reset by peer
+zaman aşımı ⇒ timed out
+adres kullanımda ⇒ address in use
+ayrılmak istenen bellek çok büyük ⇒ requested allocation is too large
+bellek yetersiz ⇒ out of memory
+henüz yazılmadı (todo) ⇒ not written yet (todo)
+doğrulama başarısız ⇒ assertion failed
+eşit değil\n    sol: {}\n    sağ: {} ⇒ not equal\n    left: {}\n    right: {}
+None üzerinde unwrap çağrıldı ⇒ unwrap called on None
+hata üzerinde unwrap çağrıldı: {} ⇒ unwrap called on an error: {}
+geçersiz metin aralığı {}..{} (uzunluk {}) ⇒ invalid string range {}..{} (length {})
+indeks sınır dışında: {} (uzunluk {}) ⇒ index out of bounds: {} (length {})
+ekleme konumu sınır dışında: {} (uzunluk {}) ⇒ insert position out of bounds: {} (length {})
+silme konumu sınır dışında: {} (uzunluk {}) ⇒ remove position out of bounds: {} (length {})
+takas konumu sınır dışında: {}, {} (uzunluk {}) ⇒ swap position out of bounds: {}, {} (length {})
+geçersiz liste aralığı {}..{} (uzunluk {}) ⇒ invalid list range {}..{} (length {})
+geçersiz dilim aralığı {}..{} (uzunluk {}) ⇒ invalid slice range {}..{} (length {})
+parça boyu pozitif olmalı: {} ⇒ chunk size must be positive: {}
+pencere boyu pozitif olmalı: {} ⇒ window size must be positive: {}
+anahtar haritada yok ⇒ key not found in map
+harita çok büyük ⇒ map is too large
+iş parçacığı başlatılamadı: {} ⇒ could not start thread: {}
+boş rastgele aralık: {}..{} ⇒ empty random range: {}..{}
+task.spawn yalnızca async kod içinden çağrılabilir ⇒ task.spawn can only be called from async code
+dizi indeksi sınır dışında (uzunluk {}) ⇒ array index out of bounds (length {})
+tamsayı taşması: işaret değiştirme ⇒ integer overflow: negation
+tamsayı taşması: '{}' işlemi {} sınırını aştı ⇒ integer overflow: '{}' exceeded the range of {}
+tamsayı taşması: bölme ⇒ integer overflow: division
+sıfıra bölme ⇒ division by zero
+kaydırma miktarı tipin bit sayısını aşıyor ⇒ shift amount exceeds the bit width of the type
+geçersiz UTF-8 ⇒ invalid UTF-8
+argüman NUL karakteri içeremez ⇒ an argument cannot contain a NUL character
+JSON hatası ({}:{}): {} ⇒ JSON error ({}:{}): {}
+fazladan karakter ⇒ trailing characters
+beklenmeyen sözcük ⇒ unexpected word
+beklenmeyen son ⇒ unexpected end
+alan adı bekleniyordu ⇒ expected a field name
+':' bekleniyordu ⇒ expected ':'
+',' veya '}' bekleniyordu ⇒ expected ',' or '}'
+',' veya ']' bekleniyordu ⇒ expected ',' or ']'
+beklenmeyen karakter ⇒ unexpected character
+metinde kaçışsız denetim karakteri ⇒ unescaped control character in string
+{}: UTF-8 metin değil (read_bytes kullanın) ⇒ {}: not UTF-8 text (use read_bytes)
+geçersiz tarih: {}-{}-{} ⇒ invalid date: {}-{}-{}
+geçersiz saat: {}:{}:{} ⇒ invalid time: {}:{}:{}
+geçersiz tarih metni: {} ⇒ invalid date text: {}
+geçersiz port: {} ⇒ invalid port: {}
+satır çok uzun ⇒ line too long
+HTTPS desteklenmiyor ⇒ HTTPS is not supported
+geçersiz adres: {} ⇒ invalid address: {}
+adres boşluk içeremez ⇒ an address cannot contain spaces
+geçersiz HTTP yanıtı ⇒ invalid HTTP response
+yığın taştı: sonsuz özyineleme olabilir ⇒ stack overflow: possibly infinite recursion
+tarayıcıda ağ yok ⇒ no network in the browser
+tarayıcıda program çalıştırılamaz ⇒ programs cannot be run in the browser
+tarayıcıda iş parçacıkları sırayla çalışır; bu program bir diğerini beklerken kilitlendi ⇒ threads run one after another in the browser; this program deadlocked waiting for another one
+'{}' tarayıcıda yok ⇒ '{}' is not available in the browser

@@ -1,0 +1,364 @@
+blok yorumu kapatılmamış ⇒ unterminated block comment
+ham metin kapatılmamış: '`' bekleniyordu ⇒ unterminated raw string: expected '`'
+karakter sabiti kapatılmamış ⇒ unterminated character literal
+karakter sabiti tek bir karakter içermeli ve ' ile bitmeli ⇒ a character literal must contain exactly one character and end with '
+beklenmeyen karakter: '{}' ⇒ unexpected character: '{}'
+geçersiz tamsayı sabiti ⇒ invalid integer literal
+sayı sabitinin hemen ardından harf gelemez ⇒ a letter cannot directly follow a number literal
+tamsayı sabiti 64 bite sığmıyor ⇒ integer literal does not fit in 64 bits
+geçersiz unicode kaçışı; örnek: \u{1F600} ⇒ invalid unicode escape; example: \u{1F600}
+bilinmeyen kaçış dizisi: \{} ⇒ unknown escape sequence: \{}
+metin kapatılmamış: '"' bekleniyordu ⇒ unterminated string: expected '"'
+metin içindeki '{' kapatılmamış; süslü parantez yazmak için \{ kullanın ⇒ unterminated '{' inside a string; write \{ for a literal brace
+boş '{}': içine bir ifade yazın veya \\{ \\} kullanın ⇒ empty '{}': put an expression inside or write \{ \}
+satır sonu ⇒ end of line
+dosya sonu ⇒ end of file
+süslü parantez yoktur: bloklar girintiyle, struct değerleri `Ad(alan: değer)` ile yazılır ⇒ there are no braces: blocks use indentation, struct values are written `Name(field: value)`
+isim ⇒ a name
+yeni satır ⇒ a new line
+beklenmeyen girinti ⇒ unexpected indentation
+aynı bloğun satırları aynı hizada başlamalı ⇒ lines of the same block must start at the same column
+',' veya '{}' ⇒ ',' or '{}'
+adsız ⇒ unnamed
+test adı (metin) ⇒ a test name (string)
+tanım (fonksiyon, type, trait, use, const, macro, test) ⇒ a definition (function, type, trait, use, const, macro, test)
+')' (değişken sayıda parametre sonda olmalı) ⇒ ')' (variadic parameters must come last)
+makro gövdesi ⇒ a macro body
+kapanış parantezi ⇒ a closing parenthesis
+alan, varyant ya da metot ⇒ a field, variant or method
+'{}' hem alan hem varyant içeriyor ⇒ '{}' has both fields and variants
+ortak alanları ayrı bir tipe koyun ⇒ move the shared fields into a separate type
+metot ya da 'type' ⇒ a method or 'type'
+'=' veya girintili gövde ⇒ '=' or an indented body
+dizi uzunluğu (tamsayı) ⇒ an array length (integer)
+tip ⇒ a type
+girintili blok ⇒ an indented block
+'{}' veya girintili blok ⇒ '{}' or an indented block
+ifade çok derin iç içe geçmiş ⇒ expression is nested too deeply
+karşılaştırmalar zincirlenemez ⇒ comparisons cannot be chained
+`a < b and b < c` biçiminde yazın ⇒ write `a < b and b < c`
+iç içe demet erişiminde parantez kullanın: (t.0).1 ⇒ use parentheses for nested tuple access: (t.0).1
+indeks tek bir ifade olmalı ⇒ an index must be a single expression
+ifade ⇒ an expression
+desende yalnızca bir '..' olabilir ⇒ a pattern can contain only one '..'
+aralık üst sınırı ⇒ an upper bound for the range
+aralık sınırları aynı türde olmalı ⇒ range bounds must have the same kind
+desende metin içi ifade kullanılamaz ⇒ string interpolation cannot be used in a pattern
+desen ⇒ a pattern
+'{}!' makrosu {} argüman bekliyor, {} verildi ⇒ macro '{}!' expects {} arguments, but {} were given
+makro gövdesinin sonu ⇒ the end of the macro body
+bu makro çağrısında ⇒ in this macro call
+fonksiyon anahtar kelimesiz yazılır: `topla(a, b: Int) -> Int = a + b` ⇒ functions are written without a keyword: `add(a, b: Int) -> Int = a + b`
+değişken `x := değer` ile tanımlanır ⇒ variables are defined with `x := value`
+tipler `type Ad` ile tanımlanır ⇒ types are defined with `type Name`
+trait uygulaması `Tip: Trait`, metotlar `type` gövdesine yazılır ⇒ write a trait implementation as `Type: Trait`, and methods inside the `type` body
+`match` yerine `when` yazın ⇒ write `when` instead of `match`
+`&mut x` yerine `~x` yazın ⇒ write `~x` instead of `&mut x`
+dosya okunamadı: {} ⇒ could not read file: {}
+'{}' yerleşik bir isimdir, yeniden tanımlanamaz ⇒ '{}' is a built-in name and cannot be redefined
+'{}' bu modülde zaten tanımlı ⇒ '{}' is already defined in this module
+modül bulunamadı: {} ⇒ module not found: {}
+std modülleri: {} ⇒ std modules: {}
+'{}' özel; dışarıdan erişmek için 'pub' olmalı ⇒ '{}' is private; it must be 'pub' to be used from outside
+modülde '{}' adlı bir tanım yok ⇒ there is no '{}' in the module
+tanımsız isim: '{}' ⇒ undefined name: '{}'
+'{}' öncesindeki isim bir modül değil ⇒ the name before '{}' is not a module
+'{}' tip argümanı almaz ⇒ '{}' takes no type arguments
+'{}' {} tip argümanı bekliyor, {} verildi ⇒ '{}' expects {} type arguments, but {} were given
+'{}' bir trait, tip değil ⇒ '{}' is a trait, not a type
+dinamik değer için `dyn {}`, generic için `[T: {}]` kullanın ⇒ use `dyn {}` for a dynamic value, `[T: {}]` for a generic
+'{}' bir tip değil ⇒ '{}' is not a type
+'Self' yalnızca type, trait ve uygulama içinde kullanılabilir ⇒ 'Self' can only be used inside a type, trait or implementation
+'{} = ...' yalnızca trait argümanlarında yazılabilir ⇒ '{} = ...' can only be written in trait arguments
+'[T]' tek başına bir tip değil; dilim bir ödünçtür ⇒ '[T]' is not a type on its own; a slice is a borrow
+dilim için `&[T]` ya da `~[T]`, sahipli dizi için `List[T]` yazın ⇒ write `&[T]` or `~[T]` for a slice, `List[T]` for an owned list
+'_' burada kullanılamaz; tipi açıkça yazın ⇒ '_' cannot be used here; write the type explicitly
+'{}' için '{}' adlı bir ilişkili tip yok ⇒ '{}' has no associated type named '{}'
+sınırdaki trait '{}' tipini bildirmeli: `[{}: Trait]`; tip alanlarında ayrı bir tip parametresi kullanın ⇒ the bound's trait must declare type '{}': `[{}: Trait]`; in type fields use a separate type parameter
+trait adı bekleniyordu ⇒ expected a trait name
+'{}' trait'i {} tip argümanı bekliyor, {} verildi ⇒ trait '{}' expects {} type arguments, but {} were given
+'{}' trait'inde '{}' adlı bir ilişkili tip yok ⇒ trait '{}' has no associated type named '{}'
+'{}' trait'inin '{}' ilişkili tipi belirtilmemiş ⇒ associated type '{2}' of trait '{1}' is not specified
+`{}[{} = Tip]` yazın ⇒ write `{}[{} = Type]`
+'{}' bir trait değil ⇒ '{}' is not a trait
+'{}' ilişkili tipi iki kez tanımlanmış ⇒ associated type '{}' is defined twice
+'{}' varyantı iki kez tanımlanmış ⇒ variant '{}' is defined twice
+'{}' alanı iki kez tanımlanmış ⇒ field '{}' is defined twice
+'{}' generic adı zaten kullanılıyor ⇒ generic name '{}' is already in use
+'self' parametresi yalnızca type, trait ve uygulama içindeki metotlarda olabilir ⇒ a 'self' parameter is only allowed in methods of a type, trait or implementation
+'{}' parametresi iki kez tanımlanmış ⇒ parameter '{}' is defined twice
+'from' cümlesindeki '{}' bir parametre değil ⇒ '{}' in the 'from' clause is not a parameter
+async fonksiyonlar ödünç alınmış parametre alamaz veya döndüremez ⇒ async functions cannot take or return borrowed values
+değeri sahipliğiyle geçirin ya da `Shared[T]` ile paylaşın ⇒ pass the value by ownership or share it with `Shared[T]`
+extern "intrinsic" yalnızca standart kütüphanede kullanılabilir ⇒ extern "intrinsic" can only be used in the standard library
+extern fonksiyonun gövdesi olamaz ⇒ an extern function cannot have a body
+fonksiyon gövdesi eksik ⇒ function body is missing
+Send'i elle uygulamak `unsafe Tip: Send` gerektirir ⇒ implementing Send by hand requires `unsafe Type: Send`
+'{}' bu pakette tanımlı değil; ona doğrudan metot eklenemez ⇒ '{}' is not defined in this package; methods cannot be added to it directly
+bir trait tanımlayıp o tip için uygulayın ⇒ define a trait and implement it for that type
+ne trait ne de tip bu pakette tanımlı; bu uygulama başka paketlerle çakışabilir ⇒ neither the trait nor the type is defined in this package; this implementation could conflict with other packages
+Drop, tipin tüm örnekleri için sınırsız uygulanmalı ⇒ Drop must be implemented for all instances of the type, without bounds
+Copy olan bir tip Drop uygulayamaz ⇒ a Copy type cannot implement Drop
+Drop yalnızca `type` ile tanımlanan tiplere uygulanabilir ⇒ Drop can only be implemented for types defined with `type`
+'{}' metodu iki kez tanımlanmış ⇒ method '{}' is defined twice
+ilişkili tip yalnızca trait uygulamasında tanımlanabilir ⇒ an associated type can only be defined in a trait implementation
+'{}' ilişkili tipi '{}' trait'inde yok ⇒ associated type '{}' does not exist in trait '{}'
+'{}' trait'inin eksik ilişkili tipleri: {} ⇒ missing associated types of trait '{}': {}
+`type {} = ...` ekleyin ⇒ add `type {} = ...`
+'{}' tipi kendini doğrudan içeriyor (sonsuz boyut) ⇒ type '{}' directly contains itself (infinite size)
+araya dolaylılık koyun: `Box[T]` veya `List[T]` ⇒ add indirection: `Box[T]` or `List[T]`
+'{}' trait'i '{}' için birden çok kez uygulanmış ⇒ trait '{}' is implemented more than once for '{}'
+ilk uygulama burada ⇒ first implementation is here
+'{}' metodu bu tip için birden çok kez tanımlanmış ⇒ method '{}' is defined more than once for this type
+ilk tanım burada ⇒ first definition is here
+'{}' metodu '{}' trait'inde yok ⇒ method '{}' does not exist in trait '{}'
+'{}' imzası '{}' trait'indekiyle uyuşmuyor ⇒ the signature of '{}' does not match the one in trait '{}'
+'{}' metodu trait'te olmayan bir sınır ekliyor: {}: {} ⇒ method '{}' adds a bound that the trait does not have: {}: {}
+'{}' trait'inin eksik metotları: {} ⇒ missing methods of trait '{}': {}
+'{}' Copy olamaz: '{}' alanının tipi ({}) Copy değil ⇒ '{}' cannot be Copy: the type of field '{}' ({}) is not Copy
+'{}' değişkeni hiç kullanılmıyor ⇒ variable '{}' is never used
+bilerek ise adını `_{}` yapın ⇒ if this is intentional, rename it to `_{}`
+tip uyuşmazlığı: '{}' bekleniyordu, '{}' bulundu ⇒ type mismatch: expected '{}', found '{}'
+değiştirilebilir ödünç açık yazılır: `~değer` ⇒ a mutable borrow is written explicitly: `~value`
+elinizde bir referans var; sahipli kopya için `.clone()` kullanın ⇒ you have a reference; use `.clone()` for an owned copy
+açık dönüşüm yapın: `değer as {}` ⇒ convert explicitly: `value as {}`
+içteki değer için `?`, `when` ya da `.unwrap()` kullanın ⇒ use `?`, `when` or `.unwrap()` to get the inner value
+metnin parçası değiştirilemez ⇒ part of a string cannot be modified
+`~` olmadan `s[a..b]` salt okunur görünüm verir ⇒ without `~`, `s[a..b]` gives a read-only view
+'{}' tipinden dilim alınamaz ⇒ cannot take a slice of type '{}'
+salt okunur dilimden değiştirilebilir dilim alınamaz ⇒ cannot take a mutable slice of a read-only slice
+'{}' değeri ödünç alınmış; sahipliği buradan alınamaz ⇒ '{}' is borrowed; ownership cannot be taken here
+kopya gerekiyorsa `.clone()` kullanın ya da `&` ile ödünç alın ⇒ use `.clone()` if you need a copy, or borrow with `&`
+'{}' trait'i dyn olarak kullanılamaz: '{}' metodu self/~self almalı, generic olmamalı ve Self içermemeli ⇒ trait '{}' cannot be used as dyn: method '{}' must take self/~self, must not be generic and must not mention Self
+Result değeri kullanılmadı; olası hata sessizce yutuluyor ⇒ unused Result; a possible error is silently ignored
+`?` ile iletin, `when` ile ele alın ya da `_ := ...` ile bilerek yok sayın ⇒ propagate it with `?`, handle it with `when`, or ignore it on purpose with `_ := ...`
+async çağrı hiç çalışmayacak; `await` ekleyin ⇒ this async call never runs; add `await`
+'self' değiştirilemez ⇒ 'self' cannot be modified
+metodu `~self` ile tanımlayın ⇒ declare the method with `~self`
+'{}' değiştirilemez ⇒ '{}' cannot be modified
+burada değişmez olarak tanımlandı ⇒ defined as immutable here
+değiştirilebilir yapmak için `:=` yerine `=` kullanın ya da `var {}` yazın ⇒ to make it mutable, use `=` instead of `:=` or write `var {}`
+salt okunur dilim (&[T]) üzerinden değiştirilemez ⇒ cannot modify through a read-only slice (&[T])
+'{}' içeriği yalnızca okunabilir ⇒ the contents of '{}' are read-only
+paylaşımlı referans (&) üzerinden değiştirilemez ⇒ cannot modify through a shared reference (&)
+`~` referans gerekiyor ⇒ a `~` reference is required
+bu koda hiçbir zaman ulaşılamaz ⇒ this code is never reached
+'else' gövdesi return, break, continue ya da panic ile bitmeli ⇒ the 'else' body must end with return, break, continue or panic
+tip adı değer olarak kullanılamaz ⇒ a type name cannot be used as a value
+ham işaretçi okuma/yazma ⇒ raw pointer read/write
+'{}' tipi '*' ile çözülemez ⇒ type '{}' cannot be dereferenced with '*'
+'await' yalnızca async fonksiyon içinde kullanılabilir ⇒ 'await' can only be used inside an async function
+senkron koddan çalıştırmak için `task.run(...)` kullanın ⇒ use `task.run(...)` to run it from synchronous code
+'await' bir Future bekler, '{}' bulundu ⇒ 'await' expects a Future, found '{}'
+'return' bir '{}' değeri döndürmeli ⇒ 'return' must return a value of type '{}'
+'break' yalnızca döngü içinde kullanılabilir ⇒ 'break' can only be used inside a loop
+bu döngüden değerle çıkılmalı: `break değer` ⇒ this loop must be left with a value: `break value`
+yalnızca 'loop' değer döndürebilir ⇒ only 'loop' can produce a value
+'continue' yalnızca döngü içinde kullanılabilir ⇒ 'continue' can only be used inside a loop
+{} güvensizdir ⇒ {} is unsafe
+güvenliğinden eminseniz `unsafe` bloğuna alın ⇒ if you are sure it is safe, put it in an `unsafe` block
+'self' burada yok; metot ilk parametre olarak self almalı ⇒ there is no 'self' here; the method must take self as its first parameter
+'{}' bir modül, değer değil ⇒ '{}' is a module, not a value
+'{}' bir tip, değer değil ⇒ '{}' is a type, not a value
+'{}' bir değerle çağrılmalı: {}(...) ⇒ '{}' must be called with a value: {}(...)
+bunu mu demek istediniz: '{}'? ⇒ did you mean '{}'?
+unsafe fonksiyon değer olarak kullanılamaz ⇒ an unsafe function cannot be used as a value
+sabit kendine başvuruyor ⇒ a constant refers to itself
+'{}' bir makro; `{}!(...)` ile çağırın ⇒ '{}' is a macro; call it with `{}!(...)`
+'{}' bir değer değil ⇒ '{}' is not a value
+'{}' varyantı {} değer bekliyor ⇒ variant '{}' expects {} values
+'{}' burada kullanılamaz ⇒ '{}' cannot be used here
+'{}' tipinde '{}' adlı bir fonksiyon ya da varyant yok ⇒ type '{}' has no function or variant named '{}'
+'{}' tek bir değer bekler ⇒ '{}' expects a single value
+'{}' trait'inde '{}' metodu yok ⇒ trait '{}' has no method '{}'
+'{}' varyantı {} değer bekliyor, {} verildi ⇒ variant '{}' expects {} values, but {} were given
+'{}' çağrısı ⇒ calling '{}'
+'{}' {} argüman bekliyor, {} verildi ⇒ '{}' expects {} arguments, but {} were given
+burada tanımlı ⇒ defined here
+'{}' tipi çağrılamaz ⇒ type '{}' cannot be called
+{} argüman bekleniyordu, {} verildi ⇒ expected {} arguments, but {} were given
+kapanış paylaşımlı referans üzerinden çağrılamaz ⇒ a closure cannot be called through a shared reference
+çağrı kapanışın durumunu değiştirebilir; `~` ile alın ⇒ the call may change the closure's state; take it with `~`
+'{}' çağrısı için tip henüz bilinmiyor; tip belirtin ⇒ the type is not known yet for the call to '{}'; add a type annotation
+'{}' metodu sahiplik ister ama '{}' değeri ödünç alınmış ⇒ method '{}' needs ownership, but '{}' is borrowed
+önce `.clone()` ile kopyalayın ya da ödünç alan bir metot kullanın ⇒ copy it first with `.clone()` or use a method that borrows
+'{}' tipinde '{}' metodu yok ⇒ type '{}' has no method '{}'
+alan erişimi için tip henüz bilinmiyor; tip belirtin ⇒ the type is not known yet for this field access; add a type annotation
+'{}' alanı özel ⇒ field '{}' is private
+'{}' tipinde '{}' alanı yok ⇒ type '{}' has no field '{}'
+metot çağrısı için parantez ekleyin: `.{}()` ⇒ add parentheses to call the method: `.{}()`
+'{}' tipi indekslenemez ⇒ type '{}' cannot be indexed
+'{}!' adlı bir makro yok ⇒ there is no macro named '{}!'
+makro açılımı çok derin (sonsuz özyineleme?) ⇒ macro expansion is too deep (infinite recursion?)
+'{}' operatörü '{}' tipine uygulanamaz ⇒ operator '{}' cannot be applied to type '{}'
+'{}' operatörünün iki yanı farklı tipte: '{}' ve '{}' ⇒ the two sides of operator '{}' have different types: '{}' and '{}'
+birini dönüştürün: `değer as {}` ⇒ convert one of them: `value as {}`
+metin içine değer gömmek için: "... {değer}" ⇒ to put a value inside a string: "... {value}"
+'{}' için işlenen tipleri bilinmiyor; tip belirtin ⇒ the operand types of '{}' are not known; add a type annotation
+tip için `{}` trait'ini uygulayın ⇒ implement trait `{}` for the type
+bu ifadeye atama yapılamaz ⇒ this expression cannot be assigned to
+'{}' tipi '{}' tipine dönüştürülemez ⇒ type '{}' cannot be converted to type '{}'
+tamsayıdan karakter için `Char.from(n)` kullanın (Option döner) ⇒ use `Char.from(n)` to get a character from an integer (returns an Option)
+geçersiz biçim: ':{}' ⇒ invalid format: ':{}'
+örnekler: {x:>8} sağa, {x:<8} sola, {x:^8} ortaya, {x:.2} ondalık, {x:0>4} dolgu ⇒ examples: {x:>8} right, {x:<8} left, {x:^8} center, {x:.2} decimals, {x:0>4} padding
+yalnızca alanlı tipler bu biçimde kurulabilir ⇒ only types with fields can be built this way
+'{}' alanlı bir tip değil ⇒ '{}' is not a type with fields
+'{}' alanı özel; bu tip dışarıdan kurulamaz ⇒ field '{}' is private; this type cannot be built from outside
+'{}' alanı iki kez verilmiş ⇒ field '{}' is given twice
+eksik alanlar: {} ⇒ missing fields: {}
+Option üzerinde '?' yalnızca Option döndüren fonksiyonda kullanılabilir ⇒ '?' on an Option can only be used in a function that returns an Option
+hataya çevirmek için: `.ok_or("mesaj")?` ⇒ to turn it into an error: `.ok_or("message")?`
+'?' yalnızca Result döndüren fonksiyonda kullanılabilir ⇒ '?' can only be used in a function that returns a Result
+fonksiyonun dönüş tipini `T!` yapın (main için `-> ()!`) ⇒ make the function's return type `T!` (`-> ()!` for main)
+hata tipleri farklı: '{}' döndü, fonksiyon '{}' döndürüyor ⇒ error types differ: got '{}', but the function returns '{}'
+`.map_err(|e| ...)` ile dönüştürün ⇒ convert it with `.map_err(e => ...)`
+'?' yalnızca Option ve Result üzerinde çalışır, '{}' bulundu ⇒ '?' only works on Option and Result, found '{}'
+'{}' üzerinde döngü kurulamaz ⇒ cannot loop over '{}'
+tip `Iterator` uygulamalı ya da `iter()` metodu olmalı; sayı aralığı için `0..n` yazın ⇒ the type must implement `Iterator` or have an `iter()` method; for a range of numbers write `0..n`
+kapanış {} parametre almalı, {} yazılmış ⇒ the closure must take {} parameters, but {} were written
+boş aralık deseni ⇒ empty range pattern
+{} öğeli demet deseni '{}' tipine uymuyor ⇒ a tuple pattern with {} elements does not fit type '{}'
+'|' ile birleştirilen desenler aynı değişkenleri bağlamalı ⇒ patterns joined with '|' must bind the same variables
+eksik değişkeni ekleyin ya da dalları ayrı ayrı yazın ⇒ add the missing variable or write the arms separately
+desen '{}' tipiyle uyuşmuyor ⇒ the pattern does not match type '{}'
+'{}' varyantı {} alan içeriyor, desende {} var ⇒ variant '{}' has {} fields, but the pattern has {}
+'{}' tipinde '{}' varyantı yok ⇒ type '{}' has no variant '{}'
+alan deseni alanlı bir tip ister ⇒ a field pattern needs a type with fields
+'{}' alanı yok ⇒ there is no field '{}'
+desende eksik alanlar: {} (yok saymak için `..` ekleyin) ⇒ fields missing in the pattern: {} (add `..` to ignore them)
+tip çıkarılamadı; bir tip belirtin (ör. `x: List[Int] = ...`) ⇒ could not infer the type; write it explicitly (e.g. `x: List[Int] = ...`)
+'{}' kapanışın dışına taşınıyor, ama kapanış birden çok kez çağrılabilir ⇒ '{}' is moved out of the closure, but the closure can be called more than once
+`.clone()` kullanın; tek seferlik kapanış için parametre sınırı `FnOnce` olmalı ⇒ use `.clone()`; for a one-shot closure the parameter bound must be `FnOnce`
+tip çıkarılamadı; bir tip belirtin (ör. `x: Tip = ...`) ⇒ could not infer the type; write it explicitly (e.g. `x: Type = ...`)
+'{}' tipi '{}' sınırını sağlamıyor ⇒ type '{}' does not satisfy the bound '{}'
+tanıma `with {}` ekleyin ya da trait'i elle uygulayın ⇒ add `{}` to the type's definition or implement the trait by hand
+generic parametreye sınır ekleyin: [{}: {}] ⇒ add a bound to the generic parameter: [{}: {}]
+değer ödünç alınmış referans içermemeli; `move` ile sahipliği geçirin veya `Shared[T]` kullanın ⇒ the value must not contain borrowed references; pass ownership with `move` or use `Shared[T]`
+ham işaretçi ve `Future` iş parçacıkları arasında paylaşılamaz; generic parametreye `SendRef` sınırı ekleyin ⇒ raw pointers and `Future` cannot be shared between threads; add a `SendRef` bound to the generic parameter
+bu dala hiçbir zaman ulaşılamaz; önceki dallar tüm durumları kapsıyor ⇒ this arm is never reached; the earlier arms cover every case
+`when` tüm durumları kapsamıyor: '{}' ele alınmamış ⇒ `when` does not cover every case: '{}' is not handled
+eksik dalı ya da `_ -> ...` dalını ekleyin ⇒ add the missing arm or a `_ -> ...` arm
+desen her değere uymaz: '{}' ele alınmamış ⇒ the pattern does not match every value: '{}' is not handled
+`desen := değer else return` ya da `when` kullanın ⇒ use `pattern := value else return` or `when`
+'{}' otomatik türetilemez ⇒ '{}' cannot be derived automatically
+türetilebilenler: Copy, Clone, Show, Eq, Ord, Hash, Default ⇒ derivable traits: Copy, Clone, Show, Eq, Ord, Hash, Default
+Default için ilk varyant alansız olmalı ⇒ for Default, the first variant must have no fields
+derleyici iç hatası: başlatılmamış yerel (_{}); lütfen bu programı bildirin ⇒ internal compiler error: uninitialized local (_{}); please report this program
+geçici değer ⇒ temporary value
+'{}' aynı ifadede iki kez taşınıyor ⇒ '{}' is moved twice in the same expression
+`.clone()` kullanın ya da ödünç alın ⇒ use `.clone()` or borrow it
+taşınmış değer kullanılıyor: '{}' ⇒ use of moved value: '{}'
+değer döngünün önceki turunda taşındı ve kopyalanamıyor; `&` ile ödünç alın ⇒ the value was moved in a previous iteration of the loop and cannot be copied; borrow it with `&`
+sahiplik burada taşındı ⇒ ownership was moved here
+'{}' kopyalanamayan bir kaynak; parametreyi `&` ile ödünç alın ya da `Shared` ile paylaşın ⇒ '{}' is a resource that cannot be copied; borrow the parameter with `&` or share it with `Shared`
+ödünç alınmış {}değerin sahipliği alınamaz (tip: {}) ⇒ cannot take ownership of borrowed value {}(type: {})
+bu tip kopyalanamaz: `&` ile ödünç alın ya da `mem.replace`/`Option.take` kullanın ⇒ this type cannot be copied: borrow it with `&` or use `replace`/`Option.take`
+dizi elemanı taşınamaz ⇒ an array element cannot be moved
+ödünç alın ya da `.clone()` kullanın ⇒ borrow it or use `.clone()`
+'{}' Drop uyguladığı için alanı dışarı taşınamaz ⇒ '{}' implements Drop, so its field cannot be moved out
+tip parametresinin taşıyabileceği referanslar kapsamdan kısa yaşayabilir ⇒ references held by the type parameter may not live as long as the scope
+parametreye `Send` sınırı ekleyin ⇒ add a `Send` bound to the parameter
+fonksiyon referans döndürüyor ama ödünç alınabilecek bir referans parametresi yok ⇒ the function returns a reference but has no reference parameter to borrow from
+sahipli bir değer döndürün (ör. `&String` yerine `String`) ⇒ return an owned value (e.g. `String` instead of `&String`)
+kapanış parametresindeki referans kapanışın dışına kaçıyor ⇒ a reference in the closure's parameter escapes the closure
+referans yalnızca çağrı süresince geçerlidir; saklamak için `.clone()` kullanın ⇒ the reference is only valid during the call; use `.clone()` to keep it
+kapanışın referansı izin verilenden uzun yaşamalı ⇒ the closure's reference would have to live longer than allowed
+kapanıştan referans yerine sahipli değer döndürün (`.clone()`) ⇒ return an owned value from the closure instead of a reference (`.clone()`)
+yakalanan değişkenin değiştirilebilir referansı kapanışın dışına çıkamaz ⇒ a mutable reference to a captured variable cannot leave the closure
+döndürülen referans, imzada kaynak olarak gösterilmeyen bir değerden ödünç alınmış ⇒ the returned reference is borrowed from a value that the signature does not name as a source
+dönüş tipinden sonra kaynağı belirtin: `-> &T from parametre` ⇒ name the source after the return type: `-> &T from parameter`
+bu referans, saklandığı yerden daha kısa yaşayabilir ⇒ this reference may not live as long as the place it is stored in
+iki parametrenin yaşam süreleri ilişkisizdir; sahipli değer kullanın ya da `.clone()` edin ⇒ the lifetimes of the two parameters are unrelated; use an owned value or `.clone()`
+ödünç alınan değer yeterince uzun yaşamıyor ⇒ the borrowed value does not live long enough
+kapanıştan sahipli bir değer döndürün ⇒ return an owned value from the closure
+değiştirilebilir (~) ⇒ mutable (~)
+paylaşımlı (&) ⇒ shared (&)
+{} yeterince uzun yaşamıyor ⇒ {} does not live long enough
+değer burada yok ediliyor, ama ödünç hâlâ kullanılıyor ⇒ the value is destroyed here, but the borrow is still used
+geçici değer burada yok ediliyor ⇒ the temporary value is destroyed here
+değeri önce bir değişkene bağlayın: `x := ...` ⇒ bind the value to a variable first: `x := ...`
+yerel değere referans döndürülemez; değerin kendisini döndürün ⇒ cannot return a reference to a local value; return the value itself
+{} kullanılamaz: {} olarak ödünç alınmış ⇒ {} cannot be used: it is borrowed as {}
+ödünç burada başlıyor ⇒ the borrow starts here
+{} değiştirilemez: hâlâ ödünç alınmış durumda ⇒ {} cannot be modified: it is still borrowed
+{} ~ ile ödünç alınamaz: zaten {} olarak ödünç alınmış ⇒ {} cannot be borrowed with ~: it is already borrowed as {}
+{} taşınamaz: hâlâ ödünç alınmış durumda ⇒ {} cannot be moved: it is still borrowed
+ilk ödünç burada ⇒ the first borrow is here
+ödünç daha sonra burada kullanılıyor ⇒ the borrow is used later here
+{} sayısı {} tipine sığmıyor ({}..={}) ⇒ number {} does not fit in type {} ({}..={})
+koşullu (if'li) dalda değer taşınarak bağlanamaz ⇒ a value cannot be bound by move in an arm with a condition (if)
+eşleşeni ödünç alın: `when &değer` ⇒ borrow the matched value: `when &value`
+'{}' tipi Drop uyguladığı için parçalarına ayrılamaz ⇒ type '{}' implements Drop, so it cannot be taken apart
+kapanış ({}) -> {} ⇒ closure ({}) -> {}
+döngünün her turunda '{}' kopyalanıyor ⇒ '{}' is copied on every iteration of the loop
+`&` ile ödünç alın ya da kopyayı döngüden önce yapın; bilerek ise `.clone()` yazın ⇒ borrow with `&` or make the copy before the loop; if it is intentional, write `.clone()`
+klasör oluşturulamadı: {} ⇒ could not create directory: {}
+{} yazılamadı: {} ⇒ could not write {}: {}
+'{}' çalıştırılamadı ({}); clang kurulu olmalı ya da NET_CC ayarlanmalı ⇒ could not run '{}' ({}); clang must be installed or NET_CC must be set
+bağlama/kod üretimi başarısız:\n{} ⇒ linking/code generation failed:\n{}
+kök modül yok ⇒ no root module
+'main' fonksiyonu bulunamadı: `main() = ...` ekleyin ⇒ 'main' function not found: add `main() = ...`
+'main' parametresiz olmalı ve hiçbir şey ya da `()!` döndürmeli ⇒ 'main' must take no parameters and return nothing or `()!`
+çalışma zamanı kütüphanesi (libnet_rt.a) bulunamadı; NET_HOME ayarlayın ⇒ runtime library (libnet_rt.a) not found; set NET_HOME
+'anahtar = değer' bekleniyordu ⇒ expected 'key = value'
+satır içi tablo hatalı ⇒ invalid inline table
+'{}' iki kez yazılmış ⇒ '{}' is written twice
+{}: [package] name eksik ⇒ {}: [package] name is missing
+{}: geçersiz paket adı '{}' (harf, rakam ve _ kullanın) ⇒ {}: invalid package name '{}' (use letters, digits and _)
+{}: geçersiz bağımlılık adı '{}' ⇒ {}: invalid dependency name '{}'
+{}: '{}' için { path = "..." } ya da { git = "..." } yazın (merkezî kayıt henüz yok) ⇒ {1}: write { path = "..." } or { git = "..." } for '{2}' (there is no central registry yet)
+{}: '{}' için path ya da git'ten biri gerekli ⇒ {}: '{}' needs either path or git
+{}: '{}' içinde bilinmeyen alan '{}' ⇒ {1}: unknown field '{3}' in '{2}'
+{}: geçersiz kütüphane adı ⇒ {}: invalid library name
+git çalıştırılamadı: {} ⇒ could not run git: {}
+geçersiz git kaynağı: {} ⇒ invalid git source: {}
+{}: '{}' sürümü bulunamadı ⇒ {}: version '{}' not found
+'{}' paketi iki farklı kaynaktan isteniyor:\n  {}\n  {} ⇒ package '{}' is requested from two different sources:\n  {}\n  {}
+'{}' bağımlılığı: {} ⇒ dependency '{}': {}
+derleyici iç hatası; lütfen bu programı bildirin ⇒ internal compiler error; please report this program
+'{}' bir değer bekliyor ⇒ '{}' expects a value
+bilinmeyen seçenek: {} ⇒ unknown option: {}
+{}: {} kopyalanıyor ⇒ {}: {} is copied
+program beklenmedik şekilde sonlandı ({}); sonsuz özyineleme yığını taşırmış olabilir ⇒ the program ended unexpectedly ({}); infinite recursion may have overflowed the stack
+üretildi: {} ⇒ built: {}
+Prelude (her zaman görünür) ⇒ Prelude (always in scope)
+Modül `{}` ⇒ Module `{}`
+bilinmeyen komut: '{}' (yardım için: net help) ⇒ unknown command: '{}' (for help: net help)
+dosya bulunamadı: {} ⇒ file not found: {}
+{} bulunamadı; bir dosya verin ya da `net new` ile paket oluşturun ⇒ {} not found; pass a file or create a package with `net new`
+src/main.nt ya da src/lib.nt bulunamadı ⇒ src/main.nt or src/lib.nt not found
+{} hata bulundu ⇒ {} errors found
+çalıştırılacak test yok ⇒ no tests to run
+  geçti   {} ⇒   passed  {}
+paket adı verin: net new <ad> ⇒ give a package name: net new <name>
+geçersiz paket adı '{}' (harfle başlamalı; harf, rakam ve _ içerebilir) ⇒ invalid package name '{}' (must start with a letter; may contain letters, digits and _)
+'{}' zaten var ⇒ '{}' already exists
+'{}' paketi oluşturuldu ⇒ created package '{}'
+{} bulunamadı ⇒ {} not found
+paket adı verin ⇒ give a package name
+'{}' bağımlılıklarda yok ⇒ '{}' is not a dependency
+geçersiz paket adı '{}' ⇒ invalid package name '{}'
+--path ya da --git verin (merkezî paket kaydı henüz yok) ⇒ pass --path or --git (there is no central registry yet)
+kaynak tırnak içeremez ⇒ the source cannot contain quotes
+{} bağımlılık çözüldü ⇒ resolved {} dependencies
+bulunamadı: {} ⇒ not found: {}
+biçimsiz: ⇒ not formatted:
+biçimlendi: ⇒ formatted:
+{}. satırda sözdizimi hatası: {} ⇒ syntax error on line {}: {}
+iç hata: biçimlendirme kodu değiştirecekti, dosyaya dokunulmadı ⇒ internal error: formatting would have changed the code, the file was left untouched
+burada kopya var: {} ⇒ copy made here: {}
+bu çağrı değeri değiştiriyor (`~`) ⇒ this call changes the value (`~`)
+{} bekleniyordu, {} bulundu ⇒ expected {}, found {}
+\n{} geçti, {} kaldı ⇒ \n{} passed, {} failed
+hata ⇒ error
+uyarı ⇒ warning
+yardım ⇒ help
+KALDI ⇒ FAILED
+geri kalan her şey ⇒ everything else
+fonksiyon dışında kod yalnızca ana dosyada olabilir ⇒ code outside a function is only allowed in the main file
+kodu bir fonksiyonun içine alın ⇒ move the code into a function
+sözlükte her öğe `anahtar: değer` olmalı ⇒ every entry of a map must be written as `key: value`
+'{}' {} alan bekliyor, {} verildi ⇒ '{}' expects {} fields, but {} were given
+alanlar: {} ⇒ fields: {}
+`main` varken fonksiyon dışında kod olamaz ⇒ there cannot be code outside functions when `main` is defined
+kodu `main` içine taşıyın ya da `main`i kaldırın ⇒ move the code into `main` or remove `main`

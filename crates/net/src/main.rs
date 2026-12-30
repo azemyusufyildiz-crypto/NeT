@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use net::codegen::{Mirs, Mode};
+use net::dil::{english, tr};
 use net::driver::{analyze, build, Options};
 use net::pkg::{self, Manifest, Source};
 use net::types::Program;
@@ -27,7 +28,31 @@ Kullanım: net <komut> [seçenekler]
   version                   sürümü yazar
 
 Seçenekler: --release (en iyileştirilmiş derleme)
+Dil: NET_LANG=tr ya da NET_LANG=en (verilmezse sistem dili)
 Dosya verilmezse net.toml bulunan paketin src/main.nt dosyası kullanılır.";
+
+const HELP_EN: &str = "\
+The NeT programming language
+
+Usage: net <command> [options]
+
+  new <name> [--lib]        creates a new package
+  run [file] [-- args]      compiles and runs
+  build [file] [-o output]  produces an executable (--wasm: WebAssembly)
+  check [--copies] [file]   only checks; lists the copies the compiler inserted
+  test [file] [filter]      runs test blocks
+  fmt [--check] [paths]     formats code
+  add <name> --path <path> | --git <url> [--rev <version>]
+  remove <name>             removes a dependency
+  update                    refreshes git dependencies
+  doc [file] | --std        generates Markdown docs from /// comments
+  ir [file]                 prints the generated LLVM IR
+  lsp                       starts the language server
+  version                   prints the version
+
+Options: --release (optimized build)
+Language: NET_LANG=tr or NET_LANG=en (defaults to the system language)
+Without a file, src/main.nt of the package containing net.toml is used.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -36,11 +61,11 @@ fn main() -> ExitCode {
     match r {
         Ok(Ok(c)) => ExitCode::from(c),
         Ok(Err(e)) => {
-            eprintln!("hata: {e}");
+            eprintln!("{}: {}", tr("hata"), tr(&e));
             ExitCode::from(1)
         }
         Err(_) => {
-            eprintln!("derleyici iç hatası; lütfen bu programı bildirin");
+            eprintln!("{}", tr("derleyici iç hatası; lütfen bu programı bildirin"));
             ExitCode::from(70)
         }
     }
@@ -64,6 +89,7 @@ fn parse_args(a: &[String]) -> Result<Args, String> {
             }
             "--release" => r.release = true,
             "--lib" | "--check" | "--std" | "--wasm" | "--kopyalar" => drop(r.flags.insert(x.clone(), String::new())),
+            "--copies" => drop(r.flags.insert("--kopyalar".into(), String::new())),
             "-o" | "--path" | "--git" | "--rev" => {
                 let v = it.next().ok_or(format!("'{x}' bir değer bekliyor"))?;
                 r.flags.insert(x.clone(), v.clone());
@@ -77,12 +103,12 @@ fn parse_args(a: &[String]) -> Result<Args, String> {
 
 fn run(args: Vec<String>) -> Result<u8, String> {
     let Some(cmd) = args.first() else {
-        println!("{HELP}");
+        println!("{}", if english() { HELP_EN } else { HELP });
         return Ok(0);
     };
     let a = parse_args(&args[1..])?;
     match cmd.as_str() {
-        "help" | "--help" | "-h" => println!("{HELP}"),
+        "help" | "--help" | "-h" => println!("{}", if english() { HELP_EN } else { HELP }),
         "version" | "--version" | "-V" => println!("net {}", env!("CARGO_PKG_VERSION")),
         "lsp" => net::lsp::run(),
         "new" => return new(&a),
@@ -92,9 +118,9 @@ fn run(args: Vec<String>) -> Result<u8, String> {
             let Some((p, _)) = target(a.pos.first())?.check() else { return Ok(1) };
             if a.flags.contains_key("--kopyalar") {
                 for (s, t) in &p.copies {
-                    println!("{}: {t} kopyalanıyor", p.sm.loc(*s));
+                    println!("{}", tr(&format!("{}: {t} kopyalanıyor", p.sm.loc(*s))));
                 }
-                println!("{} kopya", p.copies.len());
+                println!("{} {}", p.copies.len(), if english() { "copies" } else { "kopya" });
             }
         }
         "ir" | "build" | "run" => {
@@ -114,12 +140,12 @@ fn run(args: Vec<String>) -> Result<u8, String> {
                 return Ok(match s.code() {
                     Some(c) => c as u8,
                     None => {
-                        eprintln!("program beklenmedik şekilde sonlandı ({s}); sonsuz özyineleme yığını taşırmış olabilir");
+                        eprintln!("{}", tr(&format!("program beklenmedik şekilde sonlandı ({s}); sonsuz özyineleme yığını taşırmış olabilir")));
                         134
                     }
                 });
             }
-            eprintln!("üretildi: {}", o.out.display());
+            eprintln!("{}", tr(&format!("üretildi: {}", o.out.display())));
         }
         "doc" => {
             if a.flags.contains_key("--std") {
@@ -134,7 +160,7 @@ fn run(args: Vec<String>) -> Result<u8, String> {
             let t = target(a.pos.first())?;
             let Some((p, _)) = t.check() else { return Ok(1) };
             for (i, m) in p.modules.iter().enumerate().filter(|m| !m.1.is_std) {
-                println!("{}", net::doc::module(&p, i, &format!("Modül `{}`", m.path.rsplit('#').next().unwrap())));
+                println!("{}", net::doc::module(&p, i, &tr(&format!("Modül `{}`", m.path.rsplit('#').next().unwrap()))));
             }
         }
         "test" => return test(&a),
@@ -179,7 +205,7 @@ fn report(p: &Program) {
     }
     let n = p.diags.iter().filter(|d| d.level == net::diag::Level::Error).count();
     if n > 0 {
-        eprintln!("{n} hata bulundu");
+        eprintln!("{}", tr(&format!("{n} hata bulundu")));
     }
 }
 
@@ -210,7 +236,7 @@ fn test(a: &Args) -> Result<u8, String> {
     let tests: Vec<(usize, String)> =
         p.tests.iter().enumerate().filter(|(_, t)| filter.is_none_or(|f| t.0.contains(f.as_str()))).map(|(i, t)| (i, t.0.clone())).collect();
     if tests.is_empty() {
-        println!("çalıştırılacak test yok");
+        println!("{}", tr(&format!("çalıştırılacak test yok")));
         return Ok(0);
     }
     let mut o = t.options(a);
@@ -238,16 +264,16 @@ fn test(a: &Args) -> Result<u8, String> {
     for (_, name, r) in v {
         let r = r.map_err(|e| e.to_string())?;
         if r.status.success() {
-            println!("  geçti   {name}");
+            println!("{}", tr(&format!("  geçti   {name}")));
         } else {
             failed += 1;
-            println!("  KALDI   {name}");
+            println!("  {:<8}{name}", tr("KALDI"));
             for l in String::from_utf8_lossy(&r.stdout).lines().chain(String::from_utf8_lossy(&r.stderr).lines()) {
                 println!("          {l}");
             }
         }
     }
-    println!("\n{} geçti, {failed} kaldı", tests.len() - failed);
+    println!("{}", tr(&format!("\n{} geçti, {failed} kaldı", tests.len() - failed)));
     Ok((failed > 0) as u8)
 }
 
@@ -265,11 +291,11 @@ fn new(a: &Args) -> Result<u8, String> {
     w(pkg::MANIFEST, format!("[package]\nname = \"{n}\"\nversion = \"0.1.0\"\n\n[dependencies]\n"))?;
     w(".gitignore", "build/\n".into())?;
     if a.flags.contains_key("--lib") {
-        w("src/lib.nt", "/// İki sayıyı toplar.\npub add(a, b: Int) -> Int = a + b\n\ntest \"toplama\": assert_eq(add(2, 3), 5)\n".into())?;
+        w("src/lib.nt", if english() { "/// Adds two numbers.\npub add(a, b: Int) -> Int = a + b\n\ntest \"addition\": assert_eq(add(2, 3), 5)\n" } else { "/// İki sayıyı toplar.\npub add(a, b: Int) -> Int = a + b\n\ntest \"toplama\": assert_eq(add(2, 3), 5)\n" }.into())?;
     } else {
-        w("src/main.nt", "main()\n    name := \"Dünya\"\n    print(\"Merhaba, {name}!\")\n".into())?;
+        w("src/main.nt", if english() { "name = \"World\"\nprint(\"Hello, {name}!\")\n" } else { "name = \"Dünya\"\nprint(\"Merhaba, {name}!\")\n" }.into())?;
     }
-    println!("'{n}' paketi oluşturuldu");
+    println!("{}", tr(&format!("'{n}' paketi oluşturuldu")));
     Ok(0)
 }
 
@@ -299,7 +325,7 @@ fn deps(cmd: &str, a: &Args) -> Result<u8, String> {
         m.save_deps()?;
     }
     match pkg::resolve(&m, cmd == "update") {
-        Ok(p) => println!("{} bağımlılık çözüldü", p.len() - 1),
+        Ok(p) => println!("{}", tr(&format!("{} bağımlılık çözüldü", p.len() - 1))),
         Err(e) => {
             // Bozuk bildirim bırakma.
             let _ = std::fs::write(dir.join(pkg::MANIFEST), old);
@@ -356,7 +382,7 @@ fn fmt(a: &Args) -> Result<u8, String> {
         match net::fmt::format(&show_mut(&f, &t)) {
             Ok(o) if o != t => {
                 changed += 1;
-                println!("{} {}", if check { "biçimsiz:" } else { "biçimlendi:" }, f.display());
+                println!("{}", tr(&format!("{} {}", tr(if check { "biçimsiz:" } else { "biçimlendi:" }), f.display())));
                 if !check {
                     std::fs::write(&f, o).map_err(|e| format!("{}: {e}", f.display()))?;
                 }
@@ -364,7 +390,7 @@ fn fmt(a: &Args) -> Result<u8, String> {
             Ok(_) => {}
             Err(e) => {
                 bad += 1;
-                eprintln!("{}: {e}", f.display());
+                eprintln!("{}: {}", f.display(), tr(&e));
             }
         }
     }

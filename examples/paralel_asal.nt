@@ -3,18 +3,18 @@ use std.(math, thread)
 use std.thread.Atomic
 
 main()
-    sinir := 200000
-    parca := 4
-    denenen := Shared.new(Atomic.new(0))
+    sinir = 200000
+    parca = 4
+    denenen = Shared.new(Atomic.new(0))
     (gonder, al) := thread.channel()
     for i in 0..parca
         gonder := gonder.clone()
         denenen := denenen.clone()
         thread.spawn(move () =>
-            sayi := (i..sinir).step_by(parca).filter(n => math.is_prime(*n)).count()
+            sayi = (i..sinir).step_by(parca).filter(n => math.is_prime(*n)).count()
             denenen.add((sinir - i + parca - 1) / parca)
             gonder.send((i, sayi)))
     drop(gonder)  // son gönderici kapanınca alıcı biter
-    sonuclar := al.sorted()
+    sonuclar = al.sorted()
     for (i, n) in sonuclar: print("parça {i}: {n} asal")
     print("toplam: {sonuclar.iter().map(x => x.1).sum()} asal, {denenen.load()} sayı denendi")

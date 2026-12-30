@@ -9,7 +9,7 @@ mutlak(n: Int) -> Int
     if n < 0: return -n
     n
 
-main() = print("{alan(3, 4)} {mutlak(-5)}")
+print("{alan(3, 4)} {mutlak(-5)}")
 ```
 ```çıktı
 12 5
@@ -28,10 +28,9 @@ main() = print("{alan(3, 4)} {mutlak(-5)}")
 uzunluk(s: &String) -> Int = s.len()
 unlem(s: ~String) = s.push("!")
 
-main()
-    var mesaj = "selam"
-    unlem(~mesaj)
-    print("{mesaj} {uzunluk(mesaj)}")
+mesaj = "selam"
+unlem(~mesaj)
+print("{mesaj} {uzunluk(mesaj)}")
 ```
 ```çıktı
 selam! 6
@@ -42,16 +41,15 @@ selam! 6
 Kapanış, çevresindeki değişkenleri kullanabilen adsız fonksiyondur:
 
 ```net
-main()
-    carpan := 3
-    carp := x => x * carpan
-    print(carp(5))
+carpan = 3
+carp = x => x * carpan
+print(carp(5))
 
-    var sayac = 0
-    artir := () => sayac += 1
-    artir()
-    artir()
-    print(sayac)
+sayac = 0
+artir = () => sayac += 1
+artir()
+artir()
+print(sayac)
 ```
 ```çıktı
 15
@@ -66,9 +64,8 @@ Kapanış, yakaladığı değişkenleri gerektiği kadar ödünç alır. `move x
 iki_kez[F: Fn(Int) -> Int](f: F, x: Int) -> Int = f(f(x))
 arttir(x: Int) -> Int = x + 1
 
-main()
-    print(iki_kez(x => x * 10, 5))
-    print(iki_kez(arttir, 5))
+print(iki_kez(x => x * 10, 5))
+print(iki_kez(arttir, 5))
 ```
 ```çıktı
 500
@@ -82,12 +79,11 @@ main()
 ```net
 toplayici(n: Int) -> Fn(Int) -> Int = move x => x + n
 
-main()
-    islemler: List[Fn(Int) -> Int] = [toplayici(1), toplayici(10), x => x * x]
-    var l = islemler
-    var x = 3
-    for f in ~l: x = f(x)
-    print(x)
+islemler: List[Fn(Int) -> Int] = [toplayici(1), toplayici(10), x => x * x]
+l = islemler
+x = 3
+for f in ~l: x = f(x)
+print(x)
 ```
 ```çıktı
 196

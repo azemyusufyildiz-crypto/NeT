@@ -7,6 +7,7 @@ pub mod codegen;
 pub mod derive;
 pub mod own;
 pub mod diag;
+pub mod dil;
 pub mod doc;
 pub mod driver;
 pub mod dwarf;

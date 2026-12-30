@@ -5,252 +5,249 @@
   </picture>
 </p>
 
-<p align="center"><b>Rust'ın bellek güvenliği, C++'ın hızı hedefiyle; daha az sözdizimi ve Türkçe hata iletileri.</b></p>
+<p align="center"><b>Aiming for Rust's memory safety and C++'s speed, with less syntax.</b></p>
 
 <p align="center">
-  <a href="#hızlı-başlangıç">Başlangıç</a> ·
-  <a href="#dil-turu">Dil turu</a> ·
-  <a href="docs/kitapcik/README.md">Kitapçık</a> ·
-  <a href="docs/kitapcik/22-api-referansi.md">API</a> ·
-  <a href="#başarım">Başarım</a> ·
-  <a href="#ne-kadar-basit">Basitlik puanı</a> ·
-  <a href="docs/durum.md">Durum</a>
+  <b>English</b> · <a href="README.tr.md">Türkçe</a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#language-tour">Language tour</a> ·
+  <a href="#performance">Performance</a> ·
+  <a href="#limits">Limits</a>
 </p>
 
 ---
 
-**NeT**, yerel makine koduna derlenen genel amaçlı bir programlama dilidir. Çöp toplayıcısı yoktur. Bellek hatalarını ve veri yarışlarını program çalışmadan, derleme sırasında yakalar.
+**NeT** is a general-purpose programming language that compiles to native machine code. It has no garbage collector. It catches memory errors and data races at compile time, before the program runs.
 
 ```net
 use std.thread
 
-type Gorev(ad: String, sure: Int): Show
+type Job(name: String, time: Int): Show
 
-main()
-    var gorevler = [Gorev(ad: "test", sure: 30), Gorev(ad: "derle", sure: 12)]
-    gorevler.sort_by_key(g => g.sure)
-    for g in gorevler: print("{g.ad}: {g.sure} sn")
+jobs = [Job(name: "test", time: 30), Job(name: "build", time: 12)]
+jobs.sort_by_key(j => j.time)
+for j in jobs: print("{j.name}: {j.time} s")
 
-    toplam := gorevler.par_iter().map(g => g.sure).sum()  // bütün çekirdeklerde
-    print("toplam {toplam} sn")
+total = jobs.par_iter().map(j => j.time).sum()  // on all cores
+print("total {total} s")
 ```
-```çıktı
-derle: 12 sn
-test: 30 sn
-toplam 42 sn
+```output
+build: 12 s
+test: 30 s
+total 42 s
 ```
 
 > [!WARNING]
-> NeT deneyseldir (sürüm 0.1). Şimdiye dek yalnızca Android/Termux (aarch64) üzerinde çalıştırıldı. Üretimde kullanmayın. Eksikler [aşağıda](#sınırlar) ve [durum sayfasında](docs/durum.md) açıkça yazılıdır.
+> NeT is experimental (version 0.1). So far it has only been run on Android/Termux (aarch64). Do not use it in production. What is missing is listed [below](#limits).
 
 > [!NOTE]
-> NeT'in Microsoft .NET ile bir ilgisi yoktur.
+> NeT is not related to Microsoft .NET.
 
-## İçindekiler
-
-- [Neden NeT?](#neden-net)
-- [Hızlı başlangıç](#hızlı-başlangıç)
-- [Dil turu](#dil-turu)
-- [Hata iletileri](#hata-iletileri)
-- [Standart kütüphane](#standart-kütüphane)
-- [Araçlar](#araçlar)
-- [Rust ve C++ ile karşılaştırma](#rust-ve-c-ile-karşılaştırma)
-- [Ne kadar basit?](#ne-kadar-basit)
-- [Başarım](#başarım)
-- [Güvenlik](#güvenlik)
-- [Nasıl çalışır?](#nasıl-çalışır)
-- [Sınırlar](#sınırlar)
-- [Geliştirme](#geliştirme)
-
-## Neden NeT?
+## Why NeT?
 
 | | |
 |---|---|
-| **Güvenli** | Serbest bırakılmış belleğe erişim, çift bırakma ve veri yarışı derlenmez. Dizi sınırları çalışırken denetlenir. |
-| **Hızlı** | LLVM ile makine koduna derlenir. Çöp toplayıcı ve sanal makine yoktur. |
-| **Sade** | Yaşam süresi işareti (`'a`), süslü parantez, noktalı virgül, `fn` ve `let` yoktur; bloklar girintiyle ayrılır. |
-| **Türkçe** | Derleyici iletileri ve 22 bölümlük kitapçık Türkçedir. |
-| **Tek araç** | Derleyici, biçimlendirici, test, paket yöneticisi ve dil sunucusu tek `net` komutundadır. |
+| **Safe** | Use after free, double free and data races do not compile. Array bounds are checked at run time. |
+| **Fast** | Compiled to machine code with LLVM. No garbage collector, no virtual machine. |
+| **Simple** | No lifetime marks (`'a`), braces, semicolons, `fn` or `let`; blocks use indentation. |
+| **Clear messages** | Compiler messages in English or Turkish, following the system language (`NET_LANG=en` / `tr`). |
+| **One tool** | Compiler, formatter, tests, package manager and language server in a single `net` command. |
 
-## Hızlı başlangıç
+## Quick start
 
-Derleyiciyi kurmak için **Rust**, program derlemek için **clang** gerekir.
+You need **Rust** to build the compiler and **clang** to compile programs.
 
 ```sh
 # Termux:          pkg install rust clang git
-# Debian/Ubuntu:   sudo apt install clang git   (Rust için: https://rustup.rs)
+# Debian/Ubuntu:   sudo apt install clang git   (for Rust: https://rustup.rs)
 
 git clone https://github.com/azemyusufyildiz-crypto/NeT.git
 cd NeT
 ./install.sh
 ```
 
-İlk program:
+First program:
 
 ```sh
-echo 'main() = print("Merhaba, Dünya!")' > merhaba.nt
-net run merhaba.nt
+echo 'print("Hello, World!")' > hello.nt
+net run hello.nt
 ```
 
-İlk paket:
+First package:
 
 ```sh
-net new uygulama
-cd uygulama
+net new app
+cd app
 net run
 net test
 ```
 
-Kurmadan denemek için `cargo build --release` yapıp `./target/release/net run examples/merhaba.nt` çalıştırın. Tarayıcıda çalışan bir [deneme sayfası](web/README.md) da var.
+To try it without installing, run `cargo build --release` and then `./target/release/net run examples/merhaba.nt`.
 
-## Dil turu
+## Language tour
 
-### Değişkenler ve metin
+### Variables and text
 
-`:=` değişmez, `var` değişebilir bir değişken tanımlar. Tipler çoğunlukla kendiliğinden bulunur.
-
-```net
-main()
-    ad := "Ada"
-    var puan = 10
-    puan += 5
-    oran: Float = 2.0 / 3.0
-    print("{ad}: {puan}, oran {oran:.2}")
-```
-```çıktı
-Ada: 15, oran 0.67
-```
-
-### Fonksiyonlar ve koşullar
-
-Son ifade dönüş değeridir. `if` ve `when` de değer üretir.
+The first `x = 5` creates the variable, later ones change it. Use `x := 5` for a value that must never change. Types are inferred but checked before the program runs, so a variable cannot change type. A small program needs no `main`: code outside functions runs from top to bottom.
 
 ```net
-harf_notu(puan: Int) -> String = when puan
+name = "Ada"
+score = 10
+score += 5
+ratio: Float = 2.0 / 3.0
+print("{name}: {score}, ratio {ratio:.2}")
+```
+```output
+Ada: 15, ratio 0.67
+```
+
+### Functions and conditions
+
+The last expression is the return value. `if` and `when` produce values too.
+
+```net
+grade(score: Int) -> String = when score
     90..=100 -> "A"
     70..=89 -> "B"
     _ -> "C"
 
-main()
-    for p in [95, 72, 40]: print("{p} -> {harf_notu(p)}")
+for s in [95, 72, 40]: print("{s} -> {grade(s)}")
 ```
-```çıktı
+```output
 95 -> A
 72 -> B
 40 -> C
 ```
 
-### Tipler ve trait'ler
-
-Seçenekli tipler veri taşıyabilir. `when` bir durumu unutursa program derlenmez.
+### Lists, maps and records
 
 ```net
-trait Alan
-    alan(self) -> Float
+type Person(name: String, age: Int): Show
 
-type Sekil
-    Daire(r: Float)
-    Kutu(en: Float, boy: Float)
+people = [Person("Ada", 36), Person("Alan", 41)]
+people.push(Person("Grace", 85))
+people.sort_by_key(p => p.age)
+print(people.len(), people[0])
 
-Sekil: Alan
-    alan(self) -> Float = when self
-        Daire(r) -> 3.14159 * r * r
-        Kutu(en, boy) -> en * boy
-
-toplam[T: Alan](l: &List[T]) -> Float = l.iter().map(s => s.alan()).sum()
-
-main()
-    l := [Sekil.Daire(1.0), Sekil.Kutu(2.0, 3.0)]
-    print("{toplam(l):.2}")
+stock = ["apple": 5, "pear": 2]
+stock["cherry"] = 9
+stock["apple"] += 1
+for (name, n) in &stock: print(name, n)
 ```
-```çıktı
+```output
+3 Person(name: "Ada", age: 36)
+apple 6
+pear 2
+cherry 9
+```
+
+### Types and traits
+
+Variants can carry data. If `when` forgets a case, the program does not compile.
+
+```net
+trait Area
+    area(self) -> Float
+
+type Shape
+    Circle(r: Float)
+    Rect(w: Float, h: Float)
+
+Shape: Area
+    area(self) -> Float = when self
+        Circle(r) -> 3.14159 * r * r
+        Rect(w, h) -> w * h
+
+total[T: Area](l: &List[T]) -> Float = l.iter().map(s => s.area()).sum()
+
+l = [Shape.Circle(1.0), Shape.Rect(2.0, 3.0)]
+print("{total(l):.2}")
+```
+```output
 9.14
 ```
 
-### Hata yönetimi
+### Error handling
 
-İstisna yoktur. `T?` "değer olmayabilir", `T!` "başarısız olabilir" demektir. `?` hatayı çağırana iletir.
+There are no exceptions. `T?` means "there may be no value", `T!` means "this may fail". You return the plain value; `Ok(...)` and `Some(...)` are added for you. `?` passes the error to the caller.
 
 ```net
-oku(s: &String) -> Int! = s.trim().to_int().ok_or("sayı değil: '{s}'")
+parse(s: &String) -> Int! = s.trim().to_int().ok_or("not a number: '{s}'")
 
-topla(metin: &String) -> Int!
-    var t = 0
-    for p in metin.split("+"): t += oku(p)?
-    Ok(t)
+add(text: &String) -> Int!
+    t = 0
+    for p in text.split("+"): t += parse(p)?
+    t
 
-main()
-    print(topla("1 + 2 + 3"))
-    print(topla("1 + x"))
+print(add("1 + 2 + 3"))
+print(add("1 + x"))
 ```
-```çıktı
+```output
 Ok(6)
-Err(sayı değil: ' x')
+Err(not a number: ' x')
 ```
 
-### Sahiplik
+### Ownership
 
-Her değerin tek sahibi vardır. Ama bunu çoğu zaman düşünmezsiniz: değeri yalnızca okuyan fonksiyona derleyici ödünç verir, gerçekten iki sahip gerekiyorsa kopyalar. Çöp toplayıcı yoktur, sahibi kapsamdan çıkınca bellek bırakılır. `&x`, `x` sonradan değişse de okunduğu andaki değeri gösterir. `net check --kopyalar` bütün gizli kopyaları listeler, döngüde büyük bir kopya varsa derleyici kendisi uyarır. `net fmt`, değiştiren çağrıları `f(~x)` olarak işaretler.
+Every value has one owner, but most of the time you do not have to think about it. A function that only reads a value borrows it; if two owners are really needed, the compiler makes a copy. Memory is freed when the owner goes out of scope. `&x` shows the value as it was when borrowed, even if `x` changes later. `net check --copies` lists every hidden copy, and the compiler warns by itself about large copies inside loops. `net fmt` marks calls that change a value as `f(~x)`.
 
 ```net
-uzunluk(l: List[Int]) -> Int = l.len()  // yalnızca okur: ödünç alır
-ekle(l: ~List[Int]) = l.push(4)  // değiştirir
+size(l: List[Int]) -> Int = l.len()  // only reads: borrows
+add(l: ~List[Int]) = l.push(4)  // changes it
 
-main()
-    var l = [1, 2, 3]
-    print(uzunluk(l))
-    eski := l  // kopya
-    ekle(l)
-    print("{eski} {l}")
+l = [1, 2, 3]
+print(size(l))
+old = l  // copy
+add(l)
+print("{old} {l}")
 ```
-```çıktı
+```output
 3
 [1, 2, 3] [1, 2, 3, 4]
 ```
 
-Dosya, bağlantı ve kilit gibi kaynaklar kopyalanmaz. Onları verdikten sonra kullanmak derleme hatasıdır:
+Resources such as files, connections and locks are never copied. Using one after giving it away is a compile error:
 
-```net-hata E0401
+```net-error E0401
 use std.net.Connection
 
-kapat(c: Connection) = ()
+close(c: Connection) = ()
 
-main() -> ()!
-    c := Connection.open("ornek.com", 80)?
-    kapat(c)
-    kapat(c)
-    Ok(())
+c := Connection.open("example.com", 80)?
+close(c)
+close(c)
 ```
 
-### Paralellik
+### Parallelism
 
-`thread.scope` içindeki iş parçacıkları çevredeki veriyi kopyalamadan ödünç alabilir:
+Threads inside `thread.scope` can borrow the surrounding data without copying it:
 
 ```net
 use std.thread
 
-main()
-    var l = [5, 3, 8, 1, 9, 2]
-    thread.scope(s =>
-        (a, b) := (~l[0..6]).split_at_mut(3)
-        s.spawn(() => a.sort())
-        s.spawn(() => b.sort()))
-    print(l)
+l = [5, 3, 8, 1, 9, 2]
+thread.scope(s =>
+    (a, b) := (~l[0..6]).split_at_mut(3)
+    s.spawn(() => a.sort())
+    s.spawn(() => b.sort()))
+print(l)
 ```
-```çıktı
+```output
 [3, 5, 8, 1, 2, 9]
 ```
 
-İki iş parçacığı aynı değişkeni değiştirmeye kalkarsa program derlenmez:
+If two threads try to change the same variable, the program does not compile:
 
-```net-hata E0403
+```net-error E0403
 use std.thread
 
-main()
-    var sayac = 0
-    thread.scope(s =>
-        s.spawn(() => sayac += 1)
-        s.spawn(() => sayac += 1))
+var counter = 0
+thread.scope(s =>
+    s.spawn(() => counter += 1)
+    s.spawn(() => counter += 1))
 ```
 
 ### Async
@@ -258,201 +255,129 @@ main()
 ```net
 use std.task
 
-async pisir(ad: String, sure: Int) -> String
-    await task.sleep(sure)
-    "{ad} hazır"
+async cook(name: String, time: Int) -> String
+    await task.sleep(time)
+    "{name} ready"
 
-async main()
-    // Sırayla değil, birlikte beklenir.
-    print(await task.all([pisir("çay", 30), pisir("yumurta", 10)]))
+// Waits for both together, not one after the other.
+print(await task.all([cook("tea", 30), cook("egg", 10)]))
 ```
-```çıktı
-["çay hazır", "yumurta hazır"]
+```output
+["tea ready", "egg ready"]
 ```
 
-### C ile konuşmak
+### Calling C
 
 ```net
 extern abs(x: I32) -> I32
 
-main() = print(unsafe: abs(-7))
+print(unsafe: abs(-7))
 ```
-```çıktı
+```output
 7
 ```
 
-Makrolar, `dyn`, kapanışlar, yineleyiciler ve modüller [kitapçıkta](docs/kitapcik/README.md) anlatılır.
+## Error messages
 
-## Hata iletileri
-
-Derleyici neyin yanlış olduğunu, nerede olduğunu ve çoğu zaman nasıl düzeleceğini söyler:
+The compiler says what is wrong, where, and often how to fix it:
 
 ```text
-hata[E0207]: 'sayac' değiştirilemez
-  --> iki.nt:3:5
-   3 |     sayac += 1
-     |     ^^^^^
-   2 |     sayac := 0
-     |     ----- burada değişmez olarak tanımlandı
-  = yardım: değiştirilebilir yapmak için `var sayac` yazın
-
-hata[E0101]: tanımsız isim: 'saya'
-  --> iki.nt:4:11
-   4 |     print(saya)
-     |           ^^^^
-  = yardım: bunu mu demek istediniz: 'sayac'?
+error[E0207]: 'counter' cannot be modified
+  --> two.nt:3:5
+   3 |     counter += 1
+     |     ^^^^^^^
+   2 |     counter := 0
+     |     ------- defined as immutable here
+  = help: to make it mutable, use `=` instead of `:=` or write `var counter`
 ```
 
-## Standart kütüphane
+## Standard library
 
-| Modül | İçeriği |
+| Module | Contents |
 |---|---|
-| *(her yerde hazır)* | `print`, `String`, `List`, `Map`, `Set`, `Option`, `Result`, `Box`, `Shared`, yineleyiciler |
-| `std.fs` | dosya ve klasör işlemleri |
-| `std.json` | JSON okuma ve yazma |
-| `std.net` | TCP (engelleyen ve async), basit HTTP istemcisi |
-| `std.thread` | iş parçacığı, `scope`, `par_iter`, `Mutex`, kanal, `Atomic` |
-| `std.task` | async görevler, süre sınırı, arka plan işleri |
-| `std.time` | tarih, saat, kronometre |
-| `std.math`, `std.random` | matematik ve rastgele sayılar |
-| `std.os` | argümanlar, ortam değişkenleri, süreç çalıştırma |
-| `std.mem` | düşük düzey bellek |
+| *(always available)* | `print`, `String`, `List`, `Map`, `Set`, `Option`, `Result`, `Box`, `Shared`, iterators |
+| `std.fs` | files and directories |
+| `std.json` | reading and writing JSON |
+| `std.net` | TCP (blocking and async), a simple HTTP client |
+| `std.thread` | threads, `scope`, `par_iter`, `Mutex`, channels, `Atomic` |
+| `std.task` | async tasks, timeouts, background work |
+| `std.time` | dates, times, stopwatch |
+| `std.math`, `std.random` | math and random numbers |
+| `std.os` | arguments, environment variables, running processes |
+| `std.mem` | low-level memory |
 
-Tamamı: [API referansı](docs/kitapcik/22-api-referansi.md)
+## Tools
 
-## Araçlar
-
-| Komut | İş |
+| Command | What it does |
 |---|---|
-| `net run [dosya]` | derler ve çalıştırır |
-| `net build --release` | en iyileştirilmiş çalıştırılabilir dosya üretir |
-| `net build --wasm` | WebAssembly modülü üretir |
-| `net check` | yalnızca denetler |
-| `net test [süzgeç]` | `test "..."` bloklarını çalıştırır |
-| `net fmt` | kodu biçimlendirir |
-| `net new`, `add`, `remove`, `update` | paket ve bağımlılık yönetimi (yol ya da git) |
-| `net doc` | `///` açıklamalarından belge üretir |
-| `net lsp` | editörler için dil sunucusu |
+| `net run [file]` | compiles and runs |
+| `net build --release` | produces an optimized executable |
+| `net build --wasm` | produces a WebAssembly module |
+| `net check` | only checks |
+| `net test [filter]` | runs `test "..."` blocks |
+| `net fmt` | formats code |
+| `net new`, `add`, `remove`, `update` | packages and dependencies (path or git) |
+| `net doc` | generates docs from `///` comments |
+| `net lsp` | language server for editors |
 
-Paket ayarları `net.toml` dosyasındadır. Neovim ayarı için [kurulum bölümüne](docs/kitapcik/02-kurulum.md#editör-desteği) bakın.
+## Performance
 
-## Rust ve C++ ile karşılaştırma
+NeT and Rust programs doing the same work, median of 7 runs, in milliseconds (lower is better):
 
-| | NeT | Rust | C++ |
-|---|---|---|---|
-| Bellek yönetimi | sahiplik, derlemede denetlenir | sahiplik, derlemede denetlenir | RAII ve elle, denetim programcıda |
-| Veri yarışı | güvenli kodda derlenmez | güvenli kodda derlenmez | tanımsız davranış |
-| Yaşam süresi yazımı | yok; gerekince `from ad` | bazen `'a` gerekir | yok, denetlenmez |
-| Blok | girinti | `{ }` | `{ }` |
-| Değiştirilebilir ödünç | `~x` ya da `x` | `&mut x` | `x` (çağrıda görünmez) |
-| Değişken | `x := 1` / `var x = 1` | `let` / `let mut` | `const auto` / `auto` |
-| Metne değer koyma | `"{ad}: {x:.2}"` | `format!("{ad}: {x:.2}")` | `std::format("{}: {:.2f}", ad, x)` |
-| Hata | `Int!`, `?` | `Result<i64, E>`, `?` | istisna ya da `std::expected` |
-| Generics | `List[Int]` | `Vec<i64>` | `std::vector<long>` |
-| Hazır kütüphaneler | çok az | çok geniş | çok geniş |
-| Olgunluk | deneysel | üretimde kanıtlanmış | üretimde kanıtlanmış |
-
-Bugün gerçek bir ürün yazacaksanız Rust ya da C++ seçin. NeT, aynı fikirlerin ne kadar sade anlatılabileceğini araştırır.
-
-## Ne kadar basit?
-
-**Basitlik puanı: 7,5 / 10.** Bu, dili geliştirirken yapılmış bir öz değerlendirmedir, bağımsız bir ölçüm değildir.
-
-| Ölçüt | Puan | Neden |
-|---|:---:|---|
-| İlk program | 9 | Tek satır yeter, başlık ya da ayar gerekmez |
-| Araçlar | 9 | Her iş tek `net` komutunda |
-| Sözdizimi | 8 | Süslü parantez, noktalı virgül ve `'a` yok; `~`, `:=` ve `=>` işaretlerini öğrenmek gerekir |
-| Hata iletileri | 8 | Türkçe, konumlu, çoğu öneri içerir |
-| Kuralların tutarlılığı | 7 | Birkaç özel durum var, ör. `map(Some)` yazılamaz |
-| Kurulum ve ekosistem | 5 | Rust ve clang ister, hazır paket çok az |
-| Sahipliği öğrenmek | 6 | En zor kısım; yazımı sade ama kavram Rust'taki kadar yeni |
-
-Elle ölçülebilen tek kısım kod uzunluğudur. `bench/` içindeki iki eşdeğer programda NeT, Rust'tan toplam %24 daha az simge kullanır (836'ya karşı 1097). İki program genelleme için azdır.
-
-Python ya da Go kadar kolay değildir, çünkü kaynaklarda ve referanslarda sahiplik kuralları öğrenmek gerekir. Karşılığında çöp toplayıcısız hız ve derleme sırasında güvenlik alırsınız.
-
-## Başarım
-
-Aynı işi yapan NeT ve Rust programları, 7 koşunun ortancası, milisaniye (küçük olan iyi):
-
-| Yük | NeT | Rust | NeT / Rust |
+| Workload | NeT | Rust | NeT / Rust |
 |---|---:|---:|---:|
-| nbody (kayan nokta) | 176 | 190 | 0,93 |
-| map (karma tablo) | 146 | 168 | 0,87 |
-| string (metin anahtarlı tablo) | 48 | 62 | 0,77 |
-| matmul (matris çarpımı) | 18 | 13 | 1,38 |
-| sieve (asal eleği) | 124 | 86 | 1,44 |
-| sort (1 milyon sayı) | 72 | 29 | 2,48 |
+| nbody (floating point) | 176 | 190 | 0.93 |
+| map (hash table) | 146 | 168 | 0.87 |
+| string (table with string keys) | 48 | 62 | 0.77 |
+| matmul (matrix multiplication) | 18 | 13 | 1.38 |
+| sieve (prime sieve) | 124 | 86 | 1.44 |
+| sort (1 million numbers) | 72 | 29 | 2.48 |
 
-Telefonda (aarch64, Termux) ölçüldü, Rust `-C opt-level=2` ile derlendi. Ölçümler koşudan koşuya %30'a kadar oynadı. Tablo işlerindeki fark karma fonksiyonu seçiminden de gelebilir; Rust'ın varsayılanı saldırılara karşı daha dayanıklıdır. Kendi makinenizde denemek için: `./bench/calistir.sh`
+Measured on a phone (aarch64, Termux), with Rust compiled at `-C opt-level=2`. Results varied by up to 30% between runs. The difference in the table workloads may come from the choice of hash function; Rust's default is more resistant to attacks. To try it yourself: `./bench/calistir.sh`
 
-## Güvenlik
+## Safety
 
-- Hatalı **181 program** denetleyicinin katı kipinde (`NET_KATI=1`) tek tek denenir, hepsi reddedilmelidir. Bunların 116 tanesi sahiplik kurallarını atlatmaya çalışır. Normal kipte bunlardan 38 tanesini derleyici kopyayla çözüp kabul eder; onlar da AddressSanitizer altında çalıştırılır.
-- Geçerli programlar ayrıca **AddressSanitizer** altında çalıştırılır.
-- Derleyicinin ön yüzü bozulmuş programlarla sınanır.
-- Güvence biçimsel olarak **kanıtlanmamıştır** ve ThreadSanitizer ile henüz sınanmamıştır.
+- **192 invalid programs** are tested one by one in the checker's strict mode (`NET_KATI=1`) and must all be rejected; 116 of them try to get around the ownership rules. In normal mode the compiler accepts 38 of those by making a copy, and those are run under AddressSanitizer.
+- Valid programs are also run under **AddressSanitizer**.
+- The guarantee has **not been formally proven**, and NeT has not been tested with ThreadSanitizer yet.
 
-Geliştirme sırasında bulunan önemli açıklar dahil ayrıntılar: [güvenlik notları](docs/guvenlik.md)
-
-## Nasıl çalışır?
+## How it works
 
 ```text
-kaynak (.nt)
+source (.nt)
   -> lexer, parser            AST
-  -> resolve, check           isimler ve tipler (HIR)
-  -> exhaust, lower           desen denetimi, MIR
-  -> own                      sahipliği çözer: ödünç ya da kopya
-  -> borrowck                 sahiplik ve ödünç denetimi
+  -> resolve, check           names and types (HIR)
+  -> exhaust, lower           pattern checks, MIR
+  -> own                      resolves ownership: borrow or copy
+  -> borrowck                 ownership and borrow checking
   -> codegen                  LLVM IR
-       -> clang               çalıştırılabilir dosya
-       -> wasm                WebAssembly (LLVM gerekmez)
+       -> clang               executable
+       -> wasm                WebAssembly (no LLVM needed)
 ```
 
-Asıl derleyici Rust ile yazılmıştır ve harici Rust paketi kullanmaz. Aynı derleyicinin çekirdeği NeT ile de yazıldı (`derleyici/`): kendini derler ve Rust sürümüyle bayt bayt aynı LLVM IR'yi üretir. Standart kütüphane NeT'in kendisiyle yazılmıştır. Kararların nedenleri: [mimari](docs/mimari.md)
+The main compiler is written in Rust and uses no external crates. Its core has also been written in NeT (`derleyici/`): it compiles itself and produces byte-for-byte the same LLVM IR as the Rust version. The standard library is written in NeT.
 
-```text
-crates/net/           derleyici ve araçlar
-derleyici/            NeT ile yazılmış, kendini derleyen derleyici
-crates/net_rt/        çalışma zamanı (işletim sistemi katmanı)
-crates/net_web/       derleyicinin tarayıcı sürümü
-std/                  standart kütüphane
-examples/             örnek programlar
-tests/  bench/        testler ve ölçümler
-web/                  deneme sayfası
-docs/                 kitapçık, belirtim, mimari, logo
-```
+## Limits
 
-## Sınırlar
+- Windows and macOS are not supported. A CI definition for Linux exists but has not been run yet.
+- There is no HTTPS/TLS, no regular expressions and no central package registry.
+- There are no const generics, `where` clauses or type aliases.
+- The async executor is single-threaded and not suited to tens of thousands of simultaneous connections.
+- The book, the API reference and the comments in the source code are only in Turkish for now.
+- The language may change until version 1.0.
 
-- Windows ve macOS desteklenmez. Linux için CI tanımı hazırdır ama henüz çalıştırılmamıştır.
-- HTTPS/TLS, düzenli ifade ve merkezî paket kaydı yoktur.
-- Const generic, `where` ve tip takma adı yoktur.
-- Async yürütücü tek iş parçacıklıdır, on binlerce eşzamanlı bağlantı için uygun değildir.
-- Sürüm 1.0'a kadar dil değişebilir.
-
-Tam liste: [durum](docs/durum.md)
-
-## Geliştirme
+## Development
 
 ```sh
 cargo build --release
-cargo test --release      # bütün testler; bu README'deki örnekler dahil
-./bench/calistir.sh       # Rust ile karşılaştırma
-sh docs/uret.sh           # API referansını yeniler
+cargo test --release      # all tests, including the examples in this README
+./bench/calistir.sh       # comparison with Rust
 ```
 
-Hata bildirirken en küçük örneği, `net version` çıktısını ve işletim sisteminizi ekleyin. Derleyici davranışını değiştiren katkılarda `tests/pass` ya da `tests/fail` altına bir örnek bekleriz.
+When reporting a bug, include the smallest example, the output of `net version` and your operating system.
 
-| Belge | İçerik |
-|---|---|
-| [Kitapçık](docs/kitapcik/README.md) | 22 bölümlük Türkçe kılavuz |
-| [Dil belirtimi](docs/dil-belirtimi.md) | gramer ve kurallar |
-| [Mimari](docs/mimari.md) | derleyicinin içi ve teknik kararlar |
-| [Güvenlik notları](docs/guvenlik.md) | güvence, sınırlar, bulunan hatalar |
-| [Durum](docs/durum.md) | hazır olanlar ve eksikler |
+More documentation (in Turkish): [book](docs/kitapcik/README.md) · [API reference](docs/kitapcik/22-api-referansi.md) · [language specification](docs/dil-belirtimi.md) · [architecture](docs/mimari.md) · [safety notes](docs/guvenlik.md) · [status](docs/durum.md)
 
-## Lisans
+## License
 
 [MIT](LICENSE)
