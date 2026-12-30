@@ -103,4 +103,29 @@ Vektor(x: 2, y: 4)
 true
 ```
 
+### Farklı tiplerle işlem
+
+Sağdaki tip farklıysa onu köşeli parantezle yazın. Sonuç soldakinden başka bir tipse `type Out` ile belirtin:
+
+```net
+type Vek(x, y: Float): Copy, Show
+
+Vek: Mul[Float]  // Vek * Float
+    mul(self, k: &Float) -> Vek = Vek(.x * *k, .y * *k)
+Vek: Mul  // Vek * Vek, sonucu Float
+    type Out = Float
+    mul(self, v: &Vek) -> Float = .x * v.x + .y * v.y
+Float: Mul[Vek]  // Float * Vek
+    type Out = Vek
+    mul(self, v: &Vek) -> Vek = *v * *self
+
+v = Vek(1.0, 2.0)
+print(v * 2, 0.5 * v, v * v)
+```
+```çıktı
+Vek(x: 2.0, y: 4.0) Vek(x: 0.5, y: 1.0) 5.0
+```
+
+Aynı sağ taraf iki kez uygulanamaz; hangisinin çalışacağı her zaman bellidir. Generic fonksiyonda `[T: Mul]` "T * T, sonucu T", `[T: Mul[Float]]` ise "T * Float, sonucu T" demektir.
+
 Uzun bir ifadeyi bölerken operatörü satırın **sonunda** bırakın. Satır başındaki `-` ya da `*` yeni bir deyim başlatır.

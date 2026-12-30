@@ -262,6 +262,8 @@ pub struct TraitDecl {
     pub supers: Vec<TypeExpr>,
     /// `type Ad: Sınır` bildirimleri.
     pub assoc: Vec<GenericParam>,
+    /// Parametrelerin, sonra ilişkili tiplerin varsayılanları.
+    pub defaults: Vec<Option<TypeExpr>>,
     pub methods: Vec<Rc<FnDecl>>,
     pub doc: String,
 }

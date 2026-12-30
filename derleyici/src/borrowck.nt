@@ -646,9 +646,11 @@ Cx
                 Bound.Trait(tr, args) ->
                     args: List[RTy] = args.iter().map(t => .inst(t, Some(s), ~(c => c.fresh()))).collect()
                     et := erase(p, &st)
+                    ea: List[Ty] = args.iter().map(a => erase(p, a)).collect()
+                    k := p.sel(*tr)
                     if Ty.Param(..) := et
                         hit := .env.iter().find_map(((x, b)) => when b
-                            Bound.Trait(i, a) if i == tr and *x == et -> Some(a)
+                            Bound.Trait(i, a) if i == tr and *x == et and ayni(&a[0..k], &ea[0..k]) -> Some(a)
                             _ -> None)
                         if Some(a) := hit
                             br := when .bound_region
@@ -662,7 +664,7 @@ Cx
                                 x := .inst(x, None, ~(_ => br))
                                 .eq(&x, y, sp)
                         continue
-                    Some((im, isub)) := p.select_impl(*tr, &et) else continue
+                    Some((im, isub)) := p.select_impl(*tr, &et, &ea) else continue
                     im := &p.impls[im]
                     var m: List[RTy?] = List.filled(None, isub.len())
                     h := .fresh()

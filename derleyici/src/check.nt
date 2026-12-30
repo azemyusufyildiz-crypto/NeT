@@ -1692,13 +1692,16 @@ Check
         if shift and num(self, &lt) and num(self, &rt)
             .inf.try_unify(&lt, &INT)
             .inf.try_unify(&rt, &INT)
-        else if not .inf.unify(&lt, &rt)
+        else if not .inf.try_unify(&lt, &rt)
+            if Some(e) := .mixed(op, &l, &r, &lt, &rt, s): return e
             (x, y) := (.show(&lt), .show(&rt))
             var d = Diag.error("E0201", s, "'{op.text()}' operatörünün iki yanı farklı tipte: '{x}' ve '{y}'")
             if num(self, &lt) and num(self, &rt)
                 d = d.help("birini dönüştürün: `değer as {x}`")
             else if x == "String" and op == BinOp.Add
                 d = d.help("metin içine değer gömmek için: \"... \{değer\}\"")
+            else if [&lt, &rt].iter().any(t => t is Ty.Adt(..))
+                if Some(tr) := op_trait(op): d = d.help("bu ikili için `{x}: {tr}[{y}]` uygulayın")
             .p.err(d)
             return .bad(s)
         t := .inf.sh(&lt)
@@ -1717,15 +1720,12 @@ Check
             .err("E0205", s, "'{op.text()}' için işlenen tipleri bilinmiyor; tip belirtin")
             return .bad(s)
         tr := when op
-            Add -> "Add",
-            Sub -> "Sub",
-            Mul -> "Mul",
-            Div -> "Div",
-            Rem -> "Rem"
             Eq | Ne -> "Eq"
             Lt | Le | Gt | Ge -> "Ord"
-            _ -> ""
-        ok := not tr.is_empty() and .inf.implements(.p, &t, .p.lang.traits[tr])
+            _ -> op_trait(op).unwrap_or("")
+        arith := op_trait(op).is_some()
+        own := if arith: [t.clone()] else []
+        ok := not tr.is_empty() and .inf.implements_with(.p, &t, .p.lang.traits[tr], &own)
         if not ok
             ts := .show(&t)
             var d = Diag.error("E0218", s, "'{op.text()}' operatörü '{ts}' tipine uygulanamaz")
@@ -1733,19 +1733,52 @@ Check
                 d = d.help("tip için `{tr}` trait'ini uygulayın")
             .p.err(d)
             return .bad(s)
+        if arith: return .op_call(tr, l, r, &t, &t, s)
         id := .trait_fn(tr, 0)
         bound := Bound.Trait(.p.lang.traits[tr], [])
         .inf.obls.push(Obligation(ty: t.clone(), bound:, span: s))
         args := [.rf(false, l), .rf(false, r)]
         rty := when tr
             "Eq" -> Ty.Bool
-            "Ord" -> INT
-            _ -> t.clone()
+            _ -> INT
         c := ex(EK.Call(id, [t], args), rty, s)
         when tr
             "Eq" if op == BinOp.Ne -> ex(EK.Unary(UnOp.Not, Box.new(c)), Ty.Bool, s)
             "Ord" -> ex(EK.Binary(op, Box.new(c), Box.new(ex(EK.Int(Buyuk.of(0)), INT, s))), Ty.Bool, s)
             _ -> c
+
+    /// İki yanı farklı tipte aritmetik: `Vek * Float`, `2 * Vek`.
+    mixed(~self, op: BinOp, l, r: &Expr, lt, rt: &Ty, s: Span) -> Expr?
+        tr := op_trait(op)?
+        id := .p.lang.traits[tr]
+        // Sayı sabiti önce Int, olmazsa Float sayılır.
+        alts := (c: &Self, t: &Ty) => if c.inf.is_int_lit(t): [INT, FLOAT] else [t.clone()]
+        for a in alts(self, lt)
+            for b in alts(self, rt)
+                if .inf.implements_with(.p, &a, id, &[b.clone()])
+                    .inf.unify(lt, &a)
+                    .inf.unify(rt, &b)
+                    return Some(.op_call(tr, l.clone(), r.clone(), &a, &b, s))
+        // Int değişken, Float bekleyen uygulamada kendiliğinden dönüşür.
+        cast := (e: &Expr) => ex(EK.Cast(Box.new(e.clone())), FLOAT, e.span)
+        if *rt == INT and .inf.implements_with(.p, lt, id, &[FLOAT])
+            return Some(.op_call(tr, l.clone(), cast(r), lt, &FLOAT, s))
+        if *lt == INT and .inf.implements_with(.p, &FLOAT, id, &[rt.clone()])
+            return Some(.op_call(tr, cast(l), r.clone(), &FLOAT, rt, s))
+        if .inf.implements_with(.p, lt, id, &[rt.clone()])
+            return Some(.op_call(tr, l.clone(), r.clone(), lt, rt, s))
+        None
+
+    /// `a: Add[b]` uygulamasının çağrısı; sonucun tipi uygulamanın `Out`u.
+    op_call(~self, tr: &String, l, r: Expr, a, b: &Ty, s: Span) -> Expr
+        id := .trait_fn(tr, 0)
+        out := .inf.fresh()
+        bound := Bound.Trait(.p.lang.traits[tr], [b.clone(), out.clone()])
+        .inf.obls.push(Obligation(ty: a.clone(), bound:, span: s))
+        args := [.rf(false, l), .rf(false, r)]
+        .solve()
+        t := .inf.sh(&out)
+        ex(EK.Call(id, [a.clone(), b.clone(), out], args), t, s)
 
     assign(~self, op: BinOp?, a, b: &ast.Expr, s: Span) -> Expr
         u := Ty.unit()
@@ -1818,7 +1851,11 @@ Check
                     .mismatch(s, &lt, &vt)
                     return .bad(s)
                 ex(EK.AssignOp(op, Box.new(l), r.clone()), u, s)
-            _ -> ex(EK.Assign(Box.new(l), Box.new(v.clone())), u, s)
+            _ ->
+                if not .inf.try_unify(&v.ty, &lt)
+                    .mismatch(s, &lt, &v.ty)
+                    return .bad(s)
+                ex(EK.Assign(Box.new(l), Box.new(v.clone())), u, s)
 
     cast(~self, x: &ast.Expr, t: &TypeExpr, s: Span) -> Expr
         t := .ty(t)
@@ -2586,7 +2623,7 @@ pub is_send(p: &Program, t: &Ty, env: &[(Ty, Bound)], depth: Int, refs: Bool) ->
             // Ödünç taşıyan tip, elle Send ilan edilse de kapsamsız iş parçacığına geçemez.
             if p.adts[*i].hidden and not refs: return false
             if Some(m) := p.lang.traits.get("SendMarker")
-                if Some((id, s)) := p.select_impl(*m, t)
+                if Some((id, s)) := p.select_impl(*m, t, &[])
                     return p.impls[id].generics.bounds.iter().all(((t, b)) => not b is Bound.Send or is_send(p, &t.subst(&s), env, depth + 1, refs))
             p.adts[*i].variants.iter().flat_map(v => v.fields.iter()).all(f => is_send(p, &f.ty.subst(a), env, depth + 1, refs))
         _ -> true
@@ -2601,6 +2638,15 @@ nested(id: Int, body: &Expr, cl: &[(Int, List[Int], Expr)]) -> Set[Int]
                     if Some(c) := cl.iter().find(c => c.0 == i)
                         work.push(&c.2)))
     out
+
+/// Aritmetik işlecin trait'i.
+op_trait(op: BinOp) -> String? = when op
+    BinOp.Add -> Some("Add")
+    BinOp.Sub -> Some("Sub")
+    BinOp.Mul -> Some("Mul")
+    BinOp.Div -> Some("Div")
+    BinOp.Rem -> Some("Rem")
+    _ -> None
 
 is_prim(n: &String) -> Bool
     n is "Int" | "I8" | "I16" | "I32" | "I64" | "Byte" | "U8" | "U16" | "U32" | "U64" | "Float" | "F32" | "F64" | "Bool" | "Char"

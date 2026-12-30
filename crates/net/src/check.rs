@@ -2227,13 +2227,18 @@ impl<'a> Check<'a> {
         if shift && num(self, &lt) && num(self, &rt) {
             self.inf.try_unify(&lt, &INT);
             self.inf.try_unify(&rt, &INT);
-        } else if !self.inf.unify(&lt, &rt) {
+        } else if !self.inf.try_unify(&lt, &rt) {
+            if let Some(e) = self.mixed(op, &l, &r, &lt, &rt, s) {
+                return e;
+            }
             let (x, y) = (self.show(&lt), self.show(&rt));
             let mut d = Diag::error("E0201", s, format!("'{}' operatörünün iki yanı farklı tipte: '{x}' ve '{y}'", op.text()));
             if num(self, &lt) && num(self, &rt) {
                 d = d.help(format!("birini dönüştürün: `değer as {x}`"));
             } else if x == "String" && op == BinOp::Add {
                 d = d.help("metin içine değer gömmek için: \"... {değer}\"");
+            } else if let (Some(tr), true) = (op_trait(op), [&lt, &rt].iter().any(|t| matches!(t, Ty::Adt(..)))) {
+                d = d.help(format!("bu ikili için `{x}: {tr}[{y}]` uygulayın"));
             }
             self.p.err(d);
             return self.bad(s);
@@ -2258,12 +2263,13 @@ impl<'a> Check<'a> {
             return self.bad(s);
         }
         let tr = match op {
-            Add => "Add", Sub => "Sub", Mul => "Mul", Div => "Div", Rem => "Rem",
             Eq | Ne => "Eq",
             Lt | Le | Gt | Ge => "Ord",
-            _ => "",
+            _ => op_trait(op).unwrap_or(""),
         };
-        let ok = !tr.is_empty() && self.inf.implements(self.p, &t, self.p.lang.traits[tr]);
+        let arith = op_trait(op).is_some();
+        let own: &[Ty] = if arith { std::slice::from_ref(&t) } else { &[] };
+        let ok = !tr.is_empty() && self.inf.implements_with(self.p, &t, self.p.lang.traits[tr], own);
         if !ok {
             let ts = self.show(&t);
             let mut d = Diag::error("E0218", s, format!("'{}' operatörü '{ts}' tipine uygulanamaz", op.text()));
@@ -2273,14 +2279,16 @@ impl<'a> Check<'a> {
             self.p.err(d);
             return self.bad(s);
         }
+        if arith {
+            return self.op_call(tr, l, r, &t, &t, s);
+        }
         let id = self.trait_fn(tr, 0);
         let bound = Bound::Trait(self.p.lang.traits[tr], vec![]);
         self.inf.obls.push(Obligation { ty: t.clone(), bound, span: s });
         let args = vec![self.rf(false, l), self.rf(false, r)];
         let rty = match tr {
             "Eq" => Ty::Bool,
-            "Ord" => INT,
-            _ => t.clone(),
+            _ => INT,
         };
         let c = ex(EK::Call(id, vec![t], args), rty, s);
         match tr {
@@ -2288,6 +2296,47 @@ impl<'a> Check<'a> {
             "Ord" => ex(EK::Binary(op, Box::new(c), Box::new(ex(EK::Int(0), INT, s))), Ty::Bool, s),
             _ => c,
         }
+    }
+
+    /// İki yanı farklı tipte aritmetik: `Vek * Float`, `2 * Vek`.
+    fn mixed(&mut self, op: BinOp, l: &Expr, r: &Expr, lt: &Ty, rt: &Ty, s: Span) -> Option<Expr> {
+        let tr = op_trait(op)?;
+        let id = self.p.lang.traits[tr];
+        // Sayı sabiti önce Int, olmazsa Float sayılır.
+        let alts = |c: &Self, t: &Ty| if c.inf.is_int_lit(t) { vec![INT, FLOAT] } else { vec![t.clone()] };
+        for a in alts(self, lt) {
+            for b in alts(self, rt) {
+                if self.inf.implements_with(self.p, &a, id, &[b.clone()]) {
+                    self.inf.unify(lt, &a);
+                    self.inf.unify(rt, &b);
+                    return Some(self.op_call(tr, l.clone(), r.clone(), &a, &b, s));
+                }
+            }
+        }
+        // Int değişken, Float bekleyen uygulamada kendiliğinden dönüşür.
+        let cast = |e: &Expr| ex(EK::Cast(Box::new(e.clone())), FLOAT, e.span);
+        if *rt == INT && self.inf.implements_with(self.p, lt, id, &[FLOAT]) {
+            return Some(self.op_call(tr, l.clone(), cast(r), lt, &FLOAT, s));
+        }
+        if *lt == INT && self.inf.implements_with(self.p, &FLOAT, id, &[rt.clone()]) {
+            return Some(self.op_call(tr, cast(l), r.clone(), &FLOAT, rt, s));
+        }
+        if self.inf.implements_with(self.p, lt, id, &[rt.clone()]) {
+            return Some(self.op_call(tr, l.clone(), r.clone(), lt, rt, s));
+        }
+        None
+    }
+
+    /// `a: Add[b]` uygulamasının çağrısı; sonucun tipi uygulamanın `Out`u.
+    fn op_call(&mut self, tr: &str, l: Expr, r: Expr, a: &Ty, b: &Ty, s: Span) -> Expr {
+        let id = self.trait_fn(tr, 0);
+        let out = self.inf.fresh();
+        let bound = Bound::Trait(self.p.lang.traits[tr], vec![b.clone(), out.clone()]);
+        self.inf.obls.push(Obligation { ty: a.clone(), bound, span: s });
+        let args = vec![self.rf(false, l), self.rf(false, r)];
+        self.solve();
+        let t = self.inf.sh(&out);
+        ex(EK::Call(id, vec![a.clone(), b.clone(), out], args), t, s)
     }
 
     fn assign(&mut self, op: Option<BinOp>, a: &ast::Expr, b: &ast::Expr, s: Span) -> Expr {
@@ -2386,7 +2435,13 @@ impl<'a> Check<'a> {
                 }
                 ex(EK::AssignOp(op, Box::new(l), r), u, s)
             }
-            _ => ex(EK::Assign(Box::new(l), Box::new(v)), u, s),
+            _ => {
+                if !self.inf.try_unify(&v.ty, &lt) {
+                    self.mismatch(s, &lt, &v.ty);
+                    return self.bad(s);
+                }
+                ex(EK::Assign(Box::new(l), Box::new(v)), u, s)
+            }
         }
     }
 
@@ -3321,7 +3376,7 @@ pub fn is_send(p: &Program, t: &Ty, env: &[(Ty, Bound)], depth: usize, refs: boo
                 return false;
             }
             if let Some(m) = p.lang.traits.get("SendMarker") {
-                if let Some((id, s)) = p.select_impl(*m, t) {
+                if let Some((id, s)) = p.select_impl(*m, t, &[]) {
                     return p.impls[id].generics.bounds.iter().all(|(t, b)| !matches!(b, Bound::Send) || go(&t.subst(&s)));
                 }
             }
@@ -3346,6 +3401,18 @@ fn nested(id: ClosureId, body: &Expr, cl: &[(ClosureId, Vec<LocalId>, Expr)]) ->
         });
     }
     out
+}
+
+/// Aritmetik işlecin trait'i.
+fn op_trait(op: BinOp) -> Option<&'static str> {
+    Some(match op {
+        BinOp::Add => "Add",
+        BinOp::Sub => "Sub",
+        BinOp::Mul => "Mul",
+        BinOp::Div => "Div",
+        BinOp::Rem => "Rem",
+        _ => return None,
+    })
 }
 
 fn is_prim(n: &str) -> bool {

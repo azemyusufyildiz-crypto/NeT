@@ -56,12 +56,14 @@ pub fn module(p: &Program, m: ModId, title: &str) -> String {
             Item::Trait(t) if t.is_pub && &*t.name.name != "SendMarker" => {
                 let Some((Def::Trait(id), _)) = md.scope.get(&t.name.name).copied() else { continue };
                 let tr = &p.traits[id];
-                let gs: Vec<&str> = tr.generics.names[1..].iter().map(|n| &**n).filter(|n| !n.contains('.')).collect();
+                let def = |i: usize| tr.defaults[i].as_ref().map_or(String::new(), |d| format!(" = {}", p.show(d)));
+                let k = tr.defaults.len() - tr.assoc.len();
+                let gs: Vec<String> = tr.generics.names[1..=k].iter().enumerate().map(|(i, n)| format!("{n}{}", def(i))).collect();
                 let g = if gs.is_empty() { String::new() } else { format!("[{}]", gs.join(", ")) };
                 let _ = writeln!(o, "\n### trait `{}{g}`", tr.name);
                 para(&mut o, &t.doc);
                 o.push('\n');
-                tr.assoc.iter().for_each(|a| o += &format!("- `type {a}`\n"));
+                tr.assoc.iter().enumerate().for_each(|(i, a)| o += &format!("- `type {a}{}`\n", def(k + i)));
                 tr.methods.iter().for_each(|f| o += &line(*f));
             }
             Item::Fn(f) if f.is_pub => {

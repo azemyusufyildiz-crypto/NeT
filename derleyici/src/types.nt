@@ -186,6 +186,8 @@ pub type TraitInfo
     /// İlişkili tip, her uygulamada tek değeri olan bir trait parametresidir.
     pub generics: Generics
     pub assoc: List[String]
+    /// `generics.names[1..]` için varsayılanlar; yalnızca `Self`e (0) bağlı olabilir.
+    pub defaults: List[Ty?]
     /// İlişkili tiplerin sınırları.
     pub assoc_bounds: List[(Ty, Bound)]
     pub supers: List[(Int, List[Ty])]
@@ -308,13 +310,17 @@ pub type Program: Default
         _ -> None
 
     /// Trait argümanlarını yazar: `[A, Ad = B]`.
-    show_targs(self, t: Int, a: &[Ty]) -> String
+    show_targs(self, t: Int, a: &[Ty], me: Option[&Ty]) -> String
         tr := &.traits[t]
-        n := a.len().eksi(tr.assoc.len())
+        // Varsayılana eşit olanlar yazılmaz.
+        def := (i: Int) => .default_ty(t, i, me).is_some_and(d => d == a[i])
+        k := a.len().eksi(tr.assoc.len())
+        var n = k
+        while n > 0 and def(n - 1): n -= 1
         var v: List[String] = a[0..n].iter().map(t => .show(t)).collect()
-        for (n, t) in tr.assoc.iter().zip((&a[n..a.len()]).iter())
+        for (i, (n, t)) in tr.assoc.iter().zip((&a[k..a.len()]).iter()).enumerate()
             // Adı verilmemiş ilişkili tip (`I.Ad`, `_`) yazmaya değmez.
-            if not t is Ty.Infer(_) and not (when t: Ty.Param(_, p) if p.contains(".") -> true, _ -> false)
+            if not t is Ty.Infer(_) and not (when t: Ty.Param(_, p) if p.contains(".") -> true, _ -> false) and not def(k + i)
                 v.push("{n} = {.show(t)}")
         if v.is_empty(): "" else "[{v.join(", ")}]"
 
@@ -344,10 +350,11 @@ pub type Program: Default
                 "kapanış ({list(&c.params)}) -> {.show(&c.ret)}"
             Ty.FnDef(i, _) -> "{.fns[*i].name}"
             Ty.DynFn(v, r) -> "Fn({list(v)}) -> {.show(r)}"
-            Ty.Dyn(i, v) -> "dyn {.traits[*i].name}{.show_targs(*i, v)}"
+            Ty.Dyn(i, v) -> "dyn {.traits[*i].name}{.show_targs(*i, v, None)}"
             Ty.Error -> "<hata>"
-    pub show_bound(self, b: &Bound) -> String = when b
-        Bound.Trait(t, a) -> "{.traits[*t].name}{.show_targs(*t, a)}"
+    /// `me`: sınırı taşıyan tip.
+    pub show_bound(self, b: &Bound, me: &Ty) -> String = when b
+        Bound.Trait(t, a) -> "{.traits[*t].name}{.show_targs(*t, a, Some(me))}"
         Bound.Fn(once, params, ret) -> "{(if *once: "FnOnce" else "Fn")}({params.iter().map(t => .show(t)).collect().join(", ")}) -> {.show(ret)}"
         Bound.Copy -> "Copy"
         Bound.Owned -> "Owned"
@@ -370,7 +377,7 @@ pub type Program: Default
                         .bounds
                         .iter()
                         .filter(((t, _)) => (when t: Ty.Param(_, m) if m == n -> true, _ -> false))
-                        .map(((_, b)) => .show_bound(b))
+                        .map(((t, b)) => .show_bound(b, t))
                         .collect()
                     if bs.is_empty(): n.to_string() else "{n}: {bs.join(" + ")}")
                 .collect()
@@ -419,12 +426,15 @@ pub type Program: Default
             Ty.Adt(i, v) if assume.contains(i) -> return v.iter().all(t => .cloneable(t, env, assume))
             Ty.Param(..) -> return env.iter().any(x => x.0 == t and (when &x.1: Bound.Trait(y, _) if *y == tr -> true, _ -> false))
             _ -> ()
-        Some((id, s)) := .select_impl(tr, t) else return false
+        Some((id, s)) := .select_impl(tr, t, &[]) else return false
         .impls[id].generics.bounds.iter().all(o =>
             x := o.0.subst(&s)
             when &o.1
                 Bound.Trait(y, _) if *y == tr -> .cloneable(&x, env, assume)
-                Bound.Trait(y, _) -> .select_impl(*y, &x).is_some() or env.iter().any(q => q.0 == x and (when &q.1: Bound.Trait(z, _) if z == y -> true, _ -> false))
+                Bound.Trait(y, a) ->
+                    a: List[Ty] = a.iter().map(a => a.subst(&s)).collect()
+                    k := .sel(*y)
+                    .select_impl(*y, &x, &a).is_some() or env.iter().any(q => q.0 == x and (when &q.1: Bound.Trait(z, c) if z == y -> ayni(&c[0..k], &a[0..k]), _ -> false))
                 Bound.Copy -> .is_copy(&x, env)
                 _ -> false)
 
@@ -461,15 +471,40 @@ pub type Program: Default
             _ -> pat == t
 
     /// Somut (ya da env ile sınırlı) `t` için trait uygulamasını ve impl generic'lerini bulur.
-    pub select_impl(self, tr: Int, t: &Ty) -> Option[(Int, List[Ty])]
+    /// `args`: trait argümanları; eksik ya da `Error` içeren argüman bilinmiyor sayılır ve
+    /// birden çok uygulama uyuyorsa seçim yapılmaz.
+    pub select_impl(self, tr: Int, t: &Ty, args: &[Ty]) -> Option[(Int, List[Ty])]
+        k := .sel(tr)
+        known := (i: Int) => i < args.len() and not args[i].any(~(t => *t == Ty.Error))
+        all := (0..k).all(i => known(i))
+        var found: Option[(Int, List[Ty?])] = None
         for id in .trait_impls.get(&tr)?
             im := &.impls[*id]
             var s = List.filled(None, im.generics.names.len())
             if not Self.match_ty(&im.self_ty, t, ~s): continue
-            .complete(&im.generics, ~s)
-            s: List[Ty] = s.into_iter().map(x => x.unwrap_or(Ty.Error)).collect()
-            return Some((*id, s))
-        None
+            ta := &im.trait_ref.as_ref().unwrap().1
+            if not (0..k).all(i => not known(i) or Self.match_ty(&ta[i], &args[i], ~s)): continue
+            if found.is_some(): return None
+            found = Some((*id, s))
+            if all: break
+        (id, var s) := found?
+        .complete(&.impls[id].generics, ~s)
+        Some((id, s.into_iter().map(x => x.unwrap_or(Ty.Error)).collect()))
+
+    /// Uygulama seçimine katılan trait argümanı sayısı. Standart kütüphanenin varsayılansız
+    /// trait'leri (`Iterator[T]`, `Deref[T]`) bir tipe bir kez uygulanır: argümanı tip belirler.
+    pub sel(self, tr: Int) -> Int
+        t := &.traits[tr]
+        if .modules[t.module].is_std and t.defaults.iter().all(d => d.is_none()): return 0
+        t.generics.names.len() - 1 - t.assoc.len()
+
+    /// `i`. trait argümanının (ilişkili tipler dahil) `me` için varsayılanı.
+    pub default_ty(self, tr: Int, i: Int, me: Option[&Ty]) -> Ty?
+        d := .traits[tr].defaults.get(i)?.as_ref()?
+        when me
+            Some(t) -> Some(d.subst(&[t.clone()]))
+            None if d.any(~(t => t is Ty.Param(..))) -> None
+            None -> Some(d.clone())
 
     /// Yalnızca sınırlardan belirlenebilen generic'leri (ör. `I: Iterator[T]` içindeki T) doldurur.
     pub complete(self, g: &Generics, s: ~List[Ty?])
@@ -480,7 +515,9 @@ pub type Program: Default
                 Some(st) := s[*i].clone() else continue
                 when b
                     Bound.Trait(tr, args) ->
-                        if Some((id, is)) := .select_impl(*tr, &st)
+                        cur: List[Ty] = s.iter().map(x => x.clone().unwrap_or(Ty.Error)).collect()
+                        ka: List[Ty] = args.iter().map(a => a.subst(&cur)).collect()
+                        if Some((id, is)) := .select_impl(*tr, &st, &ka)
                             ta := .impls[id].trait_ref.as_ref().unwrap().1.clone()
                             for (p, a) in args.iter().zip(ta.iter())
                                 Self.match_ty(p, &a.subst(&is), s)
@@ -507,8 +544,10 @@ pub type Program: Default
         Container.Trait(tr) := f.container else return Some((id, substs.to_list()))
         if (when substs[0]: Ty.Dyn(t, _) if t == tr -> true, _ -> false)
             return Some((id, substs.to_list()))
-        (im, is) := .select_impl(tr, &substs[0])?
+        (im, is) := .select_impl(tr, &substs[0], &substs[1..f.nparent.min(substs.len())])?
         margs := &substs[f.nparent..substs.len()]
         when .impls[im].methods.get(&f.name)
             Some(m) -> Some((*m, is.into_iter().chain(margs.iter().cloned().into_iter()).collect()))
             None -> Some((id, substs.to_list()))
+
+pub ayni(a, b: &[Ty]) -> Bool = a.len() == b.len() and a.iter().zip(b.iter()).all(((x, y)) => *x == *y)

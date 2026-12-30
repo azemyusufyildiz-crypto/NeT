@@ -131,16 +131,19 @@ pub type Infer: Default
                         None -> return Proof.No
                 if .all(params, &ps) and .unify(ret, &r): Proof.Yes else Proof.No
             Bound.Trait(tr, args) ->
+                k := p.sel(*tr)
                 if Ty.Dyn(i, a) := &t
                     if i == tr
                         return if .all(args, a): Proof.Yes else Proof.No
                 if t is Ty.Infer(_): return Proof.Maybe
                 if t is Ty.Param(..)
-                    hit := .env.iter().find_map(((x, b)) => when b
-                        Bound.Trait(i, a) if i == tr and *x == t -> Some(a.clone())
-                        _ -> None)
-                    if Some(a) := hit
-                        return if .all(args, &a): Proof.Yes else Proof.No
+                    hits := .env_args(&t, *tr)
+                    if k == 0: if Some(a) := hits.first(): return if .all(args, a): Proof.Yes else Proof.No
+                    var fit: List[List[Ty]] = []
+                    for a in hits.into_iter()
+                        if .can_all(&args[0..k], &a[0..k]) and not fit.iter().any(f => ayni(&f[0..k], &a[0..k])): fit.push(a)
+                    if fit.len() > 1: return Proof.Maybe
+                    if Some(a) := fit.first(): return if .all(args, a): Proof.Yes else Proof.No
                 var found = None
                 for id in p.trait_impls.get(tr).cloned().unwrap_or([])
                     im := &p.impls[*id]
@@ -148,7 +151,7 @@ pub type Infer: Default
                     m := .mark()
                     n := .slots.len()
                     s := .fresh_n(im.generics.names.len())
-                    ok := .unify(&im.self_ty.subst(&s), &t)
+                    ok := .unify(&im.self_ty.subst(&s), &t) and .fits(im, &s, &args[0..k])
                     .rollback(m)
                     .slots.truncate(n)
                     if ok
@@ -176,20 +179,36 @@ pub type Infer: Default
                 Bound.Trait(tr, _) if x == pat -> .implements(p, &t, *tr)
                 _ -> true)
 
+    /// Çevredeki `t: tr[..]` sınırlarının argümanları.
+    env_args(self, t: &Ty, tr: Int) -> List[List[Ty]]
+        .env.iter().filter_map(((x, b)) => when b
+            Bound.Trait(i, a) if *i == tr and x == t -> Some(a.clone())
+            _ -> None)
+    can_all(~self, x, y: &[Ty]) -> Bool
+        m := .mark()
+        r := .all(x, y)
+        .rollback(m)
+        r
+    /// Uygulamanın ilk trait argümanları `args` ile birleşiyor mu? (iz bırakır)
+    fits(~self, im: &ImplInfo, s: &[Ty], args: &[Ty]) -> Bool =
+        args.is_empty() or im.trait_ref.as_ref().unwrap().1.iter().zip(args.iter()).all(((x, a)) => .unify(&x.subst(s), a))
+
     /// `t` bu trait'i uyguluyor görünüyor mu? (iç sınırlar denetlenmez)
-    pub implements(~self, p: &Program, t: &Ty, tr: Int) -> Bool
+    pub implements(~self, p: &Program, t: &Ty, tr: Int) -> Bool = .implements_with(p, t, tr, &[])
+    /// `args`: uygulamanın ilk trait argümanları.
+    pub implements_with(~self, p: &Program, t: &Ty, tr: Int, args: &[Ty]) -> Bool
         t := .sh(t)
         when &t
             Ty.Infer(_) | Ty.Error | Ty.Never -> false
-            Ty.Dyn(i, _) if *i == tr -> true
-            Ty.Param(..) if .env.iter().any(((x, b)) => *x == t and (when b: Bound.Trait(i, _) if *i == tr -> true, _ -> false)) -> true
+            Ty.Dyn(i, a) if *i == tr -> .can_all(args, &a[0..args.len()])
+            Ty.Param(..) if .env_args(&t, tr).iter().any(a => .can_all(args, &a[0..args.len()])) -> true
             _ -> p.trait_impls.get(&tr).is_some_and(v =>
                 v.iter().any(id =>
                     im := &p.impls[*id]
                     if not .blanket_ok(p, im, &t): return false
                     (m, n) := (.mark(), .slots.len())
                     s := .fresh_n(im.generics.names.len())
-                    ok := .unify(&im.self_ty.subst(&s), &t)
+                    ok := .unify(&im.self_ty.subst(&s), &t) and .fits(im, &s, args)
                     .rollback(m)
                     .slots.truncate(n)
                     ok))
@@ -224,7 +243,7 @@ pub type Infer: Default
             Bound.Fn(once, params, ret) ->
                 Bound.Fn(*once, params.iter().map(x => .full(x)).collect(), .full(ret))
             b -> b.clone()
-        (ts, bs) := (p.show(&t), p.show_bound(&b))
+        (ts, bs) := (p.show(&t), p.show_bound(&b, &t))
         d := Diag.error("E0203", o.span, "'{ts}' tipi '{bs}' sınırını sağlamıyor")
         when (&o.bound, &t)
             (Bound.Trait(i, _), Ty.Adt(..)) if ["Show", "Eq", "Ord", "Clone", "Hash", "Default"].contains(p.traits[*i].name) ->

@@ -206,7 +206,7 @@ impl Loader<'_> {
                         let id = self.p.traits.len();
                         self.p.traits.push(TraitInfo {
                             name: t.name.name.clone(), module: m, generics: Generics::default(), supers: vec![], methods: vec![],
-                            assoc: t.assoc.iter().map(|a| a.name.name.clone()).collect(), assoc_bounds: vec![],
+                            assoc: t.assoc.iter().map(|a| a.name.name.clone()).collect(), defaults: vec![], assoc_bounds: vec![],
                             span: t.name.span,
                         });
                         self.define(m, &t.name, Def::Trait(id), t.is_pub);
@@ -566,7 +566,7 @@ impl Program {
                 let p = p.iter().map(|x| self.ty(sc, x, infer)).collect();
                 Ty::DynFn(p, Box::new(self.ty(sc, r, infer)))
             }
-            TyK::Dyn(x) => match self.trait_ref(sc, x, "", infer) {
+            TyK::Dyn(x) => match self.trait_ref(sc, x, "", None, infer) {
                 Some((id, a)) => Ty::Dyn(id, a),
                 None => Ty::Error,
             },
@@ -614,13 +614,16 @@ impl Program {
                 let BoundExpr::Trait(te) = b else { continue };
                 let Some(tr) = self.trait_quiet(sc.module, te) else { continue };
                 let TyK::Path(_, targs) = &te.kind else { continue };
-                for a in self.traits[tr].assoc.clone() {
+                let me = Ty::Param(sc.generics.iter().rposition(|n| n == owner).unwrap(), owner.clone());
+                let k = self.traits[tr].generics.names.len() - 1 - self.traits[tr].assoc.len();
+                for (i, a) in self.traits[tr].assoc.clone().into_iter().enumerate() {
                     let bound = targs.iter().find_map(|t| match &t.kind {
                         TyK::Bind(n, t) if n.name == a => Some(t.clone()),
                         _ => None,
                     });
                     let ty = match bound {
                         Some(t) => self.ty(sc, &t, &mut Self::no_infer),
+                        None if self.traits[tr].defaults[k + i].is_some() => self.default_ty(tr, k + i, Some(&me)).unwrap(),
                         None => {
                             let mut n: Name = format!("{owner}.{a}").into();
                             if sc.generics.contains(&n) {
@@ -650,9 +653,16 @@ impl Program {
         }
     }
 
+    /// Varsayılanı olmayan ilişkili tipi var mı?
+    fn free_assoc(&self, tr: TraitId) -> bool {
+        let t = &self.traits[tr];
+        t.defaults.iter().rev().take(t.assoc.len()).any(|d| d.is_none())
+    }
+
     /// `owner`: yazılmamış ilişkili tiplerin kapsamda aranacağı ad (`Self`, `I`); yoksa boş.
+    /// `me`: trait'i uygulayan tip, varsayılanlar için.
     fn trait_ref(
-        &mut self, sc: &Scope, t: &TypeExpr, owner: &str, infer: &mut dyn FnMut() -> Option<Ty>,
+        &mut self, sc: &Scope, t: &TypeExpr, owner: &str, me: Option<&Ty>, infer: &mut dyn FnMut() -> Option<Ty>,
     ) -> Option<(TraitId, Vec<Ty>)> {
         let TyK::Path(path, args) = &t.kind else {
             self.err(Diag::error("E0104", t.span, "trait adı bekleniyordu"));
@@ -663,6 +673,10 @@ impl Program {
         match self.lookup_path(sc.module, path, t.span)? {
             Def::Trait(id) => {
                 let want = self.traits[id].generics.names.len() - 1 - self.traits[id].assoc.len();
+                while args.len() < want {
+                    let Some(d) = self.default_ty(id, args.len(), me) else { break };
+                    args.push(d);
+                }
                 if args.len() != want {
                     let m = format!("'{}' trait'i {} tip argümanı bekliyor, {} verildi", self.traits[id].name, want, args.len());
                     self.err(Diag::error("E0104", t.span, m));
@@ -677,13 +691,17 @@ impl Program {
                         return None;
                     }
                 }
-                for a in names {
+                for (i, a) in names.into_iter().enumerate() {
+                    let def = self.default_ty(id, want + i, me);
                     let known = sc.assoc.iter().find(|x| *x.owner == *owner && x.tr == id && x.name == a).map(|x| x.ty.clone());
                     let bound = binds.iter().find_map(|b| match &b.kind {
                         TyK::Bind(n, t) if n.name == a => Some(t),
                         _ => None,
                     });
                     let ty = match (known, bound) {
+                        // Aynı trait'in iki sınırı olabilir (`T: Mul + Mul[Float, Out = V]`): yazılan geçerlidir.
+                        (_, Some(t)) if def.is_some() && owner != "Self" => self.ty(sc, t, infer),
+                        (_, None) if def.is_some() && owner != "Self" => def.unwrap(),
                         (Some(t), _) => t,
                         (None, Some(t)) => self.ty(sc, t, infer),
                         (None, None) => match infer() {
@@ -748,7 +766,7 @@ impl Program {
                                 }
                             }
                         }
-                        match self.trait_ref(sc, te, owner, &mut Self::no_infer) {
+                        match self.trait_ref(sc, te, owner, Some(t), &mut Self::no_infer) {
                             Some((id, a)) => Bound::Trait(id, a),
                             None => continue,
                         }
@@ -772,7 +790,7 @@ impl Program {
                     let dup = b.iter().any(|x| {
                         x.0 == n.0
                             && match (&x.1, &n.1) {
-                                (Bound::Trait(p, _), Bound::Trait(q, _)) => p == q,
+                                (Bound::Trait(p, a), Bound::Trait(q, b)) => p == q && a[..self.sel(*p)] == b[..self.sel(*p)],
                                 (Bound::Copy, Bound::Copy) | (Bound::Owned, Bound::Owned) | (Bound::Send, Bound::Send) | (Bound::SendRef, Bound::SendRef) => true,
                                 _ => false,
                             }
@@ -814,6 +832,14 @@ impl Program {
                 _ => {}
             }
         }
+        // Trait parametrelerinin varsayılanları yalnızca Self'i görür.
+        for (m, it) in &items {
+            let Item::Trait(t) = it else { continue };
+            let Some((Def::Trait(id), _)) = self.modules[*m].scope.get(&t.name.name).copied() else { continue };
+            let me: Name = "Self".into();
+            let sc = Scope { module: *m, generics: vec![me.clone()], self_ty: Some(Ty::Param(0, me)), assoc: vec![] };
+            self.traits[id].defaults = t.defaults.iter().map(|d| d.as_ref().map(|d| self.ty(&sc, d, &mut Self::no_infer))).collect();
+        }
         for i in 0..self.aliases.len() {
             self.alias(i, &[]);
         }
@@ -829,8 +855,8 @@ impl Program {
                     for g in &t.generics {
                         for b in &g.bounds {
                             if let BoundExpr::Trait(te) = b {
-                                if self.trait_quiet(*m, te).is_some_and(|t| !self.traits[t].assoc.is_empty()) {
-                                    self.trait_ref(&sc, te, "", &mut || Some(Ty::Error));
+                                if self.trait_quiet(*m, te).is_some_and(|t| self.free_assoc(t)) {
+                                    self.trait_ref(&sc, te, "", None, &mut || Some(Ty::Error));
                                     continue;
                                 }
                             }
@@ -861,7 +887,7 @@ impl Program {
                     let names = self.traits[id].generics.names.clone();
                     let sc = self.trait_scope(*m, id);
                     let _ = names;
-                    let sup: Vec<_> = t.supers.iter().filter_map(|s| self.trait_ref(&sc, s, "", &mut Self::no_infer)).collect();
+                    let sup: Vec<_> = t.supers.iter().filter_map(|s| self.trait_ref(&sc, s, "", Some(&Ty::Param(0, "Self".into())), &mut Self::no_infer)).collect();
                     self.traits[id].supers = sup;
                     let mut ab = vec![];
                     for g in &t.assoc {
@@ -1104,7 +1130,7 @@ impl Program {
                     return;
                 }
             }
-            match self.trait_ref(&sc, t, "Self", &mut Self::no_infer) {
+            match self.trait_ref(&sc, t, "Self", Some(&self_ty), &mut Self::no_infer) {
                 Some(r) => trait_ref = Some(r),
                 None => return,
             }
@@ -1127,11 +1153,10 @@ impl Program {
                     return;
                 }
             }
-            Some((tr, _)) => {
-                let own = match &self_ty {
-                    Ty::Adt(i, _) => local(self, self.adts[*i].module),
-                    _ => is_std,
-                };
+            Some((tr, targs)) => {
+                let mine = |t: &Ty| matches!(t, Ty::Adt(i, _) if local(self, self.adts[*i].module));
+                // `Float: Mul[Vek]`: argüman bu pakettense başka paket aynı uygulamayı yazamaz.
+                let own = is_std || mine(&self_ty) || !matches!(self_ty, Ty::Param(..)) && targs[..self.sel(*tr)].iter().any(mine);
                 if !own && !local(self, self.traits[*tr].module) {
                     self.err(Diag::error("E0108", d.span, "ne trait ne de tip bu pakette tanımlı; bu uygulama başka paketlerle çakışabilir"));
                     return;
@@ -1197,6 +1222,26 @@ impl Program {
             self.err(Diag::error("E0112", n.span, msg));
             ok = false;
         }
+        // Yazılmayan ama varsayılanı olan ilişkili tipler.
+        if let (Some(tr), Some(TyK::Path(_, targs)), Some(me)) = (tr, d.trait_.as_ref().map(|t| &t.kind), sc.self_ty.clone()) {
+            let k = self.traits[tr].generics.names.len() - 1 - want.len();
+            for (i, a) in want.iter().enumerate() {
+                let Some(def) = self.default_ty(tr, k + i, Some(&me)) else { continue };
+                if d.assoc.iter().any(|x| x.0.name == *a) {
+                    continue;
+                }
+                let bound = targs.iter().find_map(|t| match &t.kind {
+                    TyK::Bind(n, t) if n.name == *a => Some(t),
+                    _ => None,
+                });
+                let ty = match bound {
+                    Some(t) => self.ty(sc, t, &mut Self::no_infer),
+                    None => def,
+                };
+                sc.assoc.push(Assoc { owner: "Self".into(), tr, name: a.clone(), ty });
+            }
+        }
+        let want: Vec<Name> = want.into_iter().filter(|w| !sc.assoc.iter().any(|x| &*x.owner == "Self" && Some(x.tr) == tr && x.name == *w)).collect();
         let miss: Vec<&str> = want.iter().filter(|w| !d.assoc.iter().any(|x| x.0.name == **w)).map(|w| &**w).collect();
         if let (Some(tr), false) = (tr, miss.is_empty()) {
             let m = format!("'{}' trait'inin eksik ilişkili tipleri: {}", self.traits[tr].name, miss.join(", "));
@@ -1259,7 +1304,9 @@ impl Program {
         for (tr, ids) in &self.trait_impls {
             for (k, a) in ids.iter().enumerate() {
                 for b in &ids[k + 1..] {
-                    if overlap(&self.impls[*a].self_ty, &self.impls[*b].self_ty) {
+                    let k = self.sel(*tr);
+                    let args = |i: ImplId| &self.impls[i].trait_ref.as_ref().unwrap().1[..k];
+                    if overlap(&self.impls[*a].self_ty, &self.impls[*b].self_ty) && args(*a).iter().zip(args(*b)).all(|(x, y)| overlap(x, y)) {
                         let t = self.show(&self.impls[*b].self_ty);
                         errs.push(
                             Diag::error("E0111", self.impls[*b].span, format!("'{}' trait'i '{t}' için birden çok kez uygulanmış", self.traits[*tr].name))
@@ -1281,7 +1328,59 @@ impl Program {
                 }
             }
         }
+        for im in &self.impls {
+            if let Some((n, tr)) = self.loose_param(im) {
+                errs.push(
+                    Diag::error("E0111", im.span, format!("'{n}' parametresi belirlenemiyor: '{}' aynı tip için birden çok kez uygulanmış", self.traits[tr].name))
+                        .help(format!("'{n}' uygulanan tipte ya da trait argümanlarında geçmeli")),
+                );
+            }
+        }
         self.diags.extend(errs);
+    }
+
+    /// Kod üretimi impl parametrelerini uygulanan tipten ve sınırlardan bulur (`complete`).
+    /// Birden çok kez uygulanan trait'in argümanı bunu sağlayamaz; öyle kalan parametre döner.
+    fn loose_param(&self, im: &ImplInfo) -> Option<(Name, TraitId)> {
+        let (tr, targs) = im.trait_ref.as_ref()?;
+        let many = |t: TraitId| {
+            let v = self.trait_impls.get(&t).map_or(&[][..], |v| v);
+            self.sel(t) > 0 && v.iter().enumerate().any(|(k, a)| v[k + 1..].iter().any(|b| overlap(&self.impls[*a].self_ty, &self.impls[*b].self_ty)))
+        };
+        if !im.generics.bounds.iter().any(|(_, b)| matches!(b, Bound::Trait(t, _) if many(*t))) {
+            return None;
+        }
+        let mut known = vec![false; im.generics.names.len()];
+        let mark = |t: &Ty, k: &mut Vec<bool>| {
+            t.any(&mut |t| {
+                if let Ty::Param(i, _) = t {
+                    k[*i] = true;
+                }
+                false
+            });
+        };
+        let has = |t: &Ty, k: &[bool]| !t.any(&mut |t| matches!(t, Ty::Param(i, _) if !k[*i]));
+        mark(&im.self_ty, &mut known);
+        targs[..self.sel(*tr)].iter().for_each(|t| mark(t, &mut known));
+        for _ in 0..known.len() {
+            for (t, b) in &im.generics.bounds {
+                if !has(t, &known) {
+                    continue;
+                }
+                match b {
+                    Bound::Trait(t, a) if !many(*t) || a[..self.sel(*t)].iter().all(|a| has(a, &known)) => a.iter().for_each(|a| mark(a, &mut known)),
+                    Bound::Fn { params, ret, .. } => params.iter().chain([ret]).for_each(|a| mark(a, &mut known)),
+                    _ => {}
+                }
+            }
+        }
+        im.generics.bounds.iter().find_map(|(_, b)| match b {
+            Bound::Trait(t, a) if many(*t) => {
+                let i = (0..known.len()).find(|i| !known[*i] && a.iter().any(|a| a.any(&mut |t| matches!(t, Ty::Param(j, _) if j == i))))?;
+                Some((im.generics.names[i].clone(), *t))
+            }
+            _ => None,
+        })
     }
 
     /// impl metotlarının trait imzalarıyla uyumu.
@@ -1330,11 +1429,11 @@ impl Program {
                 // impl, trait'in istemediği bir sınır ekleyemez.
                 let mb: Vec<_> = f.generics.bounds.iter().filter(|(t, _)| matches!(t, Ty::Param(i, _) if *i >= n_impl)).collect();
                 let tb: Vec<String> = tm.generics.bounds.iter().map(|(t, b)| {
-                    format!("{}:{}", self.show(&t.subst(&s)), self.show_bound(&subst_bound(b, &s)))
+                    format!("{}:{}", self.show(&t.subst(&s)), self.show_bound(&subst_bound(b, &s), &t.subst(&s)))
                 }).collect();
                 for (t, b) in mb {
-                    if !tb.contains(&format!("{}:{}", self.show(t), self.show_bound(b))) {
-                        errs.push(Diag::error("E0112", f.span, format!("'{}' metodu trait'te olmayan bir sınır ekliyor: {}: {}", tm.name, self.show(t), self.show_bound(b))));
+                    if !tb.contains(&format!("{}:{}", self.show(t), self.show_bound(b, t))) {
+                        errs.push(Diag::error("E0112", f.span, format!("'{}' metodu trait'te olmayan bir sınır ekliyor: {}: {}", tm.name, self.show(t), self.show_bound(b, t))));
                     }
                 }
             }

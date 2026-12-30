@@ -387,7 +387,7 @@ Bugün gerçek bir ürün yazacaksanız Rust ya da C++ seçin. NeT, aynı fikirl
 | Araçlar | 9 | Her iş tek `net` komutunda |
 | Sözdizimi | 8 | Süslü parantez, noktalı virgül ve `'a` yok; `~` ve `=>` işaretlerini öğrenmek gerekir |
 | Hata iletileri | 8 | Türkçe ya da İngilizce, konumlu, çoğu öneri içerir |
-| Kuralların tutarlılığı | 7 | Birkaç özel durum var, ör. bir trait bir tipe yalnızca bir kez uygulanabilir |
+| Kuralların tutarlılığı | 7 | Birkaç özel durum var, ör. `map(Some)` yazılır ama `f = Some` yazılamaz |
 | Kurulum ve ekosistem | 5 | Rust ve clang ister, hazır paket çok az |
 | Sahipliği öğrenmek | 6 | En zor kısım; yazımı sade ama kavram Rust'taki kadar yeni |
 

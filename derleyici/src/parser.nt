@@ -299,7 +299,8 @@ Parser
             .use_decl(start, is_pub)?
         else if .eat("trait")
             name := .ident()?
-            generics := .generics()?
+            var defaults: List[TypeExpr?] = []
+            generics := .generics_in(true, ~defaults)?
             var supers = []
             if .eat(":")
                 loop
@@ -310,8 +311,9 @@ Parser
                 name := p.ident()?
                 bounds := if p.eat(":"): p.bound_list()? else []
                 assoc.push(GenericParam(name:, bounds:))
+                defaults.push(if p.eat("="): Some(p.ty()?) else None)
                 Ok(()))
-            Item.Trait(Shared.new(TraitDecl(name:, is_pub:, generics:, supers:, assoc:, methods:, doc:)))
+            Item.Trait(Shared.new(TraitDecl(name:, is_pub:, generics:, supers:, assoc:, defaults:, methods:, doc:)))
         else if .eat("const")
             name := .ident()?
             ty := if .eat(":"): Some(.ty()?) else None
@@ -549,11 +551,14 @@ Parser
                 Ok(()))
         v
 
-    generics(~self) -> Result[List[GenericParam], ()]
+    generics(~self) -> Result[List[GenericParam], ()] = .generics_in(false, ~[])
+    /// `with_defs`: `T = Varsayılan` da okunur (yalnızca trait'lerde).
+    generics_in(~self, with_defs: Bool, defs: ~List[TypeExpr?]) -> Result[List[GenericParam], ()]
         if not .eat("["): return Ok([])
         .list("]", p =>
             name := p.ident()?
             bounds := if p.eat(":"): p.bound_list()? else []
+            if with_defs: defs.push(if p.eat("="): Some(p.ty()?) else None)
             Ok(GenericParam(name:, bounds:)))
 
     bound_list(~self) -> Result[List[BoundExpr], ()]

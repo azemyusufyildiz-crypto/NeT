@@ -157,7 +157,7 @@ Loader
                         id := .p.traits.len()
                         .p.traits.push(TraitInfo(
                             name: t.name.name.clone(), module: m, generics: Generics.default(), supers: [], methods: [],
-                            assoc: t.assoc.iter().map(a => a.name.name.clone()).collect(), assoc_bounds: [],
+                            assoc: t.assoc.iter().map(a => a.name.name.clone()).collect(), defaults: [], assoc_bounds: [],
                             span: t.name.span
                         ))
                         .define(m, &t.name, Def.Trait(id), t.is_pub)
@@ -420,7 +420,7 @@ Program
         TyK.Fn(p, r) ->
             p := p.iter().map(x => .ty(sc, x, infer)).collect()
             Ty.DynFn(p, Box.new(.ty(sc, r, infer)))
-        TyK.Dyn(x) -> when .trait_ref(sc, x, "", infer)
+        TyK.Dyn(x) -> when .trait_ref(sc, x, "", None, infer)
             Some((id, a)) -> Ty.Dyn(id, a)
             None -> Ty.Error
         TyK.Infer -> infer().unwrap_or_else(() =>
@@ -457,12 +457,15 @@ Program
                 BoundExpr.Trait(te) := b else continue
                 Some(tr) := .trait_quiet(sc.module, te) else continue
                 TyK.Path(_, targs) := &te.kind else continue
-                for a in .traits[tr].assoc.clone()
+                me := Ty.Param(sc.generics.rposition(n => n == owner).unwrap(), owner.clone())
+                k := .traits[tr].generics.names.len() - 1 - .traits[tr].assoc.len()
+                for (i, a) in .traits[tr].assoc.clone().into_iter().enumerate()
                     bound := targs.iter().find_map(t => when &t.kind
                         TyK.Bind(n, t) if n.name == a -> Some(t.clone())
                         _ -> None)
                     ty := when bound
                         Some(t) -> .ty(sc, &t, ~no_infer)
+                        None if .traits[tr].defaults[k + i].is_some() -> .default_ty(tr, k + i, Some(&me)).unwrap()
                         None ->
                             var n: String = "{owner}.{a}"
                             if sc.generics.contains(&n)
@@ -482,8 +485,14 @@ Program
                         s: List[Ty] = List.filled(Ty.Error, plain + 1).into_iter().chain(own.iter().cloned().into_iter()).collect()
                         sc.assoc.push(Assoc(owner: owner.clone(), tr: u, name: name.clone(), ty: t.subst(&s)))
 
+    /// Varsayılanı olmayan ilişkili tipi var mı?
+    free_assoc(self, tr: Int) -> Bool
+        t := &.traits[tr]
+        t.defaults.iter().rev().take(t.assoc.len()).any(d => d.is_none())
+
     /// `owner`: yazılmamış ilişkili tiplerin kapsamda aranacağı ad (`Self`, `I`); yoksa boş.
-    trait_ref[F: Fn() -> Ty?](~self, sc: &Scope, t: &TypeExpr, owner: &String, infer: ~F) -> Option[(Int, List[Ty])]
+    /// `me`: trait'i uygulayan tip, varsayılanlar için.
+    trait_ref[F: Fn() -> Ty?](~self, sc: &Scope, t: &TypeExpr, owner: &String, me: Option[&Ty], infer: ~F) -> Option[(Int, List[Ty])]
         TyK.Path(path, args) := &t.kind else
             .err(Diag.error("E0104", t.span, "trait adı bekleniyordu"))
             return None
@@ -493,6 +502,9 @@ Program
         when .lookup_path(sc.module, path, t.span)?
             Def.Trait(id) ->
                 want := .traits[id].generics.names.len() - 1 - .traits[id].assoc.len()
+                while args.len() < want
+                    Some(d) := .default_ty(id, args.len(), me) else break
+                    args.push(d)
                 if args.len() != want
                     m := "'{.traits[id].name}' trait'i {want} tip argümanı bekliyor, {args.len()} verildi"
                     .err(Diag.error("E0104", t.span, m))
@@ -504,12 +516,17 @@ Program
                         m := "'{.traits[id].name}' trait'inde '{n.name}' adlı bir ilişkili tip yok"
                         .err(Diag.error("E0104", n.span, m))
                         return None
-                for a in names
+                for (i, a) in names.into_iter().enumerate()
+                    def := .default_ty(id, want + i, me)
                     known := sc.assoc.iter().find(x => x.owner == *owner and x.tr == id and x.name == a).map(x => x.ty.clone())
                     bound := binds.iter().find_map(b => when &b.kind
                         TyK.Bind(n, t) if n.name == a -> Some(t)
                         _ -> None)
+                    // Aynı trait'in iki sınırı olabilir (`T: Mul + Mul[Float, Out = V]`): yazılan geçerlidir.
+                    acik := def.is_some() and owner != "Self"
                     ty := when (known, bound)
+                        (_, Some(t)) if acik -> .ty(sc, t, infer)
+                        (_, None) if acik -> def.unwrap()
                         (Some(t), _) -> t
                         (None, Some(t)) -> .ty(sc, t, infer)
                         (None, None) -> when infer()
@@ -551,7 +568,7 @@ Program
                             if Some(k) := k
                                 out.push((t.clone(), k))
                                 continue
-                    when .trait_ref(sc, te, owner, ~no_infer)
+                    when .trait_ref(sc, te, owner, Some(t), ~no_infer)
                         Some((id, a)) -> Bound.Trait(id, a)
                         None -> continue
             out.push((t.clone(), b))
@@ -569,7 +586,7 @@ Program
                     dup := b.iter().any(x =>
                         x.0 == n.0 and
                             when (&x.1, &n.1)
-                                (Bound.Trait(p, _), Bound.Trait(q, _)) -> p == q
+                                (Bound.Trait(p, a), Bound.Trait(q, b)) -> p == q and ayni(&a[0..self.sel(*p)], &b[0..self.sel(*p)])
                                 (Bound.Copy, Bound.Copy) | (Bound.Owned, Bound.Owned) | (Bound.Send, Bound.Send) | (Bound.SendRef, Bound.SendRef) -> true
                                 _ -> false)
                     if not dup: b.push(n)
@@ -595,6 +612,15 @@ Program
                             n.push("Self.{a.name.name}")
                         .traits[id].generics.names = n
                 _ -> ()
+        // Trait parametrelerinin varsayılanları yalnızca Self'i görür.
+        for (m, it) in &items
+            Item.Trait(t) := it else continue
+            Some((Def.Trait(id), _)) := .modules[*m].scope.get(&t.name.name).cloned() else continue
+            sc := Scope(module: *m, generics: ["Self"], self_ty: Some(Ty.Param(0, "Self")), assoc: [])
+            var defs: List[Ty?] = []
+            for d in &t.defaults
+                defs.push(when d: Some(d) -> Some(.ty(&sc, d, ~no_infer)), None -> None)
+            .traits[id].defaults = defs
         for i in 0..self.aliases.len(): .alias(i, &[])
         // 2) alanlar ve üst trait'ler
         for (m, it) in &items
@@ -608,8 +634,8 @@ Program
                     for g in &t.generics
                         for b in &g.bounds
                             if BoundExpr.Trait(te) := b
-                                if .trait_quiet(*m, te).is_some_and(t => not .traits[t].assoc.is_empty())
-                                    .trait_ref(&sc, te, "", ~(() => Some(Ty.Error)))
+                                if .trait_quiet(*m, te).is_some_and(t => .free_assoc(t))
+                                    .trait_ref(&sc, te, "", None, ~(() => Some(Ty.Error)))
                                     continue
                             one := GenericParam(name: g.name.clone(), bounds: [b.clone()])
                             v := .bounds(&sc, &[one])
@@ -631,7 +657,7 @@ Program
                     names := .traits[id].generics.names.clone()
                     sc := .trait_scope(*m, id)
                     _ := names
-                    sup: List[_] = t.supers.iter().filter_map(s => .trait_ref(&sc, s, "", ~no_infer))
+                    sup: List[_] = t.supers.iter().filter_map(s => .trait_ref(&sc, s, "", Some(&Ty.Param(0, "Self")), ~no_infer))
                     .traits[id].supers = sup
                     var ab = []
                     for g in &t.assoc
@@ -820,7 +846,7 @@ Program
                     ))
                     .trait_impls.get_or_insert(marker, () => []).push(id)
                     return
-            when .trait_ref(&sc, t, "Self", ~no_infer)
+            when .trait_ref(&sc, t, "Self", Some(&self_ty), ~no_infer)
                 Some(r) -> trait_ref = Some(r)
                 None -> return
         is_std := .modules[m].is_std
@@ -838,10 +864,10 @@ Program
                             .help("bir trait tanımlayıp o tip için uygulayın"),
                     )
                     return
-            Some((tr, _)) ->
-                own := when &self_ty
-                    Ty.Adt(i, _) -> local(self, .adts[*i].module)
-                    _ -> is_std
+            Some((tr, targs)) ->
+                mine := (t: &Ty) => (when t: Ty.Adt(i, _) -> local(self, .adts[*i].module), _ -> false)
+                // `Float: Mul[Vek]`: argüman bu pakettense başka paket aynı uygulamayı yazamaz.
+                own := is_std or mine(&self_ty) or (not self_ty is Ty.Param(..) and (&targs[0..self.sel(*tr)]).iter().any(t => mine(t)))
                 if not own and not local(self, .traits[*tr].module)
                     .err(Diag.error("E0108", d.span, "ne trait ne de tip bu pakette tanımlı; bu uygulama başka paketlerle çakışabilir"))
                     return
@@ -889,6 +915,21 @@ Program
                 continue
             .err(Diag.error("E0112", n.span, msg))
             ok = false
+        // Yazılmayan ama varsayılanı olan ilişkili tipler.
+        if (Some(tr), Some(t), Some(me)) := (tr, &d.trait_, sc.self_ty.clone())
+            if TyK.Path(_, targs) := &t.kind
+                k := .traits[tr].generics.names.len() - 1 - want.len()
+                for (i, a) in want.iter().enumerate()
+                    Some(def) := .default_ty(tr, k + i, Some(&me)) else continue
+                    if d.assoc.iter().any(x => x.0.name == *a): continue
+                    bound := targs.iter().find_map(t => when &t.kind
+                        TyK.Bind(n, t) if n.name == *a -> Some(t)
+                        _ -> None)
+                    ty := when bound
+                        Some(t) -> .ty(sc, t, ~no_infer)
+                        None -> def
+                    sc.assoc.push(Assoc(owner: "Self", tr:, name: a.clone(), ty:))
+        want: List[String] = want.into_iter().filter(w => not sc.assoc.iter().any(x => x.owner == "Self" and Some(x.tr) == tr and x.name == *w)).collect()
         miss: List[&String] = want.iter().filter(w => not d.assoc.iter().any(x => x.0.name == **w)).map(w => w).collect()
         if (Some(tr), false) := (tr, miss.is_empty())
             m := "'{.traits[tr].name}' trait'inin eksik ilişkili tipleri: {miss.join(", ")}"
@@ -922,7 +963,9 @@ Program
         for (tr, ids) in &.trait_impls
             for (k, a) in ids.iter().enumerate()
                 for b in &ids[k + 1..ids.len()]
-                    if overlap(&.impls[*a].self_ty, &.impls[*b].self_ty)
+                    k := .sel(*tr)
+                    (x, y) := (&.impls[*a].trait_ref.as_ref().unwrap().1, &.impls[*b].trait_ref.as_ref().unwrap().1)
+                    if overlap(&.impls[*a].self_ty, &.impls[*b].self_ty) and (0..k).all(i => overlap(&x[i], &y[i]))
                         t := .show(&.impls[*b].self_ty)
                         errs.push(
                             Diag.error("E0111", .impls[*b].span, "'{.traits[*tr].name}' trait'i '{t}' için birden çok kez uygulanmış")
@@ -936,7 +979,45 @@ Program
                             Diag.error("E0111", .fns[b.1].span, "'{n}' metodu bu tip için birden çok kez tanımlanmış")
                                 .label(.fns[a.1].span, "ilk tanım burada"),
                         )
+        for im in &.impls
+            if Some((n, tr)) := .loose_param(im)
+                errs.push(
+                    Diag.error("E0111", im.span, "'{n}' parametresi belirlenemiyor: '{.traits[tr].name}' aynı tip için birden çok kez uygulanmış")
+                        .help("'{n}' uygulanan tipte ya da trait argümanlarında geçmeli"),
+                )
         .diags.append(errs)
+
+    /// Aynı tipe birden çok kez uygulanmış mı?
+    many(self, tr: Int) -> Bool
+        if .sel(tr) == 0: return false
+        Some(v) := .trait_impls.get(&tr) else return false
+        v.iter().enumerate().any(((k, a)) => (&v[k + 1..v.len()]).iter().any(b => overlap(&.impls[*a].self_ty, &.impls[*b].self_ty)))
+
+    /// Kod üretimi impl parametrelerini uygulanan tipten ve sınırlardan bulur (`complete`).
+    /// Birden çok kez uygulanan trait'in argümanı bunu sağlayamaz; öyle kalan parametre döner.
+    loose_param(self, im: &ImplInfo) -> Option[(String, Int)]
+        (tr, targs) := im.trait_ref.as_ref()?
+        if not im.generics.bounds.iter().any(((_, b)) => (when b: Bound.Trait(t, _) -> .many(*t), _ -> false)): return None
+        var known = List.filled(false, im.generics.names.len())
+        isaretle(&im.self_ty, ~known)
+        for t in &targs[0..self.sel(*tr)]: isaretle(t, ~known)
+        for _ in 0..known.len()
+            for (t, b) in &im.generics.bounds
+                if not belli(t, &known): continue
+                when b
+                    Bound.Trait(t, a) if not .many(*t) or (&a[0..self.sel(*t)]).iter().all(a => belli(a, &known)) ->
+                        for a in a: isaretle(a, ~known)
+                    Bound.Fn(_, params, ret) ->
+                        for a in params: isaretle(a, ~known)
+                        isaretle(ret, ~known)
+                    _ -> ()
+        for (_, b) in &im.generics.bounds
+            Bound.Trait(t, a) := b else continue
+            if not .many(*t): continue
+            for i in 0..known.len()
+                if not known[i] and a.iter().any(a => a.any(~(t => (when t: Ty.Param(j, _) -> *j == i, _ -> false))))
+                    return Some((im.generics.names[i].clone(), *t))
+        None
 
     /// impl metotlarının trait imzalarıyla uyumu.
     check_impls(~self)
@@ -976,10 +1057,10 @@ Program
                 // impl, trait'in istemediği bir sınır ekleyemez.
                 mb: List[_] = f.generics.bounds.iter().filter(((t, _)) => (when t: Ty.Param(i, _) if *i >= n_impl -> true, _ -> false)).collect()
                 tb: List[String] = tm.generics.bounds.iter().map(((t, b)) =>
-                    "{.show(&t.subst(&s))}:{.show_bound(&subst_bound(b, &s))}").collect()
+                    "{.show(&t.subst(&s))}:{.show_bound(&subst_bound(b, &s), &t.subst(&s))}").collect()
                 for (t, b) in mb
-                    if not tb.contains(&"{.show(t)}:{.show_bound(b)}")
-                        errs.push(Diag.error("E0112", f.span, "'{tm.name}' metodu trait'te olmayan bir sınır ekliyor: {.show(t)}: {.show_bound(b)}"))
+                    if not tb.contains(&"{.show(t)}:{.show_bound(b, t)}")
+                        errs.push(Diag.error("E0112", f.span, "'{tm.name}' metodu trait'te olmayan bir sınır ekliyor: {.show(t)}: {.show_bound(b, t)}"))
             if not missing.is_empty()
                 errs.push(Diag.error("E0112", im.span, "'{t.name}' trait'inin eksik metotları: {missing.join(", ")}"))
         // Copy bildiren tiplerin alanları Copy olmalı.
@@ -1020,3 +1101,11 @@ overlap(a, b: &Ty) -> Bool
         (Ty.Array(x, n), Ty.Array(y, m)) -> n == m and overlap(x, y)
         (Ty.DynFn(x, r), Ty.DynFn(y, q)) -> all(x, y) and overlap(r, q)
         _ -> a == b
+
+/// Tipte geçen parametreleri işaretler.
+isaretle(t: &Ty, k: ~List[Bool])
+    t.any(~(t =>
+        if Ty.Param(i, _) := t: k[*i] = true
+        false))
+
+belli(t: &Ty, k: &[Bool]) -> Bool = not t.any(~(t => (when t: Ty.Param(i, _) -> not k[*i], _ -> false)))

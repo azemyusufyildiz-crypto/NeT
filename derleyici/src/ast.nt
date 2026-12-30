@@ -240,6 +240,8 @@ pub type TraitDecl: Clone
     pub supers: List[TypeExpr]
     /// `type Ad: Sınır` bildirimleri.
     pub assoc: List[GenericParam]
+    /// Parametrelerin, sonra ilişkili tiplerin varsayılanları.
+    pub defaults: List[TypeExpr?]
     pub methods: List[Shared[FnDecl]]
     pub doc: String
 

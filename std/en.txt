@@ -374,3 +374,6 @@ ucu açık aralık yalnızca dilim alırken yazılabilir: `l[1..]` ⇒ an open-e
 tip takma adında sınır yazılamaz ⇒ a type alias cannot have bounds
 'use' içinde süslü parantez kullanılmaz ⇒ braces are not used in 'use'
 birden çok ad için `use modül.(a, b)` yazın ⇒ write `use module.(a, b)` for several names
+bu ikili için `{}: {}[{}]` uygulayın ⇒ implement `{}: {}[{}]` for this pair
+'{}' parametresi belirlenemiyor: '{}' aynı tip için birden çok kez uygulanmış ⇒ the parameter '{}' cannot be determined: '{}' is implemented more than once for the same type
+'{}' uygulanan tipte ya da trait argümanlarında geçmeli ⇒ '{}' must appear in the implementing type or in the trait arguments

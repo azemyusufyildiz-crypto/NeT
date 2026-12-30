@@ -956,9 +956,11 @@ impl Cx<'_> {
                 Bound::Trait(tr, args) => {
                     let args: Vec<RTy> = args.iter().map(|t| self.inst(t, Some(s), &mut |c| c.fresh())).collect();
                     let et = erase(p, &st);
+                    let ea: Vec<Ty> = args.iter().map(|a| erase(p, a)).collect();
+                    let k = p.sel(*tr);
                     if let Ty::Param(..) = et {
                         let hit = self.env.iter().find_map(|(x, b)| match b {
-                            Bound::Trait(i, a) if i == tr && *x == et => Some(a),
+                            Bound::Trait(i, a) if i == tr && *x == et && a[..k] == ea[..k] => Some(a),
                             _ => None,
                         });
                         if let Some(a) = hit {
@@ -977,7 +979,7 @@ impl Cx<'_> {
                         }
                         continue;
                     }
-                    let Some((im, isub)) = p.select_impl(*tr, &et) else { continue };
+                    let Some((im, isub)) = p.select_impl(*tr, &et, &ea) else { continue };
                     let im = &p.impls[im];
                     let mut m: Vec<Option<RTy>> = vec![None; isub.len()];
                     let h = self.fresh();

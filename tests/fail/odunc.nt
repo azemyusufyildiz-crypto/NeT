@@ -848,3 +848,18 @@ al(t: &T) -> D = when t
     A(d) -> d
     B(_) -> D("x")
 print(al(T.B(1)).ad)
+//# çoklu trait argümanındaki ödünç kaçamaz E0404
+trait Al[K]
+    al(self) -> K
+type T(s: &String)
+T: Al[&String]
+    al(self) -> &String = .s
+T: Al[Int]
+    al(self) -> Int = 1
+var r = &"dış"
+if true
+    y = "iç" + "!"
+    t = T(&y)
+    g: &String = t.al()
+    r = g
+print(r)

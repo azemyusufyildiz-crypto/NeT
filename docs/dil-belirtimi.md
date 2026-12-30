@@ -34,7 +34,8 @@ tip       = ["pub"] "type" AD [generics] ["(" alanlar {"," alanlar} ")"] [":" AD
 takma ad  = ["pub"] "type" AD ["[" AD {"," AD} "]"] "=" T ;   (* tek ad da takma addır; `A(..)`, `A | B` ve blok varyanttır *)
 alanlar   = ["pub"] ad { "," ["pub"] ad } ":" T ;
 varyant   = AD ["(" (T | alanlar) {"," ...} ")"] ;
-trait     = ["pub"] "trait" AD [generics] [":" T {"+" T}] [ALT{ fn | "type" AD [":" sınır {"+" sınır}] }] ;
+trait     = ["pub"] "trait" AD [generics] [":" T {"+" T}] [ALT{ fn | "type" AD [":" sınır {"+" sınır}] ["=" T] }] ;
+            (* trait generics'inde `AD = T` varsayılanı yazılabilir; varsayılanlar yalnızca Self'i görür *)
 uygulama  = ["unsafe"] [generics] T [":" T] [ALT{ fn | "type" AD "=" T }] ;   (* Tip: Trait *)
 use       = ["pub"] "use" AD {"." AD} [".(" AD {"," AD} ")" | ".*" | "as" AD] ;
 const     = ["pub"] "const" AD [":" T] "=" ifade ;

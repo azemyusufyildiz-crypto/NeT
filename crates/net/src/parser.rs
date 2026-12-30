@@ -354,7 +354,8 @@ impl Parser {
             self.use_decl(start, is_pub)?
         } else if self.eat("trait") {
             let name = self.ident()?;
-            let generics = self.generics()?;
+            let mut defaults = vec![];
+            let generics = self.generics_in(Some(&mut defaults))?;
             let mut supers = vec![];
             if self.eat(":") {
                 loop {
@@ -369,9 +370,10 @@ impl Parser {
                 let name = p.ident()?;
                 let bounds = if p.eat(":") { p.bound_list()? } else { vec![] };
                 assoc.push(GenericParam { name, bounds });
+                defaults.push(if p.eat("=") { Some(p.ty()?) } else { None });
                 Ok(())
             });
-            Item::Trait(Rc::new(TraitDecl { name, is_pub, generics, supers, assoc, methods, doc }))
+            Item::Trait(Rc::new(TraitDecl { name, is_pub, generics, supers, assoc, defaults, methods, doc }))
         } else if self.eat("const") {
             let name = self.ident()?;
             let ty = if self.eat(":") { Some(self.ty()?) } else { None };
@@ -688,12 +690,19 @@ impl Parser {
     }
 
     fn generics(&mut self) -> R<Vec<GenericParam>> {
+        self.generics_in(None)
+    }
+    /// `defs` verilirse `T = Varsayılan` da okunur (yalnızca trait'lerde).
+    fn generics_in(&mut self, mut defs: Option<&mut Vec<Option<TypeExpr>>>) -> R<Vec<GenericParam>> {
         if !self.eat("[") {
             return Ok(vec![]);
         }
         self.list("]", |p| {
             let name = p.ident()?;
             let bounds = if p.eat(":") { p.bound_list()? } else { vec![] };
+            if let Some(d) = &mut defs {
+                d.push(if p.eat("=") { Some(p.ty()?) } else { None });
+            }
             Ok(GenericParam { name, bounds })
         })
     }

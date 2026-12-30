@@ -183,6 +183,7 @@ impl Infer {
                 if self.all(params, &ps) && self.unify(ret, &r) { Proof::Yes } else { Proof::No }
             }
             Bound::Trait(tr, args) => {
+                let k = p.sel(*tr);
                 if let Ty::Dyn(i, a) = &t {
                     if i == tr {
                         return if self.all(args, a) { Proof::Yes } else { Proof::No };
@@ -192,12 +193,21 @@ impl Infer {
                     return Proof::Maybe;
                 }
                 if matches!(t, Ty::Param(..)) {
-                    let hit = self.env.iter().find_map(|(x, b)| match b {
-                        Bound::Trait(i, a) if i == tr && *x == t => Some(a.clone()),
-                        _ => None,
-                    });
-                    if let Some(a) = hit {
-                        return if self.all(args, &a) { Proof::Yes } else { Proof::No };
+                    let hits = self.env_args(&t, *tr);
+                    if let (0, Some(a)) = (k, hits.first()) {
+                        return if self.all(args, a) { Proof::Yes } else { Proof::No };
+                    }
+                    let mut fit: Vec<Vec<Ty>> = vec![];
+                    for a in hits {
+                        if self.can_all(&args[..k], &a[..k]) && !fit.iter().any(|f| f[..k] == a[..k]) {
+                            fit.push(a);
+                        }
+                    }
+                    if fit.len() > 1 {
+                        return Proof::Maybe;
+                    }
+                    if let Some(a) = fit.first() {
+                        return if self.all(args, a) { Proof::Yes } else { Proof::No };
                     }
                 }
                 let mut found = None;
@@ -209,7 +219,7 @@ impl Infer {
                     let m = self.mark();
                     let n = self.slots.len();
                     let s = self.fresh_n(im.generics.names.len());
-                    let ok = self.unify(&im.self_ty.subst(&s), &t);
+                    let ok = self.unify(&im.self_ty.subst(&s), &t) && self.fits(im, &s, &args[..k]);
                     self.rollback(m);
                     self.slots.truncate(n);
                     if ok {
@@ -250,13 +260,35 @@ impl Infer {
             })
     }
 
+    /// Çevredeki `t: tr[..]` sınırlarının argümanları.
+    fn env_args(&self, t: &Ty, tr: TraitId) -> Vec<Vec<Ty>> {
+        self.env.iter().filter_map(|(x, b)| match b {
+            Bound::Trait(i, a) if *i == tr && x == t => Some(a.clone()),
+            _ => None,
+        }).collect()
+    }
+    fn can_all(&mut self, x: &[Ty], y: &[Ty]) -> bool {
+        let m = self.mark();
+        let r = self.all(x, y);
+        self.rollback(m);
+        r
+    }
+    /// Uygulamanın ilk trait argümanları `args` ile birleşiyor mu? (iz bırakır)
+    fn fits(&mut self, im: &ImplInfo, s: &[Ty], args: &[Ty]) -> bool {
+        args.is_empty() || im.trait_ref.as_ref().unwrap().1.iter().zip(args).all(|(x, a)| self.unify(&x.subst(s), a))
+    }
+
     /// `t` bu trait'i uyguluyor görünüyor mu? (iç sınırlar denetlenmez)
     pub fn implements(&mut self, p: &Program, t: &Ty, tr: TraitId) -> bool {
+        self.implements_with(p, t, tr, &[])
+    }
+    /// `args`: uygulamanın ilk trait argümanları.
+    pub fn implements_with(&mut self, p: &Program, t: &Ty, tr: TraitId, args: &[Ty]) -> bool {
         let t = self.sh(t);
         match &t {
             Ty::Infer(_) | Ty::Error | Ty::Never => false,
-            Ty::Dyn(i, _) if *i == tr => true,
-            Ty::Param(..) if self.env.iter().any(|(x, b)| *x == t && matches!(b, Bound::Trait(i, _) if *i == tr)) => true,
+            Ty::Dyn(i, a) if *i == tr => self.can_all(args, &a[..args.len()]),
+            Ty::Param(..) if self.env_args(&t, tr).iter().any(|a| self.can_all(args, &a[..args.len()])) => true,
             _ => p.trait_impls.get(&tr).is_some_and(|v| {
                 v.iter().any(|id| {
                     let im = &p.impls[*id];
@@ -265,7 +297,7 @@ impl Infer {
                     }
                     let (m, n) = (self.mark(), self.slots.len());
                     let s = self.fresh_n(im.generics.names.len());
-                    let ok = self.unify(&im.self_ty.subst(&s), &t);
+                    let ok = self.unify(&im.self_ty.subst(&s), &t) && self.fits(im, &s, args);
                     self.rollback(m);
                     self.slots.truncate(n);
                     ok
@@ -317,7 +349,7 @@ impl Infer {
             }
             b => b.clone(),
         };
-        let (ts, bs) = (p.show(&t), p.show_bound(&b));
+        let (ts, bs) = (p.show(&t), p.show_bound(&b, &t));
         let d = Diag::error("E0203", o.span, format!("'{ts}' tipi '{bs}' sınırını sağlamıyor"));
         match (&o.bound, &t) {
             (Bound::Trait(i, _), Ty::Adt(..)) if ["Show", "Eq", "Ord", "Clone", "Hash", "Default"].contains(&&*p.traits[*i].name) => {

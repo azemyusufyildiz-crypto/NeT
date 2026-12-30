@@ -25,7 +25,7 @@ Bu bir ilk sürümdür: uçtan uca çalışır ve sınanmıştır, ama üretim i
 
 **Dil**
 - Const generic ve `where` yok. Tip takma adında sınır (`type A[K: Hash] = ..`) yazılamaz.
-- Bir trait bir tipe yalnızca bir kez uygulanır (`Add` farklı sağ tarafla kullanılamaz).
+- Bir trait bir tipe farklı argümanlarla birden çok kez uygulanabilir (`Mul`, `Mul[Float]`), ama `Iterator`, `Deref` ve `Index` gibi standart trait'ler tek kez uygulanır. `Neg` sonucu her zaman aynı tiptir.
 - `StringView` değerleri `when` içinde doğrudan metinle eşleşmez, `when *v` yazılır.
 - `scope` içinde açılan iş parçacığı aynı kapsamda yenisini açamaz (kendi `scope`unu açabilir). Kullanıcı generic fonksiyonunda `s.spawn(f)` için `F: Send` gerekir.
 - Async yürütücü tek iş parçacıklıdır ve her uyanışta bütün görevleri yoklar; aynı anda on binlerce bağlantı için uygun değildir. Bağlanma ve ad çözümleme arka planda iş parçacığı açar.

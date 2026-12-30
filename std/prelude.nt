@@ -88,16 +88,22 @@ pub trait Drop
     drop(~self)
 pub trait SendMarker
 
-pub trait Add
-    add(self, other: &Self) -> Self
-pub trait Sub
-    sub(self, other: &Self) -> Self
-pub trait Mul
-    mul(self, other: &Self) -> Self
-pub trait Div
-    div(self, other: &Self) -> Self
-pub trait Rem
-    rem(self, other: &Self) -> Self
+/// Aritmetik: `R` sağdaki tip, `Out` sonucun tipi. İkisi de yazılmazsa `Self` olur.
+pub trait Add[R = Self]
+    type Out = Self
+    add(self, other: &R) -> Self.Out
+pub trait Sub[R = Self]
+    type Out = Self
+    sub(self, other: &R) -> Self.Out
+pub trait Mul[R = Self]
+    type Out = Self
+    mul(self, other: &R) -> Self.Out
+pub trait Div[R = Self]
+    type Out = Self
+    div(self, other: &R) -> Self.Out
+pub trait Rem[R = Self]
+    type Out = Self
+    rem(self, other: &R) -> Self.Out
 pub trait Neg
     neg(self) -> Self
 

@@ -40,25 +40,32 @@ Değer kapsamdan çıkarken çağrılır.
 
 - `drop(~self)`
 
-### trait `Add`
+### trait `Add[R = Self]`
 
-- `add(self, other: &Self) -> Self`
+Aritmetik: `R` sağdaki tip, `Out` sonucun tipi. İkisi de yazılmazsa `Self` olur.
 
-### trait `Sub`
+- `type Out = Self`
+- `add(self, other: &R) -> Self.Out`
 
-- `sub(self, other: &Self) -> Self`
+### trait `Sub[R = Self]`
 
-### trait `Mul`
+- `type Out = Self`
+- `sub(self, other: &R) -> Self.Out`
 
-- `mul(self, other: &Self) -> Self`
+### trait `Mul[R = Self]`
 
-### trait `Div`
+- `type Out = Self`
+- `mul(self, other: &R) -> Self.Out`
 
-- `div(self, other: &Self) -> Self`
+### trait `Div[R = Self]`
 
-### trait `Rem`
+- `type Out = Self`
+- `div(self, other: &R) -> Self.Out`
 
-- `rem(self, other: &Self) -> Self`
+### trait `Rem[R = Self]`
+
+- `type Out = Self`
+- `rem(self, other: &R) -> Self.Out`
 
 ### trait `Neg`
 

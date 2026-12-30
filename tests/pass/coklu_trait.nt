@@ -1,0 +1,102 @@
+// Aynı trait'in bir tipe farklı argümanlarla uygulanması.
+type Vek(x, y: Float): Copy, Clone, Eq
+Vek: Show
+    show(self, out: ~String) = out.push("({.x}, {.y})")
+Vek: Add
+    add(self, o: &Vek) -> Vek = Vek(.x + o.x, .y + o.y)
+Vek: Mul
+    mul(self, o: &Vek) -> Vek = Vek(.x * o.x, .y * o.y)
+Vek: Mul[Float]
+    mul(self, k: &Float) -> Vek = Vek(.x * *k, .y * *k)
+Float: Mul[Vek]
+    type Out = Vek
+    mul(self, v: &Vek) -> Vek = *v * *self
+
+type Metre(m: Int): Copy
+type Alan(m2: Int): Copy
+Metre: Mul
+    type Out = Alan
+    mul(self, o: &Metre) -> Alan = Alan(.m * o.m)
+Metre: Mul[Int, Out = Metre]
+    mul(self, k: &Int) -> Metre = Metre(.m * *k)
+Alan: Div[Metre]
+    type Out = Metre
+    div(self, o: &Metre) -> Metre = Metre(.m2 / o.m)
+
+type Matris[T](a, b, c, d: T)
+[T: Mul + Add + Clone] Matris[T]: Mul
+    mul(self, o: &Matris[T]) -> Matris[T]
+        satir := (x: &T, y: &T, p: &T, q: &T) => x.mul(p).add(&y.mul(q))
+        Matris(satir(&.a, &.b, &o.a, &o.c), satir(&.a, &.b, &o.b, &o.d), satir(&.c, &.d, &o.a, &o.c), satir(&.c, &.d, &o.b, &o.d))
+[T: Mul + Add + Clone] Matris[T]: Mul[(T, T)]
+    type Out = (T, T)
+    mul(self, v: &(T, T)) -> (T, T) = (.a.mul(&v.0).add(&.b.mul(&v.1)), .c.mul(&v.0).add(&.d.mul(&v.1)))
+
+// Kendi trait'i: seçim beklenen tipten gelir.
+trait Cevir[T]
+    cevir(self) -> T
+Int: Cevir[String]
+    cevir(self) -> String = "<{*self}>"
+Int: Cevir[Float]
+    cevir(self) -> Float = *self / 2.0
+Int: Cevir[List[Int]]
+    cevir(self) -> List[Int] = [*self; 2].to_list()
+yaz[X: Cevir[String]](x: X) -> String = x.cevir()
+ikisi[X: Cevir[String] + Cevir[Float]](x: X) -> String
+    s: String = x.cevir()
+    f: Float = x.cevir()
+    "{s} {f}"
+
+// İki sınır, farklı sonuç tipi.
+olcekle[T: Mul + Mul[Float]](v: T, k: Float) -> T = v * v * k
+capraz[V, T: Mul[V, Out = V]](t: T, v: V) -> V = t * v
+kare[T: Mul](t: T) -> T = t * t
+topla[T: Add + Clone](l: &[T], ilk: T) -> T
+    var s = ilk
+    for x in l: s = s + x.clone()
+    s
+
+// Varsayılan yöntem ve varsayılan parametre
+trait Birles[B = Self]
+    type Sonuc = String
+    birles(self, b: &B) -> Self.Sonuc
+    ikile(self, b: &B) -> (Self.Sonuc, Self.Sonuc) = (.birles(b), .birles(b))
+Int: Birles
+    birles(self, b: &Int) -> String = "{*self}+{*b}"
+Int: Birles[Bool]
+    type Sonuc = Int
+    birles(self, b: &Bool) -> Int = if *b: *self else 0
+
+// Ödünç döndüren çoklu trait
+trait Sec[K]
+    sec(self, k: K) -> &String from self
+type Kayit(ad, soyad: String)
+Kayit: Sec[Int]
+    sec(self, k: Int) -> &String from self = if k == 0: &.ad else &.soyad
+Kayit: Sec[Bool]
+    sec(self, k: Bool) -> &String from self = if k: &.ad else &.soyad
+
+v := Vek(1.0, 2.0)
+n: Int = 3
+print(v * v, v * 2.0, v * 2, 2 * v, 0.5 * v, v * n, n * v, v + v)
+var w = v
+w *= 2.0
+w *= v
+w += v
+print(w, w == Vek(3.0, 10.0))
+a := Metre(3) * Metre(4)
+print(a.m2, (a / Metre(6)).m, (Metre(2) * 5).m)
+m := Matris(1, 2, 3, 4)
+k := m * Matris(0, 1, 1, 0)
+print(k.a, k.b, k.c, k.d, m * (1, 1))
+s: String = 7.cevir()
+f: Float = 7.cevir()
+l: List[Int] = 7.cevir()
+print(s, f, l, yaz(8), ikisi(9))
+print(olcekle(v, 0.5), capraz(2.0, v), kare(v), kare(5), topla([v, v], v), topla(["a", "b"], ""))
+print(5.birles(&6), 5.birles(&true), 5.ikile(&6), 5.ikile(&true))
+r := Kayit("Ada", "Lovelace")
+print(r.sec(1), r.sec(true))
+kutu: dyn Cevir[String] = n
+kutu2: dyn Cevir[Float] = n
+print(kutu.cevir(), kutu2.cevir())

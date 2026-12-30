@@ -375,3 +375,71 @@ f(Some)
 //# yapıcının parametre sayısı E0214
 type Nokta(x, y: Int)
 print([1].into_iter().map(Nokta).collect().len())
+//# aynı trait aynı argümanla iki kez uygulanamaz E0111
+type V(x: Float)
+V: Mul[Float]
+    mul(self, k: &Float) -> V = V(.x * *k)
+V: Mul[Float]
+    mul(self, k: &Float) -> V = V(*k)
+print(1)
+//# generic argüman somut olanla çakışır E0111
+type V(x: Float)
+V: Mul[Float]
+    mul(self, k: &Float) -> V = V(.x * *k)
+[T] V: Mul[T]
+    mul(self, k: &T) -> V = V(.x)
+print(1)
+//# varsayılan argüman Self ile çakışır E0111
+type V(x: Float)
+V: Mul
+    mul(self, k: &V) -> V = V(.x)
+V: Mul[V]
+    mul(self, k: &V) -> V = V(.x)
+print(1)
+//# Iterator bir tipe bir kez uygulanır E0111
+type A(n: Int)
+A: Iterator[Int]
+    next(~self) -> Int? = None
+A: Iterator[String]
+    next(~self) -> String? = None
+print(1)
+//# uygulanmamış ikili E0201
+type V(x: Float)
+V: Mul[Float]
+    mul(self, k: &Float) -> V = V(.x * *k)
+print((2.0 * V(2.0)).x)
+//# Mul[Float], Mul yerine geçmez E0203
+type V(x: Float)
+V: Mul[Float]
+    mul(self, k: &Float) -> V = V(.x * *k)
+f[T: Mul](a: T) -> T = a * a
+print(f(V(1.0)).x)
+//# *= sonucu değişkenin tipinde olmalı E0201
+type V(x: Float)
+V: Mul[Int]
+    type Out = Int
+    mul(self, k: &Int) -> Int = *k
+var v = V(1.0)
+v *= 2
+print(v.x)
+//# yabancı ikiliye uygulama E0108
+Float: Mul[Int]
+    mul(self, k: &Int) -> Float = 1.0
+print(1)
+//# belirlenemeyen impl parametresi E0111
+trait C[T]
+    c(self) -> T
+trait G
+    g(self) -> String
+Int: C[String]
+    c(self) -> String = "a"
+Int: C[Float]
+    c(self) -> Float = 1.0
+type K[X](x: X)
+[T: Show, X: C[T]] K[X]: G
+    g(self) -> String = "{.x.c()}"
+print(1)
+//# varsayılan yalnızca Self'i görür E0101
+trait Q[A, B = A]
+    q(self) -> B
+print(1)

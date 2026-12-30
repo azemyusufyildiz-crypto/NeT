@@ -95,3 +95,26 @@ print(topla(Kareler(n: 4)))
 | Farklı tipler aynı listede | hayır | evet |
 
 Varsayılan seçiminiz generic olsun, karışık tip gerekiyorsa `dyn` kullanın.
+
+## Bir trait'i farklı argümanlarla uygulamak
+
+Parametresi olan bir trait aynı tipe birden çok kez uygulanabilir. Hangisinin çalışacağını beklenen tip belirler:
+
+```net
+trait Cevir[T]
+    cevir(self) -> T
+
+Int: Cevir[String]
+    cevir(self) -> String = "<{*self}>"
+Int: Cevir[Float]
+    cevir(self) -> Float = *self / 2.0
+
+s: String = 7.cevir()
+f: Float = 7.cevir()
+print(s, f)
+```
+```çıktı
+<7> 3.5
+```
+
+Beklenen tip belli değilse derleyici seçim yapmaz, hata verir.
